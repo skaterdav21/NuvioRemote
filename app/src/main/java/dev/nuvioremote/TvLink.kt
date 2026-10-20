@@ -3,8 +3,11 @@ package dev.nuvioremote
 import android.content.Context
 import dadb.AdbKeyPair
 import dadb.Dadb
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeout
 import java.io.File
 
 /**
@@ -38,15 +41,32 @@ object TvLink {
 
     private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
-    /** Off the main thread. Returns the TV's answer; throws when the TV can't be reached or refuses. */
-    suspend fun open(context: Context, host: String, t: Title): String = withContext(Dispatchers.IO) {
-        Dadb.create(host.trim(), PORT, keyPair(context)).use { tv ->
-            val installed = tv.shell("pm path $NUVIO").output.contains("package:")
-            if (!installed) error("Nuvio ($NUVIO) isn't installed on that TV.")
-            val r = tv.shell(command(t))
-            val out = r.allOutput.trim()
-            if (r.exitCode != 0 || out.contains("Error")) error(out.ifEmpty { "The TV said no (exit ${r.exitCode})." })
-            out
+    /**
+     * Off the main thread. Returns the TV's answer; throws when the TV can't be reached or refuses. Gives up after
+     * [TIMEOUT_MS] (long enough to accept "Allow USB debugging?" on the TV the first time), closing the connection so
+     * a stuck socket doesn't linger.
+     */
+    suspend fun open(context: Context, host: String, t: Title): String {
+        var tv: Dadb? = null
+        val work = CoroutineScope(Dispatchers.IO).async {
+            Dadb.create(host.trim(), PORT, keyPair(context)).use { d ->
+                tv = d
+                val installed = d.shell("pm path $NUVIO").output.contains("package:")
+                if (!installed) error("Nuvio isn't installed on that TV.")
+                val r = d.shell(command(t))
+                val out = r.allOutput.trim()
+                if (r.exitCode != 0 || out.contains("Error")) error(out.ifEmpty { "The TV said no (exit ${r.exitCode})." })
+                out
+            }
+        }
+        return try {
+            withTimeout(TIMEOUT_MS) { work.await() }
+        } catch (e: TimeoutCancellationException) {
+            runCatching { tv?.close() }
+            work.cancel()
+            throw IllegalStateException("The TV didn't answer. Is it on, with USB debugging allowed for this phone?")
         }
     }
+
+    const val TIMEOUT_MS = 40_000L
 }

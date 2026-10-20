@@ -1,24 +1,31 @@
 package dev.nuvioremote
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,72 +37,85 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.toShape
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
     /** The last IMDb page shared to us, read by the screen (null = nothing new). */
@@ -103,11 +123,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
         setContent {
             AppTheme {
-                RemoteScreen(shared, onSharedUsed = { shared = null })
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                    RemoteApp(shared, onSharedUsed = { shared = null })
+                }
             }
         }
     }
@@ -124,533 +146,909 @@ class MainActivity : ComponentActivity() {
         } else null
 }
 
-/** Material You colors (from the wallpaper, Android 12+) with Material 3 Expressive motion and shapes. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+/**
+ * The app's state outside the screens: the TV (found on the Wi-Fi or typed), what's been played, and the one send in
+ * flight. Plays wait for a TV: with none picked, the TV sheet opens and the play goes as soon as one is.
+ */
+class Remote(private val context: Context, private val scope: CoroutineScope) {
+    private val prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
+    private val history = History(context)
+
+    var host by mutableStateOf(prefs.getString("host", "").orEmpty())
+    var tvName by mutableStateOf(prefs.getString("tvName", "").orEmpty())   // follow the TV by name if its address changes
+    var tvs by mutableStateOf(emptyList<TvFinder.Tv>())
+    var lookingForTvs by mutableStateOf(true)
+    var tvSheet by mutableStateOf(false)
+    var recents by mutableStateOf(history.load())
+    var send by mutableStateOf<Send?>(null)
+    private var pending: (() -> Unit)? = null
+
+    val tvLabel: String get() = tvName.ifEmpty { host.trim().ifEmpty { "your TV" } }
+    val tvReady: Boolean get() = host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() }
+
+    val finder = TvFinder(context) { found ->
+        tvs = found
+        val same = found.firstOrNull { it.ready && it.name == tvName }
+        when {
+            same != null -> host = same.host
+            host.isBlank() -> found.singleOrNull { it.ready }?.let { pick(it.host, it.name, openPending = false) }
+        }
     }
-    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
-}
 
-private const val PREFS = "remote"
+    fun searchTvs() {
+        finder.start()
+        lookingForTvs = true
+        scope.launch {
+            delay(8_000)
+            lookingForTvs = false
+        }
+    }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun RemoteScreen(shared: Title.Shared?, onSharedUsed: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
-    val scope = rememberCoroutineScope()
-    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
-
-    // The TV
-    var host by remember { mutableStateOf(prefs.getString("host", "").orEmpty()) }
-    // The TV picked from the list, by name: if the router gives it a new address, we follow it.
-    var tvName by remember { mutableStateOf(prefs.getString("tvName", "").orEmpty()) }
-    var tvs by remember { mutableStateOf(emptyList<TvFinder.Tv>()) }
-    var searching by remember { mutableStateOf(true) }
-    var searchRun by remember { mutableIntStateOf(0) }
-    var manual by remember { mutableStateOf(false) }
-    val finder = remember {
-        TvFinder(context) { found ->
-            tvs = found
-            val same = found.firstOrNull { it.ready && it.name == tvName }
-            when {
-                same != null -> host = same.host
-                host.isBlank() -> found.singleOrNull { it.ready }?.let { host = it.host; tvName = it.name }
+    fun pick(host: String, name: String, openPending: Boolean = true) {
+        this.host = host
+        tvName = name
+        prefs.edit().putString("host", host.trim()).putString("tvName", name).apply()
+        if (openPending && host.isNotBlank()) {
+            pending?.let {
+                pending = null
+                tvSheet = false
+                it()
             }
         }
     }
-    DisposableEffect(Unit) {
-        finder.start()
-        onDispose { finder.stop() }
+
+    fun entry(id: String): History.Entry? = recents.firstOrNull { it.item.id == id }
+
+    fun forget(id: String) {
+        recents = history.remove(id)
     }
-    LaunchedEffect(searchRun) {
+
+    /** Opens [item] on the TV: a movie, or one episode. The page ([details]) is fetched when not given. */
+    fun play(item: Meta.Item, season: Int = 1, episode: Int = 1, details: Meta.Details? = null) {
+        if (send is Send.Busy) return
+        if (host.isBlank()) {
+            pending = { play(item, season, episode, details) }
+            tvSheet = true
+            return
+        }
+        val what = item.name.ifBlank { "Title" } + if (item.series) " · S$season E$episode" else ""
+        val tv = tvLabel
+        send = Send.Busy(what, tv)
+        scope.launch {
+            try {
+                val page = details ?: Meta.details(item.id, item.series)
+                val full = page?.item?.let { p ->
+                    p.copy(poster = p.poster ?: item.poster, background = p.background ?: item.background)
+                } ?: item
+                val name = full.name.ifBlank { error("Couldn't find this title's name.") }
+                TvLink.open(context, host, Title(item.id, name, item.series, season, episode))
+                val next = if (item.series) page?.after(season, episode) else null
+                val epName = page?.episodes?.firstOrNull { it.season == season && it.episode == episode }?.name
+                recents = history.add(
+                    History.Entry(
+                        item = full,
+                        season = if (item.series) season else 0,
+                        episode = if (item.series) episode else 0,
+                        nextSeason = next?.season ?: 0,
+                        nextEpisode = next?.episode ?: 0,
+                        nextName = next?.name,
+                    ),
+                )
+                val done = Send.Done(name + if (item.series) " · S$season E$episode" + (epName?.let { " · $it" } ?: "") else "", tv)
+                send = done
+                delay(3_000)
+                if (send == done) send = null
+            } catch (e: Exception) {
+                send = Send.Failed(what, e.message ?: e.javaClass.simpleName) { play(item, season, episode, details) }
+            }
+        }
+    }
+}
+
+/** A title's page to show, and whether to play it as soon as it's known to be a movie (a shared link). */
+private data class Page(val item: Meta.Item, val typeKnown: Boolean = true, val autoPlay: Boolean = false)
+
+@Composable
+private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val remote = remember { Remote(context, scope) }
+    val haptics = LocalHapticFeedback.current
+    var page by remember { mutableStateOf<Page?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val homeList = rememberLazyListState()
+
+    DisposableEffect(Unit) {
+        remote.searchTvs()
+        onDispose { remote.finder.stop() }
+    }
+
+    // A shared IMDb page opens its page (and plays right away when it's a movie).
+    LaunchedEffect(shared) {
+        if (shared != null) {
+            page = Page(Meta.Item(shared.imdbId, shared.name, shared.series ?: false), typeKnown = shared.series != null, autoPlay = true)
+            onSharedUsed()
+        }
+    }
+
+    // Haptics on start, success and failure.
+    val send = remote.send
+    LaunchedEffect(send?.javaClass) {
+        when (send) {
+            is Send.Busy -> haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+            is Send.Done -> haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            is Send.Failed -> haptics.performHapticFeedback(HapticFeedbackType.Reject)
+            null -> {}
+        }
+    }
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(send) {
+        seconds = 0
+        if (send is Send.Busy) while (true) {
+            delay(1_000)
+            seconds = ((System.currentTimeMillis() - send.started) / 1000).toInt()
+        }
+    }
+
+    BackHandler(enabled = page != null) { page = null }
+
+    Box(Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                if (targetState != null) (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut()
+                else fadeIn() togetherWith fadeOut()
+            },
+            label = "screen",
+        ) { p ->
+            if (p == null) HomeScreen(remote, query, { query = it }, homeList, open = { page = Page(it) })
+            else DetailsScreen(remote, p, back = { page = null })
+        }
+
+        AnimatedVisibility(
+            visible = send != null,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp),
+        ) {
+            // Keep the last card while it slides away.
+            var last by remember { mutableStateOf(send) }
+            if (send != null) last = send
+            last?.let { SendCard(it, seconds, onDismiss = { remote.send = null }) }
+        }
+    }
+
+    if (remote.tvSheet) TvSheet(remote)
+}
+
+// MARK: Home
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun HomeScreen(
+    remote: Remote,
+    query: String,
+    onQuery: (String) -> Unit,
+    list: LazyListState,
+    open: (Meta.Item) -> Unit,
+) {
+    val rows = remember { mutableStateMapOf<String, List<Meta.Item>>() }
+    var rowsFailed by remember { mutableStateOf(false) }
+    var reloadRows by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reloadRows) {
+        rowsFailed = false
+        Meta.homeRows.map { (title, type, cat) ->
+            async { Meta.catalog(type, cat).also { if (it.isNotEmpty()) rows[title] = it } }
+        }.awaitAll().let { all -> rowsFailed = all.all { it.isEmpty() } }
+    }
+
+    // Search: wait for a pause in typing, keep the last results while the next ones load.
+    var results by remember { mutableStateOf<List<Meta.Item>?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableIntStateOf(0) }    // 0 all, 1 movies, 2 shows
+    val typedId = Title.idIn(query)
+    LaunchedEffect(query) {
+        if (query.isBlank() || typedId != null) {
+            results = null
+            searching = false
+            return@LaunchedEffect
+        }
         searching = true
-        delay(8_000)
+        delay(350)
+        results = Meta.search(query)
         searching = false
     }
 
-    // The title
-    var series by remember { mutableStateOf(false) }
-    var imdbId by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var meta by remember { mutableStateOf<Meta.Found?>(null) }
-    var season by remember { mutableIntStateOf(1) }
-    var episode by remember { mutableIntStateOf(1) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    // The title was filled in for you (from the share or the lookup): a later lookup may replace it; yours, not.
-    var autoName by remember { mutableStateOf(true) }
-    var editName by remember { mutableStateOf(false) }
-    var lookingUp by remember { mutableStateOf(false) }
-    var notFound by remember { mutableStateOf(false) }
-    // Shared a page: open it on the TV as soon as it's known to be a movie (a series waits for its episode).
-    var openWhenKnown by remember { mutableStateOf(false) }
-    var shareRun by remember { mutableIntStateOf(0) }     // the same page shared again looks it up again
-
-    val hostOk = host.trim().isNotEmpty()
-    val idOk = Title.isImdbId(imdbId)
-    val ready = hostOk && idOk && !busy
-    val tvLabel = tvName.ifEmpty { host.trim().ifEmpty { "the TV" } }
-
-    fun openOnTv() {
-        busy = true
-        failed = false
-        status = "Connecting… The first time, accept “Allow USB debugging?” on the TV (tick Always allow)."
-        scope.launch {
-            try {
-                var n = name.trim()
-                if (n.isEmpty()) {
-                    // Nuvio needs the name for its stream picker.
-                    n = Meta.lookup(imdbId)?.name.orEmpty()
-                    if (n.isEmpty()) error("Couldn't find this title's name. Type it in, then try again.")
-                    name = n
-                }
-                val title = Title(imdbId.trim(), n, series, season, episode)
-                TvLink.open(context, host, title)
-                prefs.edit().putString("host", host.trim()).putString("tvName", tvName).apply()
-                status = "Playing “${title.name}”" + (if (series) " S$season E$episode" else "") + " on $tvLabel."
-            } catch (e: Exception) {
-                failed = true
-                status = "Couldn't open it: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    // A shared IMDb page fills in the id (and the title, when the share says it).
-    if (shared != null) {
-        imdbId = shared.imdbId
-        if (shared.name.isNotEmpty()) {
-            name = shared.name
-            autoName = true
-        }
-        shared.series?.let { series = it }
-        status = null
-        failed = false
-        openWhenKnown = true
-        shareRun++
-        onSharedUsed()
-    }
-
-    // The id gives the title, its art and whether it's a movie or a series (Cinemeta).
-    LaunchedEffect(imdbId, shareRun) {
-        notFound = false
-        if (!Title.isImdbId(imdbId)) {
-            meta = null
-            return@LaunchedEffect
-        }
-        lookingUp = true
-        delay(300)      // typing: wait for the whole id
-        val found = Meta.lookup(imdbId)
-        lookingUp = false
-        meta = found
-        if (found == null) {
-            notFound = true
-            editName = true
-            openWhenKnown = false
-            return@LaunchedEffect
-        }
-        if (autoName || name.isBlank()) {
-            name = found.name
-            autoName = true
-        }
-        series = found.series
-        if (openWhenKnown) {
-            openWhenKnown = false
-            when {
-                found.series -> status = "Pick the season and episode, then play it."
-                hostOk && !busy -> openOnTv()
-                else -> status = "Pick your TV, then play it."
-            }
-        }
-    }
-
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Nuvio Remote") },
-                subtitle = {
-                    Text(
-                        when {
-                            hostOk && tvs.any { it.ready && it.host == host.trim() } -> "$tvLabel · ready"
-                            hostOk -> tvLabel
-                            searching -> "Looking for TVs…"
-                            else -> "No TV picked"
-                        },
-                    )
-                },
-                scrollBehavior = scroll,
-            )
-        },
-        bottomBar = {
-            PlayBar(
-                label = if (hostOk) "Play on $tvLabel" else "Play on TV",
-                enabled = ready,
-                busy = busy,
-                hint = when {
-                    busy -> null
-                    !hostOk -> "Pick a TV above"
-                    !idOk -> "Share an IMDb page, or paste its link"
-                    else -> null
-                },
-                onClick = { openOnTv() },
-            )
-        },
-    ) { inner ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(inner)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // MARK: Your TV
-            SectionHeader("Your TV") {
-                if (!searching) {
-                    TextButton(onClick = { finder.start(); searchRun++ }) {
-                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Search again")
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(brush = GlowBrush, fontWeight = FontWeight.Black)) { append("nuvio") }
+                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)) { append(" remote") }
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            TvChip(remote)
+        }
+        SearchField(query, onQuery, searching, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().imePadding()) {
+            when {
+                typedId != null -> item {
+                    // A pasted IMDb link or id: straight to its page.
+                    RowHeader("IMDb title")
+                    Surface(
+                        onClick = { open(Meta.Item(typedId, "", false)) },
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    ) {
+                        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(AppIcons.Movie, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(14.dp))
+                            Text("Open $typedId", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        }
                     }
                 }
-            }
-            if (tvs.isEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (searching) LoadingIndicator(Modifier.size(40.dp))
-                        else Icon(AppIcons.Tv, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(16.dp))
+
+                query.isNotBlank() -> {
+                    val all = results.orEmpty()
+                    val shown = when (filter) {
+                        1 -> all.filter { !it.series }
+                        2 -> all.filter { it.series }
+                        else -> all
+                    }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val labels = listOf(
+                                "All" to all.size,
+                                "Movies" to all.count { !it.series },
+                                "Shows" to all.count { it.series },
+                            )
+                            items(labels.size) { i ->
+                                FilterChip(
+                                    selected = filter == i,
+                                    onClick = { filter = i },
+                                    label = { Text(if (results == null) labels[i].first else "${labels[i].first}  ${labels[i].second}") },
+                                    shape = CircleShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    if (results == null) {
+                        item { PosterGridSkeleton() }
+                    } else if (shown.isEmpty()) {
+                        item {
+                            Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.Search, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    "Nothing found for “${query.trim()}”",
+                                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        items(shown.chunked(3), key = { row -> row.first().id }) { row ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                for (x in row) PosterCard(x, onClick = { open(x) }, modifier = Modifier.weight(1f))
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    item {
+                        val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
+                            val m = rows["Popular movies"].orEmpty().filter { it.background != null }.take(4)
+                            val s = rows["Popular shows"].orEmpty().filter { it.background != null }.take(4)
+                            m.zip(s).flatMap { (a, b) -> listOf(a, b) }
+                        }
+                        if (featured.isEmpty()) {
+                            Skeleton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).aspectRatio(16f / 10f), 28.dp)
+                        } else {
+                            HeroPager(featured, open = open, play = { remote.play(it) })
+                        }
+                    }
+                    if (remote.recents.isNotEmpty()) {
+                        item { RowHeader("Continue watching") }
+                        item {
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(remote.recents, key = { it.item.id }) { e ->
+                                    ContinueCard(
+                                        e,
+                                        open = { open(e.item) },
+                                        play = {
+                                            when {
+                                                e.hasNext -> remote.play(e.item, e.nextSeason, e.nextEpisode)
+                                                e.item.series -> remote.play(e.item, e.season, e.episode)
+                                                else -> remote.play(e.item)
+                                            }
+                                        },
+                                        forget = { remote.forget(e.item.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (rowsFailed) {
+                        item {
+                            Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Couldn't load the catalog. Check your internet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { reloadRows++ }) { Text("Retry") }
+                            }
+                        }
+                    }
+                    for ((title, _, _) in Meta.homeRows) {
+                        item(key = title) {
+                            RowHeader(title)
+                            val row = rows[title]
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (row == null) {
+                                    items(5) { Skeleton(Modifier.width(124.dp).aspectRatio(2f / 3f)) }
+                                } else {
+                                    items(row, key = { it.id }) { PosterCard(it, onClick = { open(it) }, modifier = Modifier.width(124.dp)) }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         Text(
-                            if (searching) "Looking for TVs on your Wi-Fi…" else "No TV found on this Wi-Fi. Enter its address.",
-                            style = MaterialTheme.typography.bodyLarge,
+                            "Needs USB debugging on the TV (Settings → System → Developer options) and the phone on the same Wi-Fi. " +
+                                "Share an IMDb page here, or paste its link in search.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
                         )
                     }
                 }
             }
-            for (tv in tvs) {
+            item { Spacer(Modifier.navigationBarsPadding()); BottomRoom() }
+        }
+    }
+}
+
+/** The TV you're sending to: a status dot and its name. Opens the TV sheet. */
+@Composable
+private fun TvChip(remote: Remote) {
+    val dot = when {
+        remote.tvReady -> Color(0xFF4ADE80)
+        remote.host.isNotBlank() -> Color(0xFFFBBF24)
+        else -> MaterialTheme.colorScheme.outline
+    }
+    Surface(
+        onClick = { remote.tvSheet = true },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(8.dp))
+            Icon(AppIcons.Tv, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (remote.host.isBlank()) "Pick TV" else remote.tvLabel,
+                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 130.dp),
+            )
+        }
+    }
+}
+
+/** The search pill: the accent edge lights up while it's focused, and moves while results load. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SearchField(query: String, onQuery: (String) -> Unit, busy: Boolean, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .glowBorder(28.dp, active = busy, idleAlpha = if (focused) 0.9f else 0f),
+    ) {
+        BasicTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            modifier = Modifier.fillMaxSize().onFocusChanged { focused = it.isFocused },
+            decorationBox = { field ->
+                Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text("Search movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        field()
+                    }
+                    if (busy) LoadingIndicator(Modifier.size(28.dp))
+                    else if (query.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close, "Clear",
+                            Modifier.clip(CircleShape).clickable { onQuery(""); focus.clearFocus() }.padding(4.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** Big backdrops of what's popular, peeking at the next one, turning on their own every few seconds. */
+@Composable
+private fun HeroPager(items: List<Meta.Item>, open: (Meta.Item) -> Unit, play: (Meta.Item) -> Unit) {
+    val pager = rememberPagerState(pageCount = { items.size })
+    var touched by remember { mutableStateOf(false) }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress }.collect { if (it) touched = true }
+    }
+    LaunchedEffect(touched) {
+        if (!touched) while (true) {
+            delay(6_000)
+            pager.animateScrollToPage((pager.currentPage + 1) % items.size)
+        }
+    }
+    Column {
+        HorizontalPager(
+            state = pager,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier.padding(top = 8.dp),
+        ) { i ->
+            val item = items[i]
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable { open(item) },
+            ) {
+                AsyncImage(item.background, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Black.copy(alpha = 0.15f), 1f to Color.Black.copy(alpha = 0.9f)),
+                    ),
+                )
+                Row(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TitleArt(item, height = 52.dp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Pill(if (item.series) "Show" else "Movie", accent = true)
+                            item.year?.let { Pill(it) }
+                            item.rating?.let { Pill("★ $it") }
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    PlayDot(onClick = { if (item.series) open(item) else play(item) }, size = 52.dp)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
+            repeat(items.size) { i ->
+                val on = pager.currentPage == i
+                Box(
+                    Modifier
+                        .padding(horizontal = 3.dp)
+                        .height(6.dp)
+                        .width(if (on) 20.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(if (on) GlowBrush else SolidColor(MaterialTheme.colorScheme.outlineVariant)),
+                )
+            }
+        }
+    }
+}
+
+/** The title's logo art when Cinemeta has it, its name otherwise. */
+@Composable
+private fun TitleArt(item: Meta.Item, height: Dp, big: Boolean = false) {
+    var logoFailed by remember(item.logo) { mutableStateOf(item.logo == null) }
+    if (!logoFailed) {
+        AsyncImage(
+            item.logo, item.name,
+            Modifier.height(height).widthIn(max = 260.dp),
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomStart,
+            onError = { logoFailed = true },
+        )
+    } else {
+        Text(
+            item.name, color = Color.White, fontWeight = FontWeight.Black,
+            style = if (big) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A title you've played: its backdrop, what's next, and a play button for it. Long-press to remove. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, forget: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .width(264.dp)
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .combinedClickable(onClick = open, onLongClick = { menu = true }),
+    ) {
+        AsyncImage(e.item.background ?: e.item.poster, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f))))
+        Row(Modifier.align(Alignment.BottomStart).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        e.hasNext -> "UP NEXT · S${e.nextSeason} E${e.nextEpisode}"
+                        e.item.series -> "LAST PLAYED · S${e.season} E${e.episode}"
+                        else -> "WATCH AGAIN"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black,
+                )
+                Text(
+                    e.item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (e.hasNext && e.nextName != null) {
+                    Text(
+                        e.nextName, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            PlayDot(onClick = play)
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Remove from Continue watching") }, onClick = { menu = false; forget() })
+        }
+    }
+}
+
+@Composable
+private fun PosterGridSkeleton() {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(3) { Skeleton(Modifier.weight(1f).aspectRatio(2f / 3f)) }
+            }
+        }
+    }
+}
+
+// MARK: Title page
+
+private val airDate = DateTimeFormatter.ofPattern("MMM d, yyyy").withZone(ZoneId.systemDefault())
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DetailsScreen(remote: Remote, page: Page, back: () -> Unit) {
+    var details by remember(page) { mutableStateOf<Meta.Details?>(null) }
+    var failed by remember(page) { mutableStateOf(false) }
+    var attempt by remember(page) { mutableIntStateOf(0) }
+    LaunchedEffect(page, attempt) {
+        failed = false
+        val d = Meta.details(page.item.id, if (page.typeKnown) page.item.series else null)
+        details = d
+        failed = d == null
+        if (d != null && page.autoPlay && attempt == 0 && !d.item.series) remote.play(d.item, details = d)
+    }
+    val d = details
+    // The page's art when it's in, what the list had until then.
+    val item = d?.item?.let { it.copy(poster = it.poster ?: page.item.poster, background = it.background ?: page.item.background) } ?: page.item
+    val entry = remote.entry(item.id)
+    val busy = remote.send is Send.Busy
+
+    var season by remember(page) { mutableIntStateOf(-1) }
+    var manualSeason by rememberSaveable(page.item.id) { mutableIntStateOf(1) }
+    var manualEpisode by rememberSaveable(page.item.id) { mutableIntStateOf(1) }
+    if (d != null && season < 0 && d.seasons.isNotEmpty()) {
+        season = when {
+            entry?.hasNext == true -> entry.nextSeason
+            entry != null && entry.season in d.seasons -> entry.season
+            else -> d.first()?.season ?: d.seasons.first()
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Box(Modifier.fillMaxWidth().height(380.dp)) {
+                if (item.background != null) {
+                    AsyncImage(item.background, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                } else if (item.poster != null) {
+                    AsyncImage(item.poster, null, Modifier.matchParentSize().blur(32.dp).alpha(0.7f), contentScale = ContentScale.Crop)
+                }
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(0f to Ink.copy(alpha = 0.55f), 0.25f to Color.Transparent, 0.6f to Ink.copy(alpha = 0.45f), 1f to Ink),
+                    ),
+                )
+                Surface(
+                    onClick = back,
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier.statusBarsPadding().padding(12.dp).size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+                }
+                Row(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
+                    if (item.poster != null) {
+                        AsyncImage(
+                            item.poster, null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.width(96.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)),
+                        )
+                        Spacer(Modifier.width(16.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (item.name.isNotBlank()) TitleArt(item, height = 64.dp, big = true)
+                        else if (!failed) LoadingIndicator()
+                        val facts = listOfNotNull(item.year, d?.runtime, item.rating?.let { "★ $it" })
+                        if (facts.isNotEmpty()) {
+                            Text(facts.joinToString("  ·  "), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (item.genres.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (g in item.genres) Pill(g) }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (failed) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Couldn't load this title.", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { attempt++ }) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Try again")
+                    }
+                }
+            }
+        }
+
+        // The one big button: the movie, the next episode, or the first one.
+        item {
+            val series = d?.item?.series ?: item.series
+            val firstEp = d?.first()
+            val (label, go) = when {
+                d == null -> "Loading…" to {}
+                !series -> "Play on ${remote.tvLabel}" to { remote.play(item, details = d) }
+                entry?.hasNext == true -> "Play next · S${entry.nextSeason} E${entry.nextEpisode}" to {
+                    remote.play(item, entry.nextSeason, entry.nextEpisode, d)
+                }
+                d.episodes.isEmpty() -> "Play S$manualSeason E$manualEpisode" to { remote.play(item, manualSeason, manualEpisode, d) }
+                entry != null -> "Play again · S${entry.season} E${entry.episode}" to { remote.play(item, entry.season, entry.episode, d) }
+                firstEp != null -> "Play S${firstEp.season} E${firstEp.episode}" to { remote.play(item, firstEp.season, firstEp.episode, d) }
+                else -> "Play" to { remote.play(item, 1, 1, d) }
+            }
+            GlowButton(
+                label, onClick = go, enabled = d != null, busy = busy,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            )
+        }
+
+        if (d != null) {
+            item {
+                var expanded by remember { mutableStateOf(false) }
+                Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    d.description?.let {
+                        Text(
+                            it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { expanded = !expanded },
+                        )
+                    }
+                    if (d.cast.isNotEmpty()) {
+                        Text(
+                            "Starring " + d.cast.joinToString(", "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (d != null && d.item.series) {
+            if (d.episodes.isEmpty()) {
+                item {
+                    RowHeader("Pick an episode")
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Stepper("Season", manualSeason, { manualSeason = it }, Modifier.weight(1f))
+                        Stepper("Episode", manualEpisode, { manualEpisode = it }, Modifier.weight(1f))
+                    }
+                }
+            } else {
+                item {
+                    RowHeader("Episodes")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(d.seasons) { s ->
+                            FilterChip(
+                                selected = s == season,
+                                onClick = { season = s },
+                                label = { Text(if (s == 0) "Specials" else "Season $s") },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                items(d.episodes.filter { it.season == season }, key = { "${it.season}:${it.episode}" }) { ep ->
+                    val tag = when {
+                        entry?.hasNext == true && entry.nextSeason == ep.season && entry.nextEpisode == ep.episode -> "UP NEXT"
+                        entry != null && entry.season == ep.season && entry.episode == ep.episode -> "LAST PLAYED"
+                        else -> null
+                    }
+                    EpisodeRow(ep, tag, enabled = !busy, onClick = { remote.play(item, ep.season, ep.episode, d) })
+                }
+            }
+        }
+        item { Spacer(Modifier.navigationBarsPadding()); BottomRoom() }
+    }
+}
+
+/** An episode: its still, number and name, air date and rating, and the start of its story. Tap to play it. */
+@Composable
+private fun EpisodeRow(ep: Meta.Episode, tag: String?, enabled: Boolean, onClick: () -> Unit) {
+    val aired = ep.aired
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled && aired, onClick = onClick)
+            .alpha(if (aired) 1f else 0.5f)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier
+                .width(140.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .then(if (tag == "UP NEXT") Modifier.glowBorder(14.dp, active = false, idleAlpha = 1f) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("E${ep.episode}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.outline)
+            if (ep.thumbnail != null) AsyncImage(ep.thumbnail, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            if (aired) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp), tint = Color.White)
+                }
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            if (tag != null) {
+                Text(tag, style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black)
+            }
+            Text(
+                "${ep.episode}. ${ep.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            val facts = listOfNotNull(
+                ep.released?.let { (if (aired) "" else "Airs ") + airDate.format(it) },
+                ep.rating?.let { "★ $it" },
+            )
+            if (facts.isNotEmpty()) {
+                Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ep.overview?.let {
+                Text(
+                    it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// MARK: TV sheet
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TvSheet(remote: Remote) {
+    val context = LocalContext.current
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var manual by remember { mutableStateOf(remote.host.isNotBlank() && remote.tvName.isBlank()) }
+    var address by remember { mutableStateOf(if (remote.tvName.isBlank()) remote.host else "") }
+    ModalBottomSheet(
+        onDismissRequest = { remote.tvSheet = false },
+        sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Your TV", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (remote.lookingForTvs) LoadingIndicator(Modifier.size(32.dp))
+                else TextButton(onClick = { remote.searchTvs() }) {
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Search again")
+                }
+            }
+            if (remote.tvs.isEmpty()) {
+                Text(
+                    if (remote.lookingForTvs) "Looking for TVs on your Wi-Fi…" else "No TV found on this Wi-Fi. Enter its address below.",
+                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            for (tv in remote.tvs) {
                 TvCard(
                     tv = tv,
-                    selected = tv.ready && tv.host == host.trim(),
+                    selected = tv.ready && tv.host == remote.host.trim(),
                     onClick = {
                         if (tv.ready) {
-                            host = tv.host
-                            tvName = tv.name
                             manual = false
+                            remote.pick(tv.host, tv.name)
                         }
                     },
                 )
             }
-            AnimatedVisibility(visible = manual || (!searching && tvs.none { it.ready })) {
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it; tvName = "" },
-                    label = { Text("TV address") },
-                    placeholder = { Text("192.168.1.7") },
-                    supportingText = { Text("On the TV: Settings → Network & Internet") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.large,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            AnimatedVisibility(visible = manual || (!remote.lookingForTvs && remote.tvs.none { it.ready })) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        label = { Text("TV address") },
+                        placeholder = { Text("192.168.1.7") },
+                        supportingText = { Text("On the TV: Settings → Network & Internet") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (address.isNotBlank()) remote.pick(address.trim(), "") }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { remote.pick(address.trim(), "") }, enabled = address.isNotBlank()) { Text("Use") }
+                }
             }
-            if (!manual && tvs.any { it.ready }) {
+            if (!manual && remote.tvs.any { it.ready }) {
                 TextButton(onClick = { manual = true }) { Text("Enter an address instead") }
             }
-
-            // MARK: What to watch
-            SectionHeader("What to watch")
-            OutlinedTextField(
-                value = imdbId,
-                onValueChange = { imdbId = Title.idIn(it) ?: it.trim() },     // a pasted IMDb link works too
-                label = { Text("IMDb link or ID") },
-                placeholder = { Text("tt0120737") },
-                supportingText = { Text("Or share an IMDb page here, from Chrome or the IMDb app") },
-                isError = imdbId.isNotEmpty() && !idOk,
-                singleLine = true,
-                shape = MaterialTheme.shapes.large,
-                trailingIcon = {
-                    TextButton(onClick = {
-                        clipboard.getText()?.text?.let { t -> Title.idIn(t)?.let { imdbId = it; autoName = true } }
-                    }) { Text("Paste") }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            AnimatedContent(targetState = Triple(meta, lookingUp, idOk), label = "title") { (m, looking, valid) ->
-                when {
-                    looking -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                        LoadingIndicator()
-                    }
-                    m != null -> TitleCard(m)
-                    valid && notFound -> NoteCard(Icons.Rounded.Warning, "Not on Cinemeta. Type the title below.", error = true)
-                    else -> Spacer(Modifier.height(0.dp))
-                }
-            }
-
-            if (idOk) {
-                // Movie or series: set by the lookup, yours to change.
-                Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                    ToggleButton(
-                        checked = !series,
-                        onCheckedChange = { series = false },
-                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(AppIcons.Movie, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Movie")
-                    }
-                    ToggleButton(
-                        checked = series,
-                        onCheckedChange = { series = true },
-                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(AppIcons.Series, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Series")
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = idOk && series, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Stepper("Season", season, { season = it }, Modifier.weight(1f))
-                    Stepper("Episode", episode, { episode = it }, Modifier.weight(1f))
-                }
-            }
-
-            if (idOk) {
-                AnimatedVisibility(visible = editName || notFound) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it; autoName = false },
-                        label = { Text("Name shown in Nuvio") },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (!editName && !notFound) {
-                    TextButton(onClick = { editName = true }) {
-                        Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Edit the name")
-                    }
-                }
-            }
-
-            AnimatedContent(targetState = status to failed, label = "status") { (s, bad) ->
-                if (s != null) NoteCard(if (bad) Icons.Rounded.Warning else Icons.Rounded.Info, s, error = bad)
-            }
-
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(
-                "Needs USB debugging on the TV (Settings → System → Developer options) and the phone on the same Wi-Fi.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
+                "Needs USB debugging on the TV: Settings → System → About → press Android TV OS build 7 times, then " +
+                    "Developer options → USB debugging. The first time, accept “Allow USB debugging?” on the TV and tick Always allow.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
-}
-
-@Composable
-private fun SectionHeader(text: String, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f),
-        )
-        action()
-    }
-}
-
-/** A TV: its name and address; the selected one gets the expressive cookie badge and the primary container. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun TvCard(tv: TvFinder.Tv, selected: Boolean, onClick: () -> Unit) {
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        label = "tv",
-    )
-    Card(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = container),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(52.dp)
-                    .clip(if (selected) MaterialShapes.Cookie9Sided.toShape() else MaterialShapes.Circle.toShape())
-                    .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    AppIcons.Tv, null, Modifier.size(26.dp),
-                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tv.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (tv.ready) tv.host else "${tv.host} · turn on USB debugging on this TV",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-/** The title from Cinemeta: its backdrop behind, the poster, then year · genres · rating · runtime. */
-@Composable
-private fun TitleCard(m: Meta.Found) {
-    Card(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 180.dp)) {
-            if (m.background != null) {
-                AsyncImage(
-                    model = m.background, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
-                Box(
-                    Modifier.matchParentSize().background(
-                        Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.35f))),
-                    ),
-                )
-            }
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (m.poster != null) {
-                    AsyncImage(
-                        model = m.poster, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.width(96.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                }
-                val onArt = if (m.background != null) Color.White else MaterialTheme.colorScheme.onSurface
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        m.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                        color = onArt, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    )
-                    val details = listOfNotNull(m.year, m.genres.takeIf { it.isNotEmpty() }?.joinToString(", "), m.runtime)
-                    if (details.isNotEmpty()) {
-                        Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = onArt.copy(alpha = 0.85f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill(if (m.series) "Series" else "Movie")
-                        m.rating?.let { Pill("★ $it") }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Pill(text: String) {
-    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
-        Text(
-            text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-    }
-}
-
-/** Season or episode: − number +. */
-@Composable
-private fun Stepper(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier) {
-        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = { if (value > 1) onChange(value - 1) }, enabled = value > 1) {
-                    Text("−", style = MaterialTheme.typography.titleLarge)
-                }
-                AnimatedContent(targetState = value, label = label) { v ->
-                    Text(
-                        "$v", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                }
-                FilledTonalIconButton(onClick = { onChange(value + 1) }) {
-                    Text("+", style = MaterialTheme.typography.titleLarge)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NoteCard(icon: ImageVector, text: String, error: Boolean) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                icon, null,
-                tint = if (error) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-/** The one action, always at hand: a large expressive button (its shape morphs when pressed). */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun PlayBar(label: String, enabled: Boolean, busy: Boolean, hint: String?, onClick: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
-        Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val height = ButtonDefaults.LargeContainerHeight
-            Button(
-                onClick = onClick,
-                enabled = enabled,
-                shapes = ButtonDefaults.shapes(),
-                contentPadding = ButtonDefaults.contentPaddingFor(height),
-                modifier = Modifier.fillMaxWidth().heightIn(min = height),
-            ) {
-                if (busy) {
-                    LoadingIndicator(Modifier.size(ButtonDefaults.iconSizeFor(height)), color = MaterialTheme.colorScheme.onPrimary)
-                } else {
-                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.iconSizeFor(height)))
-                }
-                Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
-                Text(label, style = ButtonDefaults.textStyleFor(height), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (hint != null) {
-                Text(
-                    hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+            TextButton(onClick = {
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm.setPrimaryClip(ClipData.newPlainText("Crash report", CrashLog.report(context)))
+            }) { Text("Copy crash report") }
         }
     }
 }

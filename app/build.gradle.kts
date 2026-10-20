@@ -4,37 +4,36 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// CI (the release workflow) passes the release key and the version through the environment; a local build without
-// them is a debug-signed one.
-val keystoreFile = System.getenv("KEYSTORE_FILE")?.let(::file)?.takeIf { it.exists() }
-
 android {
     namespace = "dev.nuvioremote"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.nuvioremote"
+        applicationId = "com.dave.nuvioremote"
         minSdk = 26
         targetSdk = 36
-        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
+        // CI run number keeps every build installable over the last one.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "2.0"
     }
 
+    // CI writes ci-debug.keystore at the repo root so every build is signed with the same key.
+    val ciKeystore = rootProject.file("ci-debug.keystore")
     signingConfigs {
-        if (keystoreFile != null) {
-            create("release") {
-                storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEYSTORE_PASSWORD")
-            }
+        create("ci") {
+            storeFile = ciKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName(if (ciKeystore.exists()) "ci" else "debug")
         }
     }
     compileOptions {
