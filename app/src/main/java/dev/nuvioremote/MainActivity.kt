@@ -225,13 +225,13 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         TvKeys.press(context, host, code)
     }
 
-    fun setNotify(on: Boolean) {
+    fun changeNotify(on: Boolean) {
         notifyOn = on
         prefs.edit().putBoolean(RemoteService.PREF_NOTIFY, on).apply()
         if (on) showNotification() else RemoteService.stop(context)
     }
 
-    fun setVolumeKeys(on: Boolean) {
+    fun changeVolumeKeys(on: Boolean) {
         volumeKeys = on
         prefs.edit().putBoolean(RemoteService.PREF_VOLUME_KEYS, on).apply()
         if (notifyOn && host.isNotBlank()) RemoteService.settingsChanged(context)

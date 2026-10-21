@@ -170,12 +170,12 @@ fun RemoteSheet(remote: Remote) {
                 SwitchRow(
                     "Remote on the lock screen",
                     "Keeps these controls in your notifications and lock screen media player",
-                    remote.notifyOn, remote::setNotify,
+                    remote.notifyOn, remote::changeNotify,
                 )
                 SwitchRow(
                     "Volume buttons control the TV",
                     "While the remote is showing and nothing plays on the phone",
-                    remote.volumeKeys, remote::setVolumeKeys, enabled = remote.notifyOn,
+                    remote.volumeKeys, remote::changeVolumeKeys, enabled = remote.notifyOn,
                 )
             }
         }
