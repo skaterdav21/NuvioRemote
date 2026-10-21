@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notification buttons, for a light notification shade (values-night has the dark one). -->
+    <color name="n_icon">#FF3B2F66</color>
+    <color name="n_btn">#1F7B5CFF</color>
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A round button in the notification. -->
+    <style name="NBtn">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_gravity">center</item>
+        <item name="android:background">@drawable/n_btn_bg</item>
+        <item name="android:padding">8dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">@color/n_icon</item>
+    </style>
+
+    <style name="NBtn.Play">
+        <item name="android:layout_width">52dp</item>
+        <item name="android:layout_height">52dp</item>
+        <item name="android:background">@drawable/n_play_bg</item>
+        <item name="android:padding">13dp</item>
+        <item name="android:tint">#FFFFFFFF</item>
+    </style>
+
+    <!-- The volume pill's buttons: no circle of their own. -->
+    <style name="NBtn.Flat">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:background">@null</item>
+        <item name="android:padding">7dp</item>
+    </style>
+</resources>

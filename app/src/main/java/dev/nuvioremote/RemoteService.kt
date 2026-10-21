@@ -10,7 +10,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.drawable.Icon
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import android.media.AudioAttributes
 import android.media.MediaMetadata
 import android.media.VolumeProvider
@@ -18,6 +23,8 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.view.View
+import android.widget.RemoteViews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,12 +37,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The remote in the notification shade and on the lock screen: a media session for what was last sent to the TV,
- * so it shows as a media player (the lock screen's media controls, Samsung's Now Bar). Its buttons are key presses
- * on the TV: rewind, play/pause, fast forward, back. With "volume buttons" on, the phone's volume keys turn the TV's
+ * The remote as an ordinary notification, in the shade's normal list and on the lock screen (not the media player,
+ * which tucked it away in the Now Bar). Folded it shows what's on the TV with rewind, play/pause and fast forward;
+ * opened it adds back, home, the arrows and OK, and volume. Every button is a key press on the TV.
+ *
+ * A media session stays behind the scenes for the phone's volume keys ("volume buttons" on): they turn the TV's
  * volume while nothing is playing on the phone itself.
  *
- * A foreground service so it stays while the app is closed. Close it from its ✕ (or turn it off in the remote).
+ * A foreground service so it stays while the app is closed. Close it from its ✕, by swiping it away, or in the remote.
  */
 class RemoteService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -56,9 +65,14 @@ class RemoteService : Service() {
     override fun onCreate() {
         super.onCreate()
         TvKeys.init(this)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "TV remote", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Remote controls for the TV, in the shade and on the lock screen"
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.deleteNotificationChannel(OLD_CHANNEL)      // v2.1's: silent, so it sank to the bottom
+        // Default importance keeps it with your other notifications, not folded into "Silent"; no sound or buzz.
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "TV remote", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Remote controls for the TV, in your notifications and on the lock screen"
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
@@ -91,7 +105,7 @@ class RemoteService : Service() {
                     artUrl = url
                     art = null
                     if (url != null) scope.launch {
-                        art = withContext(Dispatchers.IO) { bitmap(url) }
+                        art = withContext(Dispatchers.IO) { thumb(url) }
                         refresh()
                     }
                 }
@@ -117,14 +131,6 @@ class RemoteService : Service() {
         override fun onSkipToNext() = key(TvKeys.FAST_FORWARD)
         override fun onSkipToPrevious() = key(TvKeys.REWIND)
         override fun onStop() = stopSelf()
-        override fun onCustomAction(action: String, extras: android.os.Bundle?) {
-            when (action) {
-                CUSTOM_REWIND -> key(TvKeys.REWIND)
-                CUSTOM_FORWARD -> key(TvKeys.FAST_FORWARD)
-                CUSTOM_BACK -> key(TvKeys.BACK)
-                CUSTOM_CLOSE -> stop(this@RemoteService)
-            }
-        }
     }
 
     private fun key(code: Int) {
@@ -170,23 +176,21 @@ class RemoteService : Service() {
 
     private fun refresh() {
         if (!::session.isInitialized) return
+        // The session only carries the volume keys (and headset buttons) now; its title labels the volume slider.
+        // No media-style notification is tied to it, so it doesn't turn into a media player.
         session.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" })
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, tv.ifEmpty { "Nuvio Remote" })
-                .apply { art?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, tv.ifEmpty { "Nuvio Remote" })
                 .build(),
         )
-        // Android 13+ draws its media controls from this: play/pause in the middle, the custom actions around it.
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
-                .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
-                .addCustomAction(PlaybackState.CustomAction.Builder(CUSTOM_REWIND, "Rewind", R.drawable.ic_n_rewind).build())
-                .addCustomAction(PlaybackState.CustomAction.Builder(CUSTOM_FORWARD, "Fast forward", R.drawable.ic_n_forward).build())
-                .addCustomAction(PlaybackState.CustomAction.Builder(CUSTOM_BACK, "Back", R.drawable.ic_n_back).build())
-                .addCustomAction(PlaybackState.CustomAction.Builder(CUSTOM_CLOSE, "Close remote", R.drawable.ic_n_close).build())
+                .setActions(
+                    PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND,
+                )
                 .build(),
         )
         getSystemService(NotificationManager::class.java).notify(ID, notification())
@@ -198,44 +202,58 @@ class RemoteService : Service() {
         else startForeground(ID, notification())
     }
 
-    /** For Android 12 and older (13+ uses the session's actions): the same buttons as notification actions. */
     private fun notification(): Notification {
-        fun action(icon: Int, label: String, code: Int) = Notification.Action.Builder(
-            Icon.createWithResource(this, icon), label,
-            PendingIntent.getService(
-                this, code, Intent(this, RemoteService::class.java).setAction(ACTION_KEY).putExtra(EXTRA_KEY, code),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            ),
-        ).build()
+        val line = subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" }
         val close = PendingIntent.getService(
             this, 1, Intent(this, RemoteService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        fun RemoteViews.common() {
+            setTextViewText(R.id.title, title)
+            setTextViewText(R.id.subtitle, line)
+            setImageViewResource(R.id.play, if (playing) R.drawable.ic_n_pause else R.drawable.ic_n_play)
+            setContentDescription(R.id.play, if (playing) "Pause" else "Play")
+            setOnClickPendingIntent(R.id.rewind, press(TvKeys.REWIND))
+            setOnClickPendingIntent(R.id.play, press(TvKeys.PLAY_PAUSE))
+            setOnClickPendingIntent(R.id.forward, press(TvKeys.FAST_FORWARD))
+        }
+        val small = RemoteViews(packageName, R.layout.notif_remote_small).apply { common() }
+        val big = RemoteViews(packageName, R.layout.notif_remote_big).apply {
+            common()
+            art?.let { setImageViewBitmap(R.id.art, it) }
+            setViewVisibility(R.id.art, if (art != null) View.VISIBLE else View.GONE)
+            setOnClickPendingIntent(R.id.close, close)
+            listOf(
+                R.id.back to TvKeys.BACK, R.id.home to TvKeys.HOME,
+                R.id.up to TvKeys.UP, R.id.down to TvKeys.DOWN, R.id.left to TvKeys.LEFT, R.id.right to TvKeys.RIGHT,
+                R.id.ok to TvKeys.OK,
+                R.id.vol_down to TvKeys.VOLUME_DOWN, R.id.mute to TvKeys.MUTE, R.id.vol_up to TvKeys.VOLUME_UP,
+            ).forEach { (id, code) -> setOnClickPendingIntent(id, press(code)) }
+        }
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_remote)
             .setContentTitle(title)
-            .setContentText(subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" })
+            .setContentText(line)
             .setSubText(tv.ifEmpty { null })
-            .setLargeIcon(art)
+            .setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(small)
+            .setCustomBigContentView(big)
             .setContentIntent(openApp())
             .setDeleteIntent(close)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setColor(0xFF9B6BFF.toInt())
-            .setCategory(Notification.CATEGORY_TRANSPORT)
-            .addAction(action(R.drawable.ic_n_rewind, "Rewind", TvKeys.REWIND))
-            .addAction(
-                if (playing) action(R.drawable.ic_n_pause, "Pause", TvKeys.PLAY_PAUSE)
-                else action(R.drawable.ic_n_play, "Play", TvKeys.PLAY_PAUSE),
-            )
-            .addAction(action(R.drawable.ic_n_forward, "Fast forward", TvKeys.FAST_FORWARD))
-            .addAction(action(R.drawable.ic_n_back, "Back", TvKeys.BACK))
-            .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_n_close), "Close", close).build())
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
             .build()
     }
+
+    /** A notification button: one key press on the TV. */
+    private fun press(code: Int): PendingIntent = PendingIntent.getService(
+        this, code, Intent(this, RemoteService::class.java).setAction(ACTION_KEY).putExtra(EXTRA_KEY, code),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     /** Tapping it opens the app on its remote. */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
@@ -245,8 +263,8 @@ class RemoteService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** A poster or backdrop for the media card, scaled down to about 512 px. */
-    private fun bitmap(url: String): Bitmap? = runCatching {
+    /** The backdrop (or poster) as a small 16:9 picture with rounded corners, for the opened notification. */
+    private fun thumb(url: String): Bitmap? = runCatching {
         val bytes = (URL(url).openConnection() as HttpURLConnection).run {
             connectTimeout = 6000
             readTimeout = 10000
@@ -255,12 +273,29 @@ class RemoteService : Service() {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 512) sample *= 2
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= THUMB_H) sample *= 2
+        val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        // Centre-crop to 16:9 at THUMB_H tall, then round the corners (a notification can't clip its pictures).
+        val w = THUMB_H * 16 / 9
+        val scale = maxOf(w.toFloat() / src.width, THUMB_H.toFloat() / src.height)
+        val shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(Matrix().apply {
+                setScale(scale, scale)
+                postTranslate((w - src.width * scale) / 2f, (THUMB_H - src.height * scale) / 2f)
+            })
+        }
+        Bitmap.createBitmap(w, THUMB_H, Bitmap.Config.ARGB_8888).also { out ->
+            val r = THUMB_H * 0.16f
+            Canvas(out).drawRoundRect(RectF(0f, 0f, w.toFloat(), THUMB_H.toFloat()), r, r,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader })
+        }
     }.getOrNull()
 
     companion object {
-        private const val CHANNEL = "remote"
+        private const val CHANNEL = "tv_remote"
+        private const val OLD_CHANNEL = "remote"
+        private const val THUMB_H = 180
         private const val ID = 7
         private const val ACTION_KEY = "dev.nuvioremote.KEY"
         private const val ACTION_STOP = "dev.nuvioremote.STOP"
@@ -271,10 +306,6 @@ class RemoteService : Service() {
         private const val EXTRA_TV = "tv"
         private const val EXTRA_ART = "art"
         private const val EXTRA_JUST_SENT = "justSent"
-        private const val CUSTOM_REWIND = "rewind"
-        private const val CUSTOM_FORWARD = "forward"
-        private const val CUSTOM_BACK = "back"
-        private const val CUSTOM_CLOSE = "close"
         const val PREF_NOTIFY = "notify"
         const val PREF_VOLUME_KEYS = "volumeKeys"
 

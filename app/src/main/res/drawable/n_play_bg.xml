@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Play/pause: the app's blue, violet and rose glow. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <gradient android:angle="315" android:startColor="#FF5B8CFF" android:centerColor="#FF9B6BFF" android:endColor="#FFFF6FAE" />
+</shape>

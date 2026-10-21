@@ -168,8 +168,8 @@ fun RemoteSheet(remote: Remote) {
 
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SwitchRow(
-                    "Remote on the lock screen",
-                    "Keeps these controls in your notifications and lock screen media player",
+                    "Remote in notifications",
+                    "Keeps these controls in your notifications and on the lock screen",
                     remote.notifyOn, remote::changeNotify,
                 )
                 SwitchRow(
