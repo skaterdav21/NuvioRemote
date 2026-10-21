@@ -1,0 +1,299 @@
+package dev.nuvioremote
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * The remote: a D-pad with OK, back and home, play/pause between rewind and fast forward, and volume. Keys fire on
+ * touch-down (it feels instant); the arrows, seeking and volume repeat while held.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RemoteSheet(remote: Remote) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val error by TvKeys.error.collectAsState()
+    ModalBottomSheet(
+        onDismissRequest = { remote.remoteSheet = false },
+        sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            // What's on, and where.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val last = remote.recents.firstOrNull()
+                if (last?.item?.poster != null) {
+                    AsyncImage(
+                        last.item.poster, null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(44.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        last?.item?.name ?: "Remote", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(8.dp).clip(CircleShape).background(
+                                if (remote.tvReady) Color(0xFF4ADE80) else if (remote.host.isNotBlank()) Color(0xFFFBBF24)
+                                else MaterialTheme.colorScheme.outline,
+                            ),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            listOfNotNull(
+                                last?.takeIf { it.item.series }?.let { "S${it.season} E${it.episode}" },
+                                if (remote.host.isBlank()) "No TV picked" else remote.tvLabel,
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = error != null) {
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                        Spacer(Modifier.width(10.dp))
+                        Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+
+            DPad(remote)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                PillKey("Back", Icons.AutoMirrored.Rounded.ArrowBack, { remote.press(TvKeys.BACK) }, Modifier.weight(1f))
+                PillKey("Home", Icons.Rounded.Home, { remote.press(TvKeys.HOME) }, Modifier.weight(1f))
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                RemoteKey({ remote.press(TvKeys.REWIND) }, Modifier.size(68.dp), repeat = true, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                    Icon(AppIcons.FastRewind, "Rewind", Modifier.size(30.dp))
+                }
+                RemoteKey({ remote.press(TvKeys.PLAY_PAUSE) }, Modifier.size(88.dp), fill = GlowBrush) {
+                    Icon(AppIcons.PlayPause, "Play or pause", Modifier.size(40.dp), tint = Color.White)
+                }
+                RemoteKey({ remote.press(TvKeys.FAST_FORWARD) }, Modifier.size(68.dp), repeat = true, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                    Icon(AppIcons.FastForward, "Fast forward", Modifier.size(30.dp))
+                }
+            }
+
+            // Volume: − mute +
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RemoteKey({ remote.press(TvKeys.VOLUME_DOWN) }, Modifier.weight(1f).height(56.dp), repeat = true) {
+                        Icon(AppIcons.VolumeDown, "Volume down")
+                    }
+                    RemoteKey({ remote.press(TvKeys.MUTE) }, Modifier.weight(1f).height(56.dp)) {
+                        Icon(AppIcons.VolumeOff, "Mute")
+                    }
+                    RemoteKey({ remote.press(TvKeys.VOLUME_UP) }, Modifier.weight(1f).height(56.dp), repeat = true) {
+                        Icon(AppIcons.VolumeUp, "Volume up")
+                    }
+                }
+            }
+
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SwitchRow(
+                    "Remote on the lock screen",
+                    "Keeps these controls in your notifications and lock screen media player",
+                    remote.notifyOn, remote::setNotify,
+                )
+                SwitchRow(
+                    "Volume buttons control the TV",
+                    "While the remote is showing and nothing plays on the phone",
+                    remote.volumeKeys, remote::setVolumeKeys, enabled = remote.notifyOn,
+                )
+            }
+        }
+    }
+}
+
+/** The ring: four arrows around a big gradient OK. */
+@Composable
+private fun DPad(remote: Remote) {
+    Box(
+        Modifier
+            .size(268.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .glowBorder(134.dp, active = false, idleAlpha = 0.45f),
+    ) {
+        val arrow = Modifier.size(36.dp)
+        RemoteKey({ remote.press(TvKeys.UP) }, Modifier.align(Alignment.TopCenter).size(width = 116.dp, height = 82.dp), RoundedCornerShape(40.dp), repeat = true) {
+            Icon(Icons.Rounded.KeyboardArrowUp, "Up", arrow)
+        }
+        RemoteKey({ remote.press(TvKeys.DOWN) }, Modifier.align(Alignment.BottomCenter).size(width = 116.dp, height = 82.dp), RoundedCornerShape(40.dp), repeat = true) {
+            Icon(Icons.Rounded.KeyboardArrowDown, "Down", arrow)
+        }
+        RemoteKey({ remote.press(TvKeys.LEFT) }, Modifier.align(Alignment.CenterStart).size(width = 82.dp, height = 116.dp), RoundedCornerShape(40.dp), repeat = true) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Left", arrow)
+        }
+        RemoteKey({ remote.press(TvKeys.RIGHT) }, Modifier.align(Alignment.CenterEnd).size(width = 82.dp, height = 116.dp), RoundedCornerShape(40.dp), repeat = true) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", arrow)
+        }
+        RemoteKey({ remote.press(TvKeys.OK) }, Modifier.align(Alignment.Center).size(104.dp), fill = GlowBrush) {
+            Text("OK", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+        }
+    }
+}
+
+@Composable
+private fun PillKey(label: String, icon: ImageVector, onPress: () -> Unit, modifier: Modifier = Modifier) {
+    RemoteKey(onPress, modifier.height(56.dp), CircleShape, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * A remote button: fires on touch-down with a tick, shrinks a little while held, and with [repeat] keeps firing
+ * while held (after a short pause, like a TV remote).
+ */
+@Composable
+private fun RemoteKey(
+    onPress: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    repeat: Boolean = false,
+    fill: Brush? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val press by rememberUpdatedState(onPress)
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "press")
+    Box(
+        modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .then(if (fill != null) Modifier.background(fill) else Modifier)
+            .background(if (pressed) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+            .pointerInput(repeat) {
+                coroutineScope {
+                    awaitEachGesture {
+                        awaitFirstDown()
+                        pressed = true
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        press()
+                        val held = if (repeat) launch {
+                            delay(450)
+                            while (true) {
+                                press()
+                                delay(220)
+                            }
+                        } else null
+                        waitForUpOrCancellation()
+                        held?.cancel()
+                        pressed = false
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(enabled = enabled) { onChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+            )
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked, onCheckedChange = onChange, enabled = enabled,
+            colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+        )
+    }
+}

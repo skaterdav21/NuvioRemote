@@ -1,0 +1,124 @@
+package dev.nuvioremote
+
+import android.content.Context
+import android.view.KeyEvent
+import dadb.Dadb
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+
+/**
+ * The remote's buttons: key presses on the TV (`input keyevent`), sent in order over one ADB connection that stays
+ * open, so a press costs a shell call and not a handshake. Used by the in-app remote and the notification alike.
+ *
+ * Nuvio's player takes the media keys: play/pause toggles, fast forward / rewind seek, and D-pad left/right scrub
+ * while its controls are hidden.
+ */
+object TvKeys {
+    const val UP = KeyEvent.KEYCODE_DPAD_UP
+    const val DOWN = KeyEvent.KEYCODE_DPAD_DOWN
+    const val LEFT = KeyEvent.KEYCODE_DPAD_LEFT
+    const val RIGHT = KeyEvent.KEYCODE_DPAD_RIGHT
+    const val OK = KeyEvent.KEYCODE_DPAD_CENTER
+    const val BACK = KeyEvent.KEYCODE_BACK
+    const val HOME = KeyEvent.KEYCODE_HOME
+    const val PLAY_PAUSE = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+    const val FAST_FORWARD = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+    const val REWIND = KeyEvent.KEYCODE_MEDIA_REWIND
+    const val VOLUME_UP = KeyEvent.KEYCODE_VOLUME_UP
+    const val VOLUME_DOWN = KeyEvent.KEYCODE_VOLUME_DOWN
+    const val MUTE = KeyEvent.KEYCODE_VOLUME_MUTE
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Mutex()
+    private var conn: Dadb? = null
+    private var connHost: String? = null
+
+    /** Held buttons repeat; if the TV falls behind, extra presses are dropped rather than piling up. */
+    private val presses = Channel<Pair<String, Int>>(capacity = 3, onBufferOverflow = BufferOverflow.DROP_LATEST)
+
+    /** The last failure ("Can't reach the TV"), cleared by the next press that works. */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
+    private lateinit var app: Context
+
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        scope.launch {
+            for ((host, code) in presses) {
+                try {
+                    shell(host, "input keyevent $code")
+                    _error.value = null
+                } catch (e: Exception) {
+                    _error.value = e.message ?: "Can't reach the TV."
+                }
+            }
+        }
+    }
+
+    /** Queue a key press for the TV at [host]. Returns at once. */
+    fun press(context: Context, host: String, code: Int) {
+        init(context)
+        if (host.isBlank()) return
+        presses.trySend(host.trim() to code)
+    }
+
+    /**
+     * Whether Nuvio's player is playing, from the TV's media sessions (`dumpsys media_session`). Null when Nuvio has
+     * no session (not in the player) or the TV can't be reached.
+     */
+    suspend fun nuvioPlaying(context: Context, host: String): Boolean? {
+        init(context)
+        if (host.isBlank()) return null
+        val out = runCatching { shell(host.trim(), "dumpsys media_session") }.getOrNull() ?: return null
+        val at = out.indexOf("package=${TvLink.NUVIO}")
+        if (at < 0) return null
+        val block = out.substring(at, minOf(out.length, at + 4000))
+        // "state=PlaybackState {state=PLAYING(3), …" on newer Android, "state=PlaybackState {state=3, …" on older.
+        val s = Regex("""state=PlaybackState \{state=(\w+)""").find(block)?.groupValues?.get(1) ?: return null
+        return s.startsWith("PLAYING") || s == "3" || s.startsWith("BUFFERING") || s == "6"
+    }
+
+    /** Runs [command] on the TV over the kept connection; reconnects once if it went stale. */
+    private suspend fun shell(host: String, command: String): String = lock.withLock {
+        try {
+            exec(host, command)
+        } catch (e: Exception) {
+            drop()
+            exec(host, command)
+        }
+    }
+
+    private suspend fun exec(host: String, command: String): String {
+        val work = scope.async {
+            val d = conn?.takeIf { connHost == host }
+                ?: Dadb.create(host, TvLink.PORT, TvLink.keyPair(app)).also { drop(); conn = it; connHost = host }
+            d.shell(command).allOutput
+        }
+        return try {
+            withTimeout(12_000) { work.await() }
+        } catch (e: TimeoutCancellationException) {
+            drop()
+            work.cancel()
+            throw IllegalStateException("The TV didn't answer. Is it on?")
+        }
+    }
+
+    private fun drop() {
+        runCatching { conn?.close() }
+        conn = null
+        connHost = null
+    }
+}

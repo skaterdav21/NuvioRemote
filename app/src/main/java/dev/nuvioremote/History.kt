@@ -13,6 +13,7 @@ class History(context: Context) {
         val item: Meta.Item,
         val season: Int = 0,
         val episode: Int = 0,
+        val episodeName: String? = null,
         val nextSeason: Int = 0,        // 0 = no next episode out yet (or a movie)
         val nextEpisode: Int = 0,
         val nextName: String? = null,
@@ -49,7 +50,7 @@ class History(context: Context) {
         .put("id", e.item.id).put("name", e.item.name).put("series", e.item.series)
         .put("poster", e.item.poster).put("background", e.item.background).put("logo", e.item.logo)
         .put("year", e.item.year).put("rating", e.item.rating)
-        .put("season", e.season).put("episode", e.episode)
+        .put("season", e.season).put("episode", e.episode).put("episodeName", e.episodeName)
         .put("nextSeason", e.nextSeason).put("nextEpisode", e.nextEpisode).put("nextName", e.nextName)
         .put("at", e.at)
 
@@ -61,7 +62,7 @@ class History(context: Context) {
                 id = id, name = o.optString("name"), series = o.optBoolean("series"),
                 poster = s("poster"), background = s("background"), logo = s("logo"), year = s("year"), rating = s("rating"),
             ),
-            season = o.optInt("season"), episode = o.optInt("episode"),
+            season = o.optInt("season"), episode = o.optInt("episode"), episodeName = s("episodeName"),
             nextSeason = o.optInt("nextSeason"), nextEpisode = o.optInt("nextEpisode"), nextName = s("nextName"),
             at = o.optLong("at"),
         )

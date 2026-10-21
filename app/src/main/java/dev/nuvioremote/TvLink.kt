@@ -19,9 +19,9 @@ import java.io.File
  */
 object TvLink {
     const val NUVIO = "com.nuvio.tv"
-    private const val PORT = 5555
+    internal const val PORT = 5555
 
-    private fun keyPair(context: Context): AdbKeyPair {
+    internal fun keyPair(context: Context): AdbKeyPair {
         val private = File(context.filesDir, "adbkey")
         val public = File(context.filesDir, "adbkey.pub")
         if (!private.exists() || !public.exists()) AdbKeyPair.generate(private, public)

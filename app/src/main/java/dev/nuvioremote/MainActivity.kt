@@ -1,13 +1,18 @@
 package dev.nuvioremote
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -120,15 +125,18 @@ import java.time.format.DateTimeFormatter
 class MainActivity : ComponentActivity() {
     /** The last IMDb page shared to us, read by the screen (null = nothing new). */
     private var shared by mutableStateOf<Title.Shared?>(null)
+    /** Opened from the remote notification: show the remote. */
+    private var openRemote by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
         setContent {
             AppTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                    RemoteApp(shared, onSharedUsed = { shared = null })
+                    RemoteApp(shared, onSharedUsed = { shared = null }, openRemote, onRemoteOpened = { openRemote = false })
                 }
             }
         }
@@ -137,6 +145,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         sharedTitle(intent)?.let { shared = it }
+        if (intent.getBooleanExtra(EXTRA_REMOTE, false)) openRemote = true
+    }
+
+    companion object {
+        const val EXTRA_REMOTE = "remote"
     }
 
     /** Chrome shares the page's URL as the text and its title as the subject; the IMDb app, both in the text. */
@@ -161,6 +174,9 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var tvSheet by mutableStateOf(false)
     var recents by mutableStateOf(history.load())
     var send by mutableStateOf<Send?>(null)
+    var remoteSheet by mutableStateOf(false)
+    var notifyOn by mutableStateOf(prefs.getBoolean(RemoteService.PREF_NOTIFY, true))
+    var volumeKeys by mutableStateOf(prefs.getBoolean(RemoteService.PREF_VOLUME_KEYS, true))
     private var pending: (() -> Unit)? = null
 
     val tvLabel: String get() = tvName.ifEmpty { host.trim().ifEmpty { "your TV" } }
@@ -188,6 +204,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         this.host = host
         tvName = name
         prefs.edit().putString("host", host.trim()).putString("tvName", name).apply()
+        showNotification()
         if (openPending && host.isNotBlank()) {
             pending?.let {
                 pending = null
@@ -198,6 +215,39 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     fun entry(id: String): History.Entry? = recents.firstOrNull { it.item.id == id }
+
+    /** A remote button. With no TV picked, the TV sheet instead. */
+    fun press(code: Int) {
+        if (host.isBlank()) {
+            tvSheet = true
+            return
+        }
+        TvKeys.press(context, host, code)
+    }
+
+    fun setNotify(on: Boolean) {
+        notifyOn = on
+        prefs.edit().putBoolean(RemoteService.PREF_NOTIFY, on).apply()
+        if (on) showNotification() else RemoteService.stop(context)
+    }
+
+    fun setVolumeKeys(on: Boolean) {
+        volumeKeys = on
+        prefs.edit().putBoolean(RemoteService.PREF_VOLUME_KEYS, on).apply()
+        if (notifyOn && host.isNotBlank()) RemoteService.settingsChanged(context)
+    }
+
+    /** The remote notification, for the last thing sent (when it's on and there's a TV). */
+    fun showNotification(justSent: Boolean = false) {
+        if (!notifyOn || host.isBlank()) return
+        val e = recents.firstOrNull()
+        val subtitle = when {
+            e == null -> "Remote for $tvLabel"
+            e.item.series -> "S${e.season} E${e.episode}" + (e.episodeName?.let { " · $it" } ?: "")
+            else -> listOfNotNull("Movie", e.item.year).joinToString(" · ")
+        }
+        RemoteService.show(context, e?.item?.name ?: "Nuvio Remote", subtitle, tvLabel, e?.item?.background ?: e?.item?.poster, justSent)
+    }
 
     fun forget(id: String) {
         recents = history.remove(id)
@@ -229,11 +279,13 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                         item = full,
                         season = if (item.series) season else 0,
                         episode = if (item.series) episode else 0,
+                        episodeName = epName,
                         nextSeason = next?.season ?: 0,
                         nextEpisode = next?.episode ?: 0,
                         nextName = next?.name,
                     ),
                 )
+                showNotification(justSent = true)
                 val done = Send.Done(name + if (item.series) " · S$season E$episode" + (epName?.let { " · $it" } ?: "") else "", tv)
                 send = done
                 delay(3_000)
@@ -249,7 +301,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 private data class Page(val item: Meta.Item, val typeKnown: Boolean = true, val autoPlay: Boolean = false)
 
 @Composable
-private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit) {
+private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemote: Boolean, onRemoteOpened: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remote = remember { Remote(context, scope) }
@@ -290,6 +342,28 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit) {
         }
     }
 
+    LaunchedEffect(openRemote) {
+        if (openRemote) {
+            remote.remoteSheet = true
+            onRemoteOpened()
+        }
+    }
+
+    // The remote notification: ask once for notifications (Android 13+), then keep it up while there's a TV.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(remote.host.isNotBlank(), remote.notifyOn) {
+        if (remote.notifyOn && remote.host.isNotBlank()) {
+            val prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
+            if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotify", false) &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                prefs.edit().putBoolean("askedNotify", true).apply()
+                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            remote.showNotification()
+        }
+    }
+
     BackHandler(enabled = page != null) { page = null }
 
     Box(Modifier.fillMaxSize()) {
@@ -314,10 +388,11 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit) {
             // Keep the last card while it slides away.
             var last by remember { mutableStateOf(send) }
             if (send != null) last = send
-            last?.let { SendCard(it, seconds, onDismiss = { remote.send = null }) }
+            last?.let { SendCard(it, seconds, onDismiss = { remote.send = null }, onRemote = { remote.send = null; remote.remoteSheet = true }) }
         }
     }
 
+    if (remote.remoteSheet) RemoteSheet(remote)
     if (remote.tvSheet) TvSheet(remote)
 }
 
@@ -372,6 +447,15 @@ private fun HomeScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f),
             )
+            Surface(
+                onClick = { remote.remoteSheet = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) { Icon(AppIcons.Remote, "Remote", Modifier.size(20.dp)) }
+            }
+            Spacer(Modifier.width(8.dp))
             TvChip(remote)
         }
         SearchField(query, onQuery, searching, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -794,6 +878,14 @@ private fun DetailsScreen(remote: Remote, page: Page, back: () -> Unit) {
                     modifier = Modifier.statusBarsPadding().padding(12.dp).size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+                }
+                Surface(
+                    onClick = { remote.remoteSheet = true },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) { Icon(AppIcons.Remote, "Remote", Modifier.size(20.dp), tint = Color.White) }
                 }
                 Row(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
                     if (item.poster != null) {

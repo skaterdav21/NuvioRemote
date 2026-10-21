@@ -351,7 +351,7 @@ sealed interface Send {
 /** The floating status card: connecting (with seconds), playing, or what went wrong with Retry. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SendCard(send: Send, seconds: Int, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+fun SendCard(send: Send, seconds: Int, onDismiss: () -> Unit, onRemote: () -> Unit, modifier: Modifier = Modifier) {
     val failed = send is Send.Failed
     Surface(
         shape = RoundedCornerShape(32.dp),
@@ -385,6 +385,7 @@ fun SendCard(send: Send, seconds: Int, onDismiss: () -> Unit, modifier: Modifier
                 )
             }
             if (send is Send.Failed) TextButton(onClick = send.retry) { Text("Retry", fontWeight = FontWeight.Bold) }
+            if (send is Send.Done) TextButton(onClick = onRemote) { Text("Remote", fontWeight = FontWeight.Bold) }
             if (send !is Send.Busy) IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss") }
         }
     }
