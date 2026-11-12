@@ -221,7 +221,7 @@ object TvAgent {
     private fun call(c: Any, name: String, vararg values: Number): Any? {
         val m = method(c, name) ?: throw NoSuchMethodException(name)
         var next = 0
-        val args = m.parameterTypes.map { type ->
+        val args = m.parameterTypes.map<Class<*>, Any?> { type ->
             when (type) {
                 String::class.java -> CALLER
                 Long::class.javaPrimitiveType -> values[next++].toLong()
