@@ -1,0 +1,146 @@
+package dev.nuvioremote.sync
+
+import java.net.URLDecoder
+
+/** What a TV's player is doing, from its media session (android.media.session.PlaybackState). */
+enum class Play {
+    None, Stopped, Paused, Playing, Buffering, Error, Other;
+
+    companion object {
+        fun of(state: Int): Play = when (state) {
+            0 -> None
+            1 -> Stopped
+            2 -> Paused
+            3 -> Playing
+            6, 8 -> Buffering       // buffering, connecting
+            7 -> Error
+            else -> Other           // fast forwarding, rewinding, skipping
+        }
+    }
+}
+
+/**
+ * One look at a TV's player: where it was ([positionMs]) at [at], the phone's clock (SystemClock.elapsedRealtime) at
+ * the middle of the round trip.
+ */
+data class Reading(
+    val pkg: String,
+    val play: Play,
+    val positionMs: Long,
+    val speed: Float,
+    val durationMs: Long,
+    val title: String,
+    val at: Long = 0L,
+) {
+    /** In its last seconds: a pause here is the end of the video, not someone pressing pause. */
+    val nearEnd: Boolean get() = durationMs > 0L && positionMs > durationMs - Sync.END_MS
+}
+
+/** A video player on the TV that opens a link (a source picked on the phone). */
+data class UrlPlayer(val pkg: String, val label: String, val component: String?)
+
+/** The texts that go to and come from the TV: the helper's answers, `dumpsys`, `pm`, and the `am start` lines. */
+object Wire {
+    /**
+     * Players that open a link, best first. Just Player and mpv are ExoPlayer / libmpv with a full media session
+     * (exact seeks, speed); VLC seeks; MX Player at least plays and pauses. Components as their docs give them; MX by
+     * package only.
+     */
+    val urlPlayers = listOf(
+        UrlPlayer("com.brouken.player", "Just Player", "com.brouken.player/.PlayerActivity"),
+        UrlPlayer("org.videolan.vlc", "VLC", "org.videolan.vlc/.gui.video.VideoPlayerActivity"),
+        UrlPlayer("is.xyz.mpv", "mpv", "is.xyz.mpv/.MPVActivity"),
+        UrlPlayer("com.mxtech.videoplayer.pro", "MX Player Pro", null),
+        UrlPlayer("com.mxtech.videoplayer.ad", "MX Player", null),
+    )
+
+    /** The helper's answer to `state`: `st <pkg> <state> <positionMs> <speed> <durationMs> <title>`, or null. */
+    fun parseState(answer: String, at: Long = 0L): Reading? {
+        val w = answer.trim().split(' ')
+        if (w.size < 6 || w[0] != "st") return null
+        val state = w[2].toIntOrNull() ?: return null
+        val title = w.getOrNull(6)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }.orEmpty()
+        return Reading(
+            pkg = w[1],
+            play = Play.of(state),
+            positionMs = w[3].toLongOrNull() ?: -1L,
+            speed = w[4].toFloatOrNull() ?: 0f,
+            durationMs = w[5].toLongOrNull() ?: 0L,
+            title = title,
+            at = at,
+        )
+    }
+
+    /**
+     * The fallback for TVs where the helper can't run (Android 9 and older): `cat /proc/uptime; dumpsys media_session`.
+     * The uptime is the TV's elapsedRealtime (both count deep sleep), so a playing session's position can be moved on
+     * to "now" the way the helper does it. Of [pkg]'s sessions (`*`: anyone's), the playing one, else the one updated
+     * last.
+     *
+     *     state=PlaybackState {state=PLAYING(3), position=123456, buffered position=…, speed=1.0, updated=98765432, …}
+     *     metadata: size=7, description=Title, Subtitle, null
+     */
+    fun parseDumpsys(output: String, pkg: String, at: Long = 0L): Reading? {
+        val lines = output.lines()
+        val now = lines.firstOrNull()?.trim()?.split(' ')?.firstOrNull()?.toDoubleOrNull()?.let { (it * 1000).toLong() }
+        data class Session(val pkg: String, var state: Int = -1, var position: Long = -1, var speed: Float = 0f, var updated: Long = 0, var title: String = "")
+        val found = mutableListOf<Session>()
+        var current: Session? = null
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.startsWith("package=")) {
+                val name = line.removePrefix("package=").trim()
+                current = if (pkg == "*" || name == pkg) Session(name).also { found += it } else null
+                continue
+            }
+            val s = current ?: continue
+            if (line.startsWith("state=PlaybackState")) {
+                s.state = Regex("""\{state=(?:\w+\()?(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                s.position = Regex("""(?<!buffered )position=(-?\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: -1
+                s.speed = Regex("""speed=(-?[\d.]+)""").find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                s.updated = Regex("""updated=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+            } else if (line.startsWith("metadata:")) {
+                s.title = line.substringAfter("description=", "").substringBefore(", ").trim().takeIf { it != "null" }.orEmpty()
+            }
+        }
+        val best = found.filter { it.state >= 0 }
+            .maxByOrNull { (if (it.state == 3 || it.state == 6) 1L shl 60 else 0L) + it.updated } ?: return null
+        var position = best.position
+        if (best.state == 3 && position >= 0 && now != null && best.updated > 0) {
+            position += ((now - best.updated) * (if (best.speed > 0f) best.speed else 1f)).toLong()
+        }
+        return Reading(best.pkg, Play.of(best.state), position, best.speed, 0L, best.title, at)
+    }
+
+    /** `pm list packages`: the installed package names. */
+    fun parsePackages(output: String): Set<String> =
+        output.lines().map { it.trim() }.filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }.toSet()
+
+    /** Quoted for the TV's shell. */
+    fun quote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+    /**
+     * Opens [url] in [player] from the start, as Nuvio itself hands a stream to an external player (title, headers,
+     * and each player's start-position extra). VLC would otherwise resume where it last stopped that link.
+     */
+    fun urlCommand(player: UrlPlayer, url: String, title: String, headers: Map<String, String> = emptyMap()): String = buildString {
+        append("am start")
+        if (player.component != null) append(" -n ").append(player.component) else append(" -p ").append(player.pkg)
+        append(" -a android.intent.action.VIEW -t 'video/*' -d ").append(quote(url))
+        append(" -f 0x14000000")
+        if (title.isNotBlank()) {
+            append(" --es title ").append(quote(title))
+            append(" --es android.intent.extra.TITLE ").append(quote(title))
+        }
+        append(" --ei position 0 --el extra_position 0 --ez from_start true")
+        if (headers.isNotEmpty()) {
+            // am splits a string array on commas; a comma inside a value is escaped as "\,".
+            val values = headers.entries.joinToString(",") { (k, v) -> "$k: $v".replace(",", "\\,") }
+            append(" --esa headers ").append(quote(values))
+        }
+    }
+
+    /** A link a TV can open: http(s), and not this phone's (or the TV's own) loopback. */
+    fun isShareable(url: String): Boolean =
+        Regex("""^https?://(?!localhost|127\.|0\.0\.0\.0|\[::1])[^\s/]+""", RegexOption.IGNORE_CASE).containsMatchIn(url.trim())
+}

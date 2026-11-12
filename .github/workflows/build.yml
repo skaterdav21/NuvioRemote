@@ -37,8 +37,8 @@ jobs:
             if [ -n "$d" ]; then mkdir -p "$d"; cp ci-debug.keystore "$d/debug.keystore"; fi
           done
 
-      - name: Build release APK (R8-shrunk, debug-signed)
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Unit tests, then the release APK (R8-shrunk, debug-signed)
+        run: ./gradlew testReleaseUnitTest assembleRelease --no-daemon --stacktrace
 
       - name: Show signing certificate
         run: |

@@ -5,3 +5,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
+
+# The watch party's helper runs on the TV, started by name with app_process from this APK: keep it as it is.
+-keep class dev.nuvioremote.agent.TvAgent { *; }

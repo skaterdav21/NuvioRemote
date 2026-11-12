@@ -1,0 +1,791 @@
+package dev.nuvioremote.party
+
+import android.content.Context
+import android.os.SystemClock
+import dev.nuvioremote.Meta
+import dev.nuvioremote.RemoteService
+import dev.nuvioremote.Title
+import dev.nuvioremote.TvFinder
+import dev.nuvioremote.TvLink
+import dev.nuvioremote.addons.Source
+import dev.nuvioremote.sync.Clock
+import dev.nuvioremote.sync.Play
+import dev.nuvioremote.sync.Reading
+import dev.nuvioremote.sync.SeekSent
+import dev.nuvioremote.sync.Step
+import dev.nuvioremote.sync.Sync
+import dev.nuvioremote.sync.Track
+import dev.nuvioremote.sync.Wire
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+/**
+ * The watch party: the same video on two (or more) TVs at the same moment, so you can walk from one room to the next
+ * and pick up at the same spot.
+ *
+ * A source picked on the phone (a link from one of your addons) opens in a video player on every TV, Just Player or
+ * VLC (Nuvio takes no links from outside); or Nuvio opens its own source list on every TV and you pick the same one on
+ * each. Each TV is held as soon as it plays. Once all are in, they're put at the same spot and started together. From
+ * then on, every second, each TV is compared with the party's clock and nudged, seeked or held back ([Sync]); pause,
+ * play or a jump on any TV's own remote takes the others along.
+ *
+ * It runs on its own thread, kept alive by the remote's foreground service, so it carries on with the phone in your
+ * pocket.
+ */
+object Party {
+    data class Member(val host: String, val name: String)
+
+    /** What the party plays: a title, and the source picked on the phone (null: picked in Nuvio on each TV). */
+    data class Media(
+        val item: Meta.Item,
+        val season: Int = 0,
+        val episode: Int = 0,
+        val episodeName: String? = null,
+        val source: Source? = null,
+    ) {
+        val inNuvio: Boolean get() = source == null
+        val subtitle: String
+            get() = if (item.series) "S$season E$episode" + (episodeName?.let { " · $it" } ?: "")
+            else listOfNotNull("Movie", item.year).joinToString(" · ")
+    }
+
+    enum class Phase { Off, Starting, Playing }
+
+    enum class Tone { Good, Busy, Wait, Bad }
+
+    data class TvView(
+        val host: String,
+        val name: String,
+        val status: String,
+        val detail: String?,
+        val tone: Tone,
+        val driftMs: Long?,
+        val player: String,
+    )
+
+    data class View(
+        /** The TVs picked for the party. */
+        val members: List<Member> = emptyList(),
+        /** Party mode: Play buttons start the party on [members] instead of playing on the one TV. */
+        val armed: Boolean = false,
+        val phase: Phase = Phase.Off,
+        val media: Media? = null,
+        val paused: Boolean = true,
+        val positionMs: Long = 0L,
+        val durationMs: Long = 0L,
+        val tvs: List<TvView> = emptyList(),
+        /** Some TVs are ready and others aren't: they could start without them. */
+        val canStartNow: Boolean = false,
+        val message: String? = null,
+    ) {
+        val active: Boolean get() = phase != Phase.Off
+        val on: Boolean get() = armed && members.size >= 2
+        val inSync: Int get() = tvs.count { it.tone == Tone.Good }
+        /** "2 TVs in sync", "Starting…", "1 of 2 in sync". */
+        val summary: String
+            get() = when (phase) {
+                Phase.Off -> if (on) "${members.size} TVs ready for a party" else "Watch party"
+                Phase.Starting -> "Starting on ${tvs.size} TVs…"
+                Phase.Playing -> if (inSync == tvs.size) "${tvs.size} TVs in sync" else "$inSync of ${tvs.size} in sync"
+            }
+    }
+
+    private const val START_LATENCY_MS = 150L
+    private const val IN_SYNC_MS = 150L
+    private const val MAX_HOLD_MS = 120_000L
+    private const val IDLE_END_MS = 30 * 60_000L
+    private const val LOST_END_MS = 5 * 60_000L
+    private const val URL_START_TIMEOUT_MS = 120_000L
+
+    private val engine = Executors.newSingleThreadExecutor { Thread(it, "watch-party").apply { isDaemon = true } }
+        .asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + engine)
+
+    private val _view = MutableStateFlow(View())
+    val view: StateFlow<View> = _view
+
+    private lateinit var app: Context
+    private var members = emptyList<Member>()
+    private var armed = false
+    private var phase = Phase.Off
+    private var media: Media? = null
+    private var clock: Clock? = null
+    private val links = LinkedHashMap<String, PartyLink>()
+    private val runs = LinkedHashMap<String, Run>()
+    private var job: Job? = null
+    private var startNow = false
+    private var pendingSeek = 0L
+    private var seekJob: Job? = null
+    private var message: String? = null
+    private var messageAt = 0L
+    private var lastActive = 0L
+
+    /** One TV during a party. */
+    private class Run(val member: Member) {
+        val host: String get() = member.host
+        val track = Track()
+        /** The player's package; `*` (whichever plays) in Nuvio until it plays, as Nuvio may use an external player. */
+        var pkg = "*"
+        var player = ""
+        var launchedAt = 0L
+        var ready = false
+        var error: String? = null
+        var reading: Reading? = null
+        var unreachableSince = 0L
+        var other = false
+        var status = "Connecting…"
+        var detail: String? = null
+        var tone = Tone.Busy
+    }
+
+    // MARK: Setup
+
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        val prefs = app.getSharedPreferences("party", Context.MODE_PRIVATE)
+        members = runCatching {
+            val a = JSONArray(prefs.getString("members", "[]"))
+            (0 until a.length()).mapNotNull { i ->
+                a.optJSONObject(i)?.let { Member(it.optString("host"), it.optString("name")) }?.takeIf { it.host.isNotBlank() }
+            }
+        }.getOrDefault(emptyList())
+        armed = prefs.getBoolean("armed", false) && members.size >= 2
+        publish()
+    }
+
+    private fun save() {
+        app.getSharedPreferences("party", Context.MODE_PRIVATE).edit()
+            .putString("members", JSONArray(members.map { JSONObject().put("host", it.host).put("name", it.name) }).toString())
+            .putBoolean("armed", armed)
+            .apply()
+    }
+
+    /** The TVs for the party (they take effect at the next start). */
+    fun setMembers(list: List<Member>) {
+        scope.launch {
+            members = list.distinctBy { it.host }
+            if (members.size < 2) armed = false
+            save()
+            publish()
+        }
+    }
+
+    fun setArmed(on: Boolean) {
+        scope.launch {
+            armed = on && members.size >= 2
+            save()
+            publish()
+        }
+    }
+
+    /** TVs found on the Wi-Fi: a member whose address changed is followed by its name. */
+    fun seen(tvs: List<TvFinder.Tv>) {
+        if (!::app.isInitialized) return
+        scope.launch {
+            var changed = false
+            members = members.map { m ->
+                val now = tvs.firstOrNull { it.ready && it.name == m.name && m.name.isNotBlank() && m.name != "Android TV" }
+                if (now != null && now.host != m.host && phase == Phase.Off) {
+                    changed = true
+                    m.copy(host = now.host)
+                } else m
+            }
+            if (changed) {
+                save()
+                publish()
+            }
+        }
+    }
+
+    // MARK: Commands (from the app, the remote and the notification)
+
+    /** Opens [m] on every member TV and starts the party (a new title in a running party keeps the same TVs). */
+    fun start(context: Context, m: Media) {
+        init(context)
+        RemoteService.party(app)
+        scope.launch { begin(m) }
+    }
+
+    /** Go with the TVs that are ready; the others join when they play. */
+    fun startNow() {
+        scope.launch { startNow = true }
+    }
+
+    fun togglePause() {
+        scope.launch {
+            val c = clock ?: return@launch
+            if (c.paused) resume() else hold()
+        }
+    }
+
+    /** Back or ahead by [deltaMs] on every TV. Presses in a row add up and go as one seek. */
+    fun seekBy(deltaMs: Long) {
+        scope.launch {
+            if (clock == null) return@launch
+            pendingSeek += deltaMs
+            publish()
+            seekJob?.cancel()
+            seekJob = scope.launch {
+                delay(400)
+                val d = pendingSeek
+                pendingSeek = 0L
+                val c = clock ?: return@launch
+                val now = now()
+                val end = duration().takeIf { it > 0L } ?: Long.MAX_VALUE
+                val to = (c.positionAt(now) + d).coerceIn(0L, end)
+                clock = c.moveTo(to, now)
+                note("Moved to ${Sync.time(to)}")
+                coroutineScope {
+                    for (r in joined()) {
+                        val link = links[r.host] ?: continue
+                        val unNudge = prep(r, now)
+                        val target = if (c.paused) to else to + r.track.lead
+                        r.track.seekSent = SeekSent(target, now, c.paused)
+                        launch {
+                            if (unNudge) link.speed(r.pkg, 1f)
+                            link.seek(r.pkg, target)
+                        }
+                    }
+                }
+                publish()
+            }
+        }
+    }
+
+    /** Put every TV back at the party's spot. */
+    fun resync() {
+        scope.launch {
+            val c = clock
+            if (c == null) {
+                startNow = true
+                return@launch
+            }
+            note("Lining up…")
+            lineUp(c.positionAt(now()), play = !c.paused)
+        }
+    }
+
+    /** The TVs keep playing, each on its own. */
+    fun end() {
+        scope.launch { finish(null) }
+    }
+
+    // MARK: Starting
+
+    private suspend fun begin(m: Media) {
+        job?.cancelAndJoin()
+        seekJob?.cancel()
+        pendingSeek = 0L
+        val hosts = members.map { it.host }.toSet()
+        for ((h, l) in links.toList()) if (h !in hosts) {
+            l.close()
+            links.remove(h)
+        }
+        for (mem in members) links.getOrPut(mem.host) { PartyLink(app, mem.host) }
+        runs.clear()
+        for (mem in members) runs[mem.host] = Run(mem)
+        media = m
+        clock = null
+        phase = Phase.Starting
+        startNow = false
+        message = null
+        lastActive = now()
+        publish()
+        job = scope.launch { go(m) }
+    }
+
+    private suspend fun go(m: Media) = coroutineScope {
+        runs.values.map { r -> launch { open(r, m) } }.joinAll()
+        if (runs.values.all { it.error != null }) {
+            finish("Couldn't open it on the TVs. " + runs.values.firstOrNull()?.error.orEmpty())
+            return@coroutineScope
+        }
+        val since = now()
+        while (true) {
+            runs.values.filter { it.error == null && !it.ready }.map { r -> launch { waitFor(r) } }.joinAll()
+            publish()
+            val open = runs.values.filter { it.error == null }
+            if (open.none { !it.ready }) break
+            if (startNow && open.any { it.ready }) break
+            if (!m.inNuvio && now() - since > URL_START_TIMEOUT_MS) {
+                if (open.none { it.ready }) {
+                    finish("None of the TVs started playing that source.")
+                    return@coroutineScope
+                }
+                break
+            }
+            delay(700)
+        }
+        // Where each held TV is: start from the furthest (one may have resumed where you left off).
+        val spots = joined().map { r -> async { links[r.host]?.read(r.pkg)?.positionMs ?: -1L } }.awaitAll()
+        lineUp(Sync.startAt(spots), play = true)
+        phase = Phase.Playing
+        publish()
+        keepTogether()
+    }
+
+    /** Connects, starts the helper, and opens the title (Nuvio) or the link (a video player) on one TV. */
+    private suspend fun open(r: Run, m: Media) {
+        val link = links[r.host] ?: return
+        try {
+            r.status = "Connecting…"
+            publish()
+            link.connect()
+            r.status = "Opening…"
+            publish()
+            val helper = scope.async {
+                try {
+                    link.startHelper()
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            val installed = link.installed()
+            val source = m.source
+            if (source == null) {
+                if (TvLink.NUVIO !in installed) error("Nuvio isn't installed on this TV.")
+                r.player = "Nuvio"
+                r.pkg = "*"
+                val title = Title(m.item.id, m.item.name, m.item.series, m.season.coerceAtLeast(1), m.episode.coerceAtLeast(1))
+                checkStarted(link.shell(TvLink.command(title), 20_000))
+            } else {
+                val url = source.url ?: error("That source has no link.")
+                val player = Wire.urlPlayers.firstOrNull { it.pkg in installed }
+                    ?: error("No player for links on this TV: install Just Player or VLC from the Play Store.")
+                r.player = player.label
+                r.pkg = player.pkg
+                link.shell("am force-stop ${player.pkg}", 10_000)
+                checkStarted(link.shell(Wire.urlCommand(player, url, playerTitle(m), source.headers), 20_000))
+            }
+            r.launchedAt = now()
+            helper.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            r.error = e.message ?: "Can't reach the TV."
+        }
+        describe(r)
+        publish()
+    }
+
+    private fun checkStarted(out: String) {
+        val bad = out.lines().firstOrNull { it.contains("Error") || it.contains("Exception") }
+        if (bad != null) error(bad.substringAfter("Error:").trim().ifEmpty { bad.trim() }.take(160))
+    }
+
+    private fun playerTitle(m: Media): String =
+        if (m.item.series) "${m.item.name} · S${m.season} E${m.episode}" else m.item.name
+
+    /** Starting: is it playing yet? Then hold it there for the others. */
+    private suspend fun waitFor(r: Run) {
+        val link = links[r.host] ?: return
+        val x = link.read(r.pkg)
+        r.reading = x
+        if (x == null) {
+            if (r.unreachableSince == 0L) r.unreachableSince = now()
+        } else {
+            r.unreachableSince = 0L
+            if (x.play == Play.Playing && now() - r.launchedAt > 1_500L) {
+                r.pkg = x.pkg
+                link.pause(r.pkg)
+                r.ready = true
+                r.track.joined = true
+                r.track.key = x.title
+                r.track.graceUntil = now() + Sync.GRACE_MS
+            }
+        }
+        describe(r)
+    }
+
+    /** Holds every TV in the party, puts them all at [target], and (with [play]) starts them together. */
+    private suspend fun lineUp(target: Long, play: Boolean) = coroutineScope {
+        val all = joined()
+        val now = now()
+        all.map { r ->
+            val link = links[r.host]
+            val unNudge = prep(r, now, extra = 2_000L)
+            r.track.seekSent = null
+            launch {
+                if (link == null) return@launch
+                if (unNudge) link.speed(r.pkg, 1f)
+                link.pause(r.pkg)
+                if (link.precise) link.seek(r.pkg, target)
+            }
+        }.joinAll()
+        clock = Clock(true, target, now())
+        publish()
+        if (!play) return@coroutineScope
+        delay(1_500)        // a seek in a stream takes a moment to land
+        val start = now()
+        all.map { r -> launch { links[r.host]?.play(r.pkg) } }.joinAll()
+        clock = Clock(false, target, start + START_LATENCY_MS)
+        for (r in all) {
+            r.track.graceUntil = now() + Sync.GRACE_MS
+            r.track.forgetDrift()
+        }
+        publish()
+    }
+
+    // MARK: Keeping together
+
+    private suspend fun keepTogether() = coroutineScope {
+        while (isActive) {
+            val live = runs.values.filter { it.error == null }
+            val readings = live.map { r -> async { r to links[r.host]?.read(r.pkg) } }.awaitAll()
+            val now = now()
+            var moved = false
+            for ((r, x) in readings) {
+                if (moved) {
+                    // The clock just changed (someone used a TV's remote): the rest are looked at next time.
+                    r.reading = x
+                    describe(r)
+                    continue
+                }
+                moved = look(r, x, now)
+            }
+            if (!moved) nextVideo(readings)
+            if (phase == Phase.Off) return@coroutineScope
+            autoEnd(now, readings)
+            if (phase == Phase.Off) return@coroutineScope
+            publish()
+            delay(if (clock?.paused == true) 1_500L else 1_000L)
+        }
+    }
+
+    /** One TV, one look. True when what it did moved the party's clock. */
+    private fun CoroutineScope.look(r: Run, x: Reading?, now: Long): Boolean {
+        val link = links[r.host] ?: return false
+        val t = r.track
+        r.reading = x
+        if (x == null) {
+            if (r.unreachableSince == 0L) r.unreachableSince = now
+            t.forgetDrift()
+            describe(r)
+            return false
+        }
+        r.unreachableSince = 0L
+        val c = clock ?: return false
+        if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) {
+            if (x.play != Play.Buffering) t.forgetDrift() else t.lastDrift = null
+            describe(r)
+            return false
+        }
+        if (x.play == Play.Playing) lastActive = now
+        if (!t.joined) {
+            // A late one (its source picked after the others started, or a slow player): straight to the party's spot.
+            if (now - r.launchedAt < 1_500L) {
+                describe(r)
+                return false
+            }
+            t.joined = true
+            r.ready = true
+            r.pkg = x.pkg
+            t.key = x.title
+            join(r, link, c, now)
+            describe(r)
+            return false
+        }
+        if (t.key != null && x.title.isNotBlank() && x.title != t.key) {
+            r.other = true
+            t.forgetDrift()
+            describe(r)
+            return false
+        }
+        r.other = false
+        val step = Sync.decide(c, x, t, now, link.precise)
+        if (step !is Step.Suspect) t.jumpSeen = null
+        Sync.learn(c, x, t, now)
+        val moved = apply(r, link, step, x, now)
+        describe(r)
+        return moved
+    }
+
+    private fun CoroutineScope.join(r: Run, link: PartyLink, c: Clock, now: Long) {
+        val t = r.track
+        val target = c.positionAt(now) + if (c.paused) 0L else t.lead
+        t.graceUntil = now + Sync.GRACE_MS + 1_000L
+        t.forgetDrift()
+        if (link.precise) t.seekSent = SeekSent(target, now, c.paused)
+        launch {
+            if (c.paused) link.pause(r.pkg)
+            if (link.precise) link.seek(r.pkg, target)
+        }
+    }
+
+    private fun CoroutineScope.apply(r: Run, link: PartyLink, step: Step, x: Reading, now: Long): Boolean {
+        val t = r.track
+        when (step) {
+            Step.Wait -> {}
+            is Step.Suspect -> t.jumpSeen = step.drift
+            is Step.Seek -> {
+                t.seekSent = SeekSent(step.toMs, now, clock?.paused == true)
+                t.graceUntil = now + Sync.GRACE_MS
+                t.forgetDrift()
+                val unNudge = t.nudge != null
+                t.nudge = null
+                launch {
+                    if (unNudge) link.speed(r.pkg, 1f)
+                    link.seek(r.pkg, step.toMs)
+                }
+            }
+            is Step.Speed -> {
+                t.nudge = if (step.rate == 1f) null else step.rate
+                t.nudgeAt = now
+                launch {
+                    if (!link.speed(r.pkg, step.rate) && step.rate != 1f) {
+                        t.speedOk = false
+                        t.nudge = null
+                    }
+                }
+            }
+            is Step.Hold -> {
+                val ms = step.ms.coerceAtMost(MAX_HOLD_MS)
+                t.holdUntil = now + ms + Sync.GRACE_MS
+                t.forgetDrift()
+                launch {
+                    link.pause(r.pkg)
+                    delay(ms)
+                    link.play(r.pkg)
+                }
+            }
+            is Step.Viewer -> {
+                viewer(r, step, x, now)
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Someone paused, played or jumped on [from]'s own remote: everyone follows. */
+    private fun CoroutineScope.viewer(from: Run, step: Step.Viewer, x: Reading, now: Long) {
+        val c = clock ?: return
+        val next = when (step.action) {
+            Step.Action.Paused -> Clock(true, step.positionMs, now)
+            Step.Action.Resumed -> Clock(false, step.positionMs, x.at)
+            Step.Action.Jumped -> if (c.paused) Clock(true, step.positionMs, now) else Clock(false, step.positionMs, x.at)
+        }
+        clock = next
+        val name = from.member.name
+        note(
+            when (step.action) {
+                Step.Action.Paused -> "Paused on $name"
+                Step.Action.Resumed -> "Playing, from $name"
+                Step.Action.Jumped -> "Moved to ${Sync.time(step.positionMs)} on $name"
+            },
+        )
+        for (r in joined()) {
+            r.track.forgetDrift()
+            if (r === from) {
+                r.track.graceUntil = now
+                continue
+            }
+            val link = links[r.host] ?: continue
+            val unNudge = prep(r, now, extra = 1_000L)
+            val there = r.reading?.positionMs
+            launch {
+                if (unNudge) link.speed(r.pkg, 1f)
+                when (step.action) {
+                    Step.Action.Paused -> link.pause(r.pkg)     // the paused frames are lined up after
+                    Step.Action.Resumed -> {
+                        if (link.precise && (there == null || abs(there - next.positionMs) > 400L)) {
+                            link.seek(r.pkg, next.positionAt(now()) + r.track.lead)
+                        }
+                        link.play(r.pkg)
+                    }
+                    Step.Action.Jumped -> if (link.precise) {
+                        link.seek(r.pkg, if (next.paused) next.positionMs else next.positionAt(now()) + r.track.lead)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Every TV went on to another video (Nuvio played the next episode): line them up there, from the earliest. */
+    private suspend fun nextVideo(readings: List<Pair<Run, Reading?>>) {
+        val moved = readings.filter { (r, x) ->
+            r.track.joined && x != null && x.positionMs >= 0L && x.title.isNotBlank() &&
+                (x.play == Play.Playing || x.play == Play.Paused)
+        }
+        if (moved.isEmpty() || !moved.all { it.first.other }) return
+        for ((r, x) in moved) {
+            r.track.key = x!!.title
+            r.other = false
+        }
+        note("Next video: lining up")
+        lineUp(moved.minOf { it.second!!.positionMs }, play = true)
+    }
+
+    private fun autoEnd(now: Long, readings: List<Pair<Run, Reading?>>) {
+        val lost = readings.isNotEmpty() && readings.all { (r, x) -> x == null && r.unreachableSince > 0L && now - r.unreachableSince > LOST_END_MS }
+        when {
+            lost -> finish("Lost touch with the TVs: the party ended.")
+            now - lastActive > IDLE_END_MS -> finish("Nothing played for 30 minutes: the party ended.")
+        }
+    }
+
+    // MARK: Phone commands
+
+    private suspend fun hold() = coroutineScope {
+        val now = now()
+        clock = clock?.pause(now) ?: return@coroutineScope
+        for (r in joined()) {
+            val link = links[r.host] ?: continue
+            val unNudge = prep(r, now)
+            launch {
+                if (unNudge) link.speed(r.pkg, 1f)
+                link.pause(r.pkg)
+            }
+        }
+        publish()
+    }
+
+    private suspend fun resume() = coroutineScope {
+        val c = clock ?: return@coroutineScope
+        val now = now()
+        for (r in joined()) {
+            val link = links[r.host] ?: continue
+            prep(r, now)
+            val there = r.reading?.positionMs
+            launch {
+                if (link.precise && there != null && abs(there - c.positionMs) > 400L) link.seek(r.pkg, c.positionMs)
+                link.play(r.pkg)
+            }
+        }
+        clock = Clock(false, c.positionMs, now + START_LATENCY_MS)
+        lastActive = now
+        publish()
+    }
+
+    /** Before a command of ours: give it time to land. True when the TV was nudged (set it back to normal speed). */
+    private fun prep(r: Run, now: Long, extra: Long = 0L): Boolean {
+        val t = r.track
+        t.graceUntil = now + Sync.GRACE_MS + extra
+        t.forgetDrift()
+        val nudged = t.nudge != null
+        t.nudge = null
+        return nudged
+    }
+
+    // MARK: State
+
+    private fun joined(): List<Run> = runs.values.filter { it.error == null && it.track.joined }
+
+    private fun duration(): Long = runs.values.mapNotNull { it.reading?.durationMs?.takeIf { d -> d > 0L } }.maxOrNull() ?: 0L
+
+    private fun drift(r: Run): Long? {
+        val x = r.reading ?: return null
+        val c = clock ?: return null
+        if (x.positionMs < 0L || !r.track.joined || r.other) return null
+        return x.positionMs - c.positionAt(x.at)
+    }
+
+    private fun describe(r: Run) {
+        val now = now()
+        val t = r.track
+        val x = r.reading
+        val link = links[r.host]
+        fun set(status: String, tone: Tone, detail: String? = null) {
+            r.status = status
+            r.tone = tone
+            r.detail = detail
+        }
+        when {
+            r.error != null -> set(r.error.orEmpty(), Tone.Bad)
+            link?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
+            r.unreachableSince > 0L -> set("Can't reach the TV", Tone.Bad)
+            !t.joined -> when {
+                r.launchedAt == 0L -> set("Opening…", Tone.Busy)
+                media?.inNuvio == true -> set("Pick a source on this TV", Tone.Wait, "The same one on every TV")
+                x?.play == Play.Buffering -> set("Loading…", Tone.Busy)
+                else -> set("Opening in ${r.player}…", Tone.Busy)
+            }
+            phase == Phase.Starting -> set("Ready", Tone.Good, "Waiting for the others")
+            r.other -> set("Playing something else", Tone.Wait)
+            x == null || x.positionMs < 0L -> set("Not playing", Tone.Wait)
+            x.play == Play.Buffering -> set("Buffering…", Tone.Busy)
+            x.play != Play.Playing && x.play != Play.Paused -> set("Not playing", Tone.Wait)
+            now < t.holdUntil -> set("Waiting for the others", Tone.Busy)
+            now < t.graceUntil && t.seekSent != null -> set("Catching up", Tone.Busy)
+            else -> {
+                val d = drift(r) ?: 0L
+                when {
+                    x.play == Play.Paused -> set("Paused", Tone.Good, if (abs(d) > Sync.PAUSED_TOLERANCE_MS) gap(d) else null)
+                    abs(d) <= IN_SYNC_MS -> set("In sync", Tone.Good)
+                    t.nudge != null -> set("Lining up", Tone.Busy, gap(d))
+                    else -> set(gap(d), Tone.Wait)
+                }
+            }
+        }
+        if (r.detail == null && link != null && !link.precise) r.detail = link.helperNote
+    }
+
+    private fun gap(d: Long) =
+        String.format(Locale.ROOT, "%.1f s %s", abs(d) / 1000.0, if (d > 0L) "ahead" else "behind")
+
+    private fun note(text: String) {
+        message = text
+        messageAt = now()
+    }
+
+    private fun finish(reason: String?) {
+        val running = job
+        job = null
+        seekJob?.cancel()
+        pendingSeek = 0L
+        val old = links.toMap()
+        links.clear()
+        val nudged = runs.values.filter { it.track.nudge != null }.map { it.host to it.pkg }
+        runs.clear()
+        clock = null
+        media = null
+        phase = Phase.Off
+        message = reason
+        messageAt = now()
+        publish()
+        scope.launch {
+            // Back to normal speed where we were nudging, then hang up.
+            for ((h, pkg) in nudged) withTimeoutOrNull(3_000L) { old[h]?.speed(pkg, 1f) }
+            old.values.forEach { it.close() }
+        }
+        running?.cancel()
+    }
+
+    private fun publish() {
+        val c = clock
+        val now = now()
+        _view.value = View(
+            members = members,
+            armed = armed,
+            phase = phase,
+            media = media,
+            paused = c?.paused ?: true,
+            positionMs = ((c?.positionAt(now) ?: 0L) + pendingSeek).coerceAtLeast(0L),
+            durationMs = duration(),
+            tvs = runs.values.map { TvView(it.host, it.member.name.ifBlank { it.host }, it.status, it.detail, it.tone, drift(it), it.player) },
+            canStartNow = phase == Phase.Starting && runs.values.any { it.ready } && runs.values.any { it.error == null && !it.ready },
+            message = message?.takeIf { now - messageAt < 8_000L },
+        )
+    }
+
+    private fun now() = SystemClock.elapsedRealtime()
+}

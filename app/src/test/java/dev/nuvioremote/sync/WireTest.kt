@@ -1,0 +1,93 @@
+package dev.nuvioremote.sync
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WireTest {
+    @Test
+    fun parsesTheHelpersState() {
+        val r = Wire.parseState("st com.nuvio.tv 3 123456 1.05 5400000 The+Fellowship+of+the+Ring", at = 99)!!
+        assertEquals("com.nuvio.tv", r.pkg)
+        assertEquals(Play.Playing, r.play)
+        assertEquals(123_456, r.positionMs)
+        assertEquals(1.05f, r.speed, 0.0001f)
+        assertEquals(5_400_000, r.durationMs)
+        assertEquals("The Fellowship of the Ring", r.title)
+        assertEquals(99, r.at)
+        assertNull(Wire.parseState("none"))
+        assertNull(Wire.parseState("err SecurityException: nope"))
+    }
+
+    @Test
+    fun parsesAnEmptyTitle() {
+        val r = Wire.parseState("st org.videolan.vlc 2 5000 0.0 0 ")!!
+        assertEquals(Play.Paused, r.play)
+        assertEquals("", r.title)
+    }
+
+    @Test
+    fun parsesDumpsysOnNewerAndOlderAndroid() {
+        val out = """
+            1000.50 2000.00
+            MEDIA SESSION SERVICE (dumpsys media_session)
+            Sessions Stack - have 3 sessions:
+                Other com.other.app/x (userId=0)
+                  package=com.other.app
+                  state=PlaybackState {state=PLAYING(3), position=5, buffered position=0, speed=1.0, updated=1000000, actions=0}
+                MediaSessionCompat com.nuvio.tv/androidx.media3.session.id. (userId=0)
+                  package=com.nuvio.tv
+                  active=true
+                  state=PlaybackState {state=PLAYING(3), position=60000, buffered position=90000, speed=1.0, updated=999500, actions=3669967, custom actions=[], active item id=0, error=null}
+                  metadata: size=7, description=Agent Kim Reactivated, S1 E4, null
+                Old com.nuvio.tv/stale (userId=0)
+                  package=com.nuvio.tv
+                  state=PlaybackState {state=2, position=1000, buffered position=0, speed=0.0, updated=10, actions=0}
+        """.trimIndent()
+        val r = Wire.parseDumpsys(out, "com.nuvio.tv", at = 7)!!
+        assertEquals(Play.Playing, r.play)
+        assertEquals(61_000, r.positionMs)        // 60 s, plus the second since it was set
+        assertEquals("Agent Kim Reactivated", r.title)
+        assertEquals(7, r.at)
+        assertNull(Wire.parseDumpsys(out, "com.missing"))
+        // Anyone's: the playing session updated last.
+        val any = Wire.parseDumpsys(out, "*")!!
+        assertEquals("com.other.app", any.pkg)
+        assertEquals(Play.Playing, any.play)
+    }
+
+    @Test
+    fun packages() {
+        val set = Wire.parsePackages("package:com.nuvio.tv\npackage:org.videolan.vlc\n\nnoise")
+        assertEquals(setOf("com.nuvio.tv", "org.videolan.vlc"), set)
+    }
+
+    @Test
+    fun opensALinkInAPlayer() {
+        val vlc = Wire.urlPlayers.first { it.pkg == "org.videolan.vlc" }
+        val cmd = Wire.urlCommand(vlc, "https://x.example/a b's.mkv", "Bob's Movie", mapOf("Referer" to "https://y,z"))
+        assertTrue(cmd.startsWith("am start -n org.videolan.vlc/.gui.video.VideoPlayerActivity -a android.intent.action.VIEW"))
+        assertTrue(cmd.contains("-t 'video/*' -d 'https://x.example/a b'\\''s.mkv'"))
+        assertTrue(cmd.contains("--es title 'Bob'\\''s Movie'"))
+        assertTrue(cmd.contains("--ez from_start true"))
+        assertTrue(cmd.contains("--esa headers 'Referer: https://y\\,z'"))
+        val mx = Wire.urlPlayers.first { it.component == null }
+        assertTrue(Wire.urlCommand(mx, "https://a/b", "").startsWith("am start -p ${mx.pkg} "))
+    }
+
+    @Test
+    fun shareableLinks() {
+        assertTrue(Wire.isShareable("https://real-debrid.example/d/abc/file.mkv"))
+        assertFalse(Wire.isShareable("http://127.0.0.1:11470/abc/0"))
+        assertFalse(Wire.isShareable("magnet:?xt=urn:btih:abc"))
+    }
+
+    @Test
+    fun states() {
+        assertEquals(Play.Buffering, Play.of(6))
+        assertEquals(Play.Buffering, Play.of(8))
+        assertEquals(Play.Other, Play.of(4))
+    }
+}

@@ -82,6 +82,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -114,6 +115,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.nuvioremote.addons.Addon
+import dev.nuvioremote.addons.AddonStore
+import dev.nuvioremote.addons.Source
+import dev.nuvioremote.party.Party
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -162,10 +167,17 @@ class MainActivity : ComponentActivity() {
 /**
  * The app's state outside the screens: the TV (found on the Wi-Fi or typed), what's been played, and the one send in
  * flight. Plays wait for a TV: with none picked, the TV sheet opens and the play goes as soon as one is.
+ *
+ * With party mode on, a play picks a source for the watch party instead ([partyPick]), on all the party's TVs.
  */
 class Remote(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
     private val history = History(context)
+    private val addonStore = AddonStore(context)
+
+    init {
+        Party.init(context)
+    }
 
     var host by mutableStateOf(prefs.getString("host", "").orEmpty())
     var tvName by mutableStateOf(prefs.getString("tvName", "").orEmpty())   // follow the TV by name if its address changes
@@ -179,11 +191,18 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var volumeKeys by mutableStateOf(prefs.getBoolean(RemoteService.PREF_VOLUME_KEYS, true))
     private var pending: (() -> Unit)? = null
 
+    // The watch party's sheets, and the addons its sources come from.
+    var partySheet by mutableStateOf(false)
+    var partyPick by mutableStateOf<PartyPick?>(null)
+    var addonsSheet by mutableStateOf(false)
+    var addons by mutableStateOf(addonStore.load())
+
     val tvLabel: String get() = tvName.ifEmpty { host.trim().ifEmpty { "your TV" } }
     val tvReady: Boolean get() = host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() }
 
     val finder = TvFinder(context) { found ->
         tvs = found
+        Party.seen(found)
         val same = found.firstOrNull { it.ready && it.name == tvName }
         when {
             same != null -> host = same.host
@@ -216,8 +235,13 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 
     fun entry(id: String): History.Entry? = recents.firstOrNull { it.item.id == id }
 
-    /** A remote button. With no TV picked, the TV sheet instead. */
+    /** A remote button. With no TV picked, the TV sheet instead. In a party, play/pause and seeking go to every TV. */
     fun press(code: Int) {
+        if (Party.view.value.active) when (code) {
+            TvKeys.PLAY_PAUSE -> return Party.togglePause()
+            TvKeys.FAST_FORWARD -> return Party.seekBy(RemoteService.SEEK_STEP_MS)
+            TvKeys.REWIND -> return Party.seekBy(-RemoteService.SEEK_STEP_MS)
+        }
         if (host.isBlank()) {
             tvSheet = true
             return
@@ -253,8 +277,64 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         recents = history.remove(id)
     }
 
+    fun addAddon(addon: Addon) {
+        addons = addonStore.add(addon)
+    }
+
+    fun removeAddon(manifestUrl: String) {
+        addons = addonStore.remove(manifestUrl)
+    }
+
+    /**
+     * Starts the watch party on the party's TVs with [pick] and [source] (null: picked in Nuvio on each TV), or moves
+     * a running one to it. It goes in Continue watching like a play.
+     */
+    fun startParty(pick: PartyPick, source: Source?) {
+        partyPick = null
+        partySheet = true
+        scope.launch {
+            val page = pick.details ?: Meta.details(pick.item.id, pick.item.series)
+            val full = record(pick.item, pick.season, pick.episode, page)
+            val epName = page?.episodes?.firstOrNull { it.season == pick.season && it.episode == pick.episode }?.name
+            Party.start(
+                context,
+                Party.Media(
+                    item = full,
+                    season = if (full.series) pick.season else 0,
+                    episode = if (full.series) pick.episode else 0,
+                    episodeName = epName,
+                    source = source,
+                ),
+            )
+        }
+    }
+
+    /** Puts what was played first in Continue watching, with the episode after it. Returns the title with its art. */
+    private fun record(item: Meta.Item, season: Int, episode: Int, page: Meta.Details?): Meta.Item {
+        val full = page?.item?.let { p ->
+            p.copy(poster = p.poster ?: item.poster, background = p.background ?: item.background)
+        } ?: item
+        val next = if (item.series) page?.after(season, episode) else null
+        recents = history.add(
+            History.Entry(
+                item = full,
+                season = if (item.series) season else 0,
+                episode = if (item.series) episode else 0,
+                episodeName = page?.episodes?.firstOrNull { it.season == season && it.episode == episode }?.name,
+                nextSeason = next?.season ?: 0,
+                nextEpisode = next?.episode ?: 0,
+                nextName = next?.name,
+            ),
+        )
+        return full
+    }
+
     /** Opens [item] on the TV: a movie, or one episode. The page ([details]) is fetched when not given. */
     fun play(item: Meta.Item, season: Int = 1, episode: Int = 1, details: Meta.Details? = null) {
+        if (Party.view.value.on) {
+            partyPick = PartyPick(item, season, episode, details)
+            return
+        }
         if (send is Send.Busy) return
         if (host.isBlank()) {
             pending = { play(item, season, episode, details) }
@@ -272,19 +352,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                 } ?: item
                 val name = full.name.ifBlank { error("Couldn't find this title's name.") }
                 TvLink.open(context, host, Title(item.id, name, item.series, season, episode))
-                val next = if (item.series) page?.after(season, episode) else null
+                record(item, season, episode, page)
                 val epName = page?.episodes?.firstOrNull { it.season == season && it.episode == episode }?.name
-                recents = history.add(
-                    History.Entry(
-                        item = full,
-                        season = if (item.series) season else 0,
-                        episode = if (item.series) episode else 0,
-                        episodeName = epName,
-                        nextSeason = next?.season ?: 0,
-                        nextEpisode = next?.episode ?: 0,
-                        nextName = next?.name,
-                    ),
-                )
                 showNotification(justSent = true)
                 val done = Send.Done(name + if (item.series) " · S$season E$episode" + (epName?.let { " · $it" } ?: "") else "", tv)
                 send = done
@@ -305,6 +374,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remote = remember { Remote(context, scope) }
+    val party by Party.view.collectAsState()
     val haptics = LocalHapticFeedback.current
     var page by remember { mutableStateOf<Page?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -375,8 +445,18 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             },
             label = "screen",
         ) { p ->
-            if (p == null) HomeScreen(remote, query, { query = it }, homeList, open = { page = Page(it) })
-            else DetailsScreen(remote, p, back = { page = null })
+            if (p == null) HomeScreen(remote, party, query, { query = it }, homeList, open = { page = Page(it) })
+            else DetailsScreen(remote, party, p, back = { page = null })
+        }
+
+        // While a party runs (and nothing is being sent): what's on, and how the TVs are doing.
+        AnimatedVisibility(
+            visible = party.active && send == null,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp),
+        ) {
+            PartyBar(party, onOpen = { remote.partySheet = true })
         }
 
         AnimatedVisibility(
@@ -392,8 +472,11 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         }
     }
 
-    if (remote.remoteSheet) RemoteSheet(remote)
+    if (remote.remoteSheet) RemoteSheet(remote, party)
     if (remote.tvSheet) TvSheet(remote)
+    if (remote.partySheet) PartySheet(remote, party)
+    remote.partyPick?.let { SourcesSheet(remote, it, party) }
+    if (remote.addonsSheet) AddonsSheet(remote)
 }
 
 // MARK: Home
@@ -402,6 +485,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
 @Composable
 private fun HomeScreen(
     remote: Remote,
+    party: Party.View,
     query: String,
     onQuery: (String) -> Unit,
     list: LazyListState,
@@ -447,6 +531,8 @@ private fun HomeScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f),
             )
+            PartyHeaderButton(party, onClick = { remote.partySheet = true })
+            Spacer(Modifier.width(8.dp))
             Surface(
                 onClick = { remote.remoteSheet = true },
                 shape = CircleShape,
@@ -594,7 +680,8 @@ private fun HomeScreen(
                     item {
                         Text(
                             "Needs USB debugging on the TV (Settings → System → Developer options) and the phone on the same Wi-Fi. " +
-                                "Share an IMDb page here, or paste its link in search.",
+                                "Share an IMDb page here, or paste its link in search. For the same thing on two TVs at once, " +
+                                "tap the party button at the top.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
@@ -830,7 +917,7 @@ private val airDate = DateTimeFormatter.ofPattern("MMM d, yyyy").withZone(ZoneId
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DetailsScreen(remote: Remote, page: Page, back: () -> Unit) {
+private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: () -> Unit) {
     var details by remember(page) { mutableStateOf<Meta.Details?>(null) }
     var failed by remember(page) { mutableStateOf(false) }
     var attempt by remember(page) { mutableIntStateOf(0) }
@@ -938,8 +1025,12 @@ private fun DetailsScreen(remote: Remote, page: Page, back: () -> Unit) {
                 firstEp != null -> "Play S${firstEp.season} E${firstEp.episode}" to { remote.play(item, firstEp.season, firstEp.episode, d) }
                 else -> "Play" to { remote.play(item, 1, 1, d) }
             }
+            // In party mode the same button picks a source for the party's TVs.
+            val partyLabel = if (!party.on || d == null) label
+            else "Watch party · " + label.removePrefix("Play on ${remote.tvLabel}").removePrefix("Play ").ifBlank { "${party.members.size} TVs" }
             GlowButton(
-                label, onClick = go, enabled = d != null, busy = busy,
+                partyLabel, onClick = go, enabled = d != null, busy = busy,
+                icon = if (party.on) AppIcons.Party else Icons.Rounded.PlayArrow,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
             )
         }

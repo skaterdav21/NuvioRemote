@@ -1,0 +1,675 @@
+package dev.nuvioremote
+
+import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.nuvioremote.addons.AddonClient
+import dev.nuvioremote.addons.AddonParse
+import dev.nuvioremote.addons.Source
+import dev.nuvioremote.party.Party
+import dev.nuvioremote.sync.Sync
+import kotlinx.coroutines.launch
+
+/** A title waiting for its source, to start (or move) the watch party. */
+data class PartyPick(val item: Meta.Item, val season: Int, val episode: Int, val details: Meta.Details?)
+
+private val Good = Color(0xFF4ADE80)
+private val Amber = Color(0xFFFBBF24)
+
+@Composable
+private fun toneColor(t: Party.Tone): Color = when (t) {
+    Party.Tone.Good -> Good
+    Party.Tone.Busy -> MaterialTheme.colorScheme.primary
+    Party.Tone.Wait -> Amber
+    Party.Tone.Bad -> MaterialTheme.colorScheme.error
+}
+
+// MARK: Party sheet
+
+/**
+ * The watch party: which TVs, party mode on or off, and while one runs, what's on, where, and how each TV is doing
+ * (in sync, lining up, waiting for a source…), with play/pause and ±10 s for all of them.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun PartySheet(remote: Remote, party: Party.View) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = { remote.partySheet = false },
+        sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(GlowBrush),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(AppIcons.Party, null, tint = Color.White) }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Watch party", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        party.message ?: party.summary,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (party.active) TextButton(onClick = { Party.end() }) { Text("End", fontWeight = FontWeight.Bold) }
+            }
+
+            if (party.active) {
+                party.media?.let { NowPlaying(remote, it, party) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (tv in party.tvs) TvStatusRow(tv)
+                }
+                if (party.canStartNow) {
+                    GlowButton(
+                        "Start with the TVs that are ready", onClick = { Party.startNow() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+
+            Text("TVs in the party", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            PartyTvPicker(remote, party)
+
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .clickable(enabled = party.members.size >= 2) { Party.setArmed(!party.armed) }
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Party mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        color = if (party.members.size >= 2) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    )
+                    Text(
+                        if (party.members.size >= 2) "Play buttons start the party on these TVs: pick a source, and they play it together"
+                        else "Pick at least two TVs",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = party.on, onCheckedChange = { Party.setArmed(it) }, enabled = party.members.size >= 2,
+                    colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+                )
+            }
+
+            Surface(
+                onClick = { remote.addonsSheet = true },
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.Link, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Addons for sources", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (remote.addons.isEmpty()) "None yet: add yours to pick sources on the phone"
+                            else remote.addons.joinToString(", ") { it.name },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Text(
+                "A source picked on the phone plays in Just Player or VLC on every TV (Nuvio can't be handed a link): " +
+                    "install one on each TV. Or let Nuvio open its own source list on each TV and pick the same source on " +
+                    "every one. The TVs are held as they start, then lined up and kept within a fraction of a second: pause, " +
+                    "play or skip on any TV's remote and the others follow. It keeps going with the phone in your pocket.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** What's on: art, title, the source, a progress bar, and the controls for every TV at once. */
+@Composable
+private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
+    Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (m.item.poster != null) {
+                    AsyncImage(
+                        m.item.poster, null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(48.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(m.item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(m.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        m.source?.let { "${it.label} · ${it.addon}" } ?: "Source picked in Nuvio on each TV",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (party.phase == Party.Phase.Playing) {
+                val fraction = if (party.durationMs > 0L) (party.positionMs.toFloat() / party.durationMs).coerceIn(0f, 1f) else 0f
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                    Row {
+                        Text(Sync.time(party.positionMs), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                        if (party.durationMs > 0L) {
+                            Text(Sync.time(party.durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { Party.seekBy(-RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastRewind, "Back 10 seconds") }
+                    Box(
+                        Modifier.size(64.dp).clip(CircleShape).background(GlowBrush).clickable { Party.togglePause() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (party.paused) Icons.Rounded.PlayArrow else AppIcons.Pause,
+                            if (party.paused) "Play on every TV" else "Pause every TV",
+                            Modifier.size(32.dp), tint = Color.White,
+                        )
+                    }
+                    IconButton(onClick = { Party.seekBy(RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastForward, "Ahead 10 seconds") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { Party.resync() }) {
+                        Icon(AppIcons.Sync, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Line up again")
+                    }
+                    NextEpisodeButton(remote, m)
+                }
+            }
+        }
+    }
+}
+
+/** For a series: the next episode, through the source sheet (a new source for the new episode). */
+@Composable
+private fun NextEpisodeButton(remote: Remote, m: Party.Media) {
+    if (!m.item.series) return
+    var next by remember(m) { mutableStateOf<Pair<Meta.Episode, Meta.Details>?>(null) }
+    LaunchedEffect(m) {
+        val d = Meta.details(m.item.id, true) ?: return@LaunchedEffect
+        next = d.after(m.season, m.episode)?.let { it to d }
+    }
+    val (ep, d) = next ?: return
+    TextButton(onClick = {
+        remote.partySheet = false
+        remote.partyPick = PartyPick(m.item, ep.season, ep.episode, d)
+    }) {
+        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Next · S${ep.season} E${ep.episode}")
+    }
+}
+
+@Composable
+private fun TvStatusRow(tv: Party.TvView) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(toneColor(tv.tone)))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                tv.name + if (tv.player.isNotEmpty()) " · ${tv.player}" else "",
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                listOfNotNull(tv.status, tv.detail).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (tv.tone == Party.Tone.Bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The TVs on the Wi-Fi (and those picked before that aren't seen now), each with a tick. */
+@Composable
+private fun PartyTvPicker(remote: Remote, party: Party.View) {
+    val picked = party.members.map { it.host }.toSet()
+    val found = remote.tvs.filter { it.ready }
+    val rows = found.map { Party.Member(it.host, it.name) } + party.members.filter { m -> found.none { it.host == m.host } }
+    if (rows.isEmpty()) {
+        Text(
+            if (remote.lookingForTvs) "Looking for TVs on your Wi-Fi…" else "No TVs with USB debugging found on this Wi-Fi.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (m in rows) {
+            val on = m.host in picked
+            val seen = found.any { it.host == m.host }
+            Surface(
+                onClick = {
+                    val list = if (on) party.members.filter { it.host != m.host } else party.members + m
+                    Party.setMembers(list)
+                },
+                shape = RoundedCornerShape(20.dp),
+                color = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = on, onCheckedChange = null,
+                        colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                    )
+                    Icon(AppIcons.Tv, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (seen) m.host else "${m.host} · not seen right now",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: Party bar
+
+/** While a party runs: what's on and how the TVs are doing, play/pause, tap for the party sheet. */
+@Composable
+fun PartyBar(party: Party.View, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val m = party.media ?: return
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 12.dp,
+        modifier = modifier.fillMaxWidth().glowBorder(32.dp, active = party.phase == Party.Phase.Starting, idleAlpha = 0.7f),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(GlowBrush), contentAlignment = Alignment.Center) {
+                if (m.item.poster != null) AsyncImage(m.item.poster, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                else Icon(AppIcons.Party, null, tint = Color.White)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(m.item.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    party.message ?: listOfNotNull(
+                        party.summary,
+                        Sync.time(party.positionMs).takeIf { party.phase == Party.Phase.Playing },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (party.phase == Party.Phase.Playing) {
+                IconButton(onClick = { Party.togglePause() }) {
+                    Icon(if (party.paused) Icons.Rounded.PlayArrow else AppIcons.Pause, if (party.paused) "Play" else "Pause")
+                }
+            } else {
+                IconButton(onClick = onOpen) { Icon(AppIcons.Party, "Watch party") }
+            }
+        }
+    }
+}
+
+// MARK: Sources
+
+/**
+ * Picking the source for the party: Nuvio's own picker on each TV, or one of the links your addons offer, which then
+ * plays on every TV.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val type = if (pick.item.series) "series" else "movie"
+    val videoId = Title(pick.item.id, pick.item.name, pick.item.series, pick.season, pick.episode).videoId
+    val answers = remember(pick, remote.addons) { mutableStateListOf<AddonClient.Answer>() }
+    val asking = remote.addons.filter { it.serves(type, videoId) }
+    LaunchedEffect(pick, remote.addons) {
+        answers.clear()
+        for (a in asking) launch { answers += AddonClient.streams(a, type, videoId) }
+    }
+    val loading = answers.size < asking.size
+    val sources = asking.flatMap { a -> answers.firstOrNull { it.addon == a }?.sources.orEmpty() }
+        .sortedBy { !it.playable }
+    val tvNames = party.members.joinToString(", ") { it.name.ifBlank { it.host } }
+    ModalBottomSheet(
+        onDismissRequest = { remote.partyPick = null },
+        sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Column(Modifier.padding(horizontal = 4.dp)) {
+                    Text("Pick a source", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        pick.item.name + if (pick.item.series) " · S${pick.season} E${pick.episode}" else "",
+                        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Watch party on $tvNames",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                Surface(
+                    onClick = { remote.startParty(pick, null) },
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                            Icon(AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Pick it in Nuvio on each TV", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Nuvio opens its source list on every TV: pick the same source on each. They line up once all are playing.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("From your addons", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (loading) LoadingIndicator(Modifier.size(28.dp))
+                    else TextButton(onClick = { remote.addonsSheet = true }) { Text("Addons") }
+                }
+            }
+            if (remote.addons.isEmpty()) {
+                item {
+                    Surface(
+                        onClick = { remote.addonsSheet = true },
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Add an addon", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    "Paste the link of a Stremio addon you use (with your debrid service), to pick sources here and play the exact same one on every TV.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!loading && sources.isEmpty()) {
+                item {
+                    Text(
+                        if (asking.isEmpty()) "None of your addons has streams for this." else "No sources found.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+            items(sources) { s -> SourceRow(s, onClick = { remote.startParty(pick, s) }) }
+            val failed = answers.filter { it.error != null }
+            if (failed.isNotEmpty()) {
+                item {
+                    Text(
+                        failed.joinToString(" · ") { "${it.addon.name}: ${it.error}" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+            if (sources.any { !it.playable }) {
+                item {
+                    Text(
+                        "Greyed out: torrents and links to a stream server, which a TV can't open by itself. Set the addon up with a debrid service for links.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A source: quality and badges, its label, the addon's description (file, size), the addon. */
+@Composable
+private fun SourceRow(s: Source, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        enabled = s.playable,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().alpha(if (s.playable) 1f else 0.45f),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                s.quality?.let { Pill(it, accent = true) }
+                for (t in s.tags.take(3)) Pill(t)
+                s.sizeBytes?.let { Pill(AddonParse.sizeLabel(it)) }
+                Spacer(Modifier.weight(1f))
+                Text(s.addon, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Text(
+                s.name.replace('\n', ' '), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (s.description.isNotBlank()) {
+                Text(
+                    s.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!s.playable) {
+                Text(
+                    if (s.infoHash != null && s.url == null) "Torrent: needs a debrid service" else "Not a link a TV can open",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+// MARK: Addons
+
+/** The addons the sources come from: add one by its link, remove one. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AddonsSheet(remote: Remote) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var link by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun add() {
+        if (link.isBlank() || busy) return
+        busy = true
+        error = null
+        scope.launch {
+            AddonClient.manifest(link).fold(
+                onSuccess = {
+                    remote.addAddon(it)
+                    link = ""
+                },
+                onFailure = { error = it.message ?: "Couldn't add that addon." },
+            )
+            busy = false
+        }
+    }
+    val shownError = error
+    ModalBottomSheet(
+        onDismissRequest = { remote.addonsSheet = false },
+        sheetState = state,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp).imePadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Addons", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "The watch party's sources come from Stremio addons, the same ones Nuvio uses. Paste the manifest link of " +
+                    "one you use, set up with your debrid service (Torrentio, Comet, MediaFusion…): in Nuvio or Stremio, " +
+                    "it's the addon's link, ending in manifest.json.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            for (a in remote.addons) {
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (a.logo != null) {
+                            AsyncImage(a.logo, null, Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)))
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(a.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                a.manifestUrl.substringAfter("://").substringBefore('/'),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            )
+                        }
+                        IconButton(onClick = { remote.removeAddon(a.manifestUrl) }) { Icon(Icons.Rounded.Delete, "Remove ${a.name}") }
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = link,
+                onValueChange = {
+                    link = it
+                    error = null
+                },
+                label = { Text("Addon link") },
+                placeholder = { Text("https://…/manifest.json") },
+                singleLine = true,
+                isError = shownError != null,
+                supportingText = if (shownError != null) ({ Text(shownError) }) else null,
+                shape = RoundedCornerShape(20.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { add() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let {
+                        link = it.trim()
+                        error = null
+                    }
+                }) { Text("Paste") }
+                Spacer(Modifier.weight(1f))
+                AnimatedVisibility(visible = busy) { LoadingIndicator(Modifier.size(28.dp)) }
+                TextButton(onClick = { add() }, enabled = link.isNotBlank() && !busy) {
+                    Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/** The header's party button: lit while party mode is on or a party runs. */
+@Composable
+fun PartyHeaderButton(party: Party.View, onClick: () -> Unit) {
+    val lit = party.on || party.active
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (lit) GlowBrush else SolidColor(MaterialTheme.colorScheme.surfaceContainerHigh))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(AppIcons.Party, "Watch party", Modifier.size(20.dp), tint = if (lit) Color.White else MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/** Space so a list's end isn't hidden under the party bar. */
+@Composable
+fun PartyBarRoom() = Spacer(Modifier.height(88.dp))

@@ -21,16 +21,21 @@ import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.view.View
 import android.widget.RemoteViews
+import dev.nuvioremote.party.Party
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -45,6 +50,10 @@ import java.net.URL
  * volume while nothing is playing on the phone itself.
  *
  * A foreground service so it stays while the app is closed. Close it from its ✕, by swiping it away, or in the remote.
+ *
+ * During a watch party it also keeps the party running with the phone in a pocket (a partial wake lock and a Wi-Fi
+ * lock, only while the party lasts), shows the party in the notification, and its play/pause, rewind and fast forward
+ * go to every TV in the party.
  */
 class RemoteService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -59,6 +68,21 @@ class RemoteService : Service() {
     private var art: Bitmap? = null
     private var playing = false
     private var syncJob: Job? = null
+
+    /** The party, while one runs: it takes over the notification's title, line and play button. */
+    private var party: Party.View? = null
+    private var partyArtUrl: String? = null
+    private var partyArt: Bitmap? = null
+    private val wake by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NuvioRemote:party")
+            .apply { setReferenceCounted(false) }
+    }
+    @Suppress("DEPRECATION")    // the high-performance lock still keeps Wi-Fi awake where it matters (Android 13 and older)
+    private val wifi by lazy {
+        applicationContext.getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "NuvioRemote:party")
+            .apply { setReferenceCounted(false) }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,6 +107,41 @@ class RemoteService : Service() {
             isActive = true
         }
         applyVolumeKeys()
+        Party.init(this)
+        scope.launch {
+            // What the notification shows of the party: re-drawn only when that changes.
+            Party.view
+                .map { v -> v.takeIf { it.active } }
+                .distinctUntilChangedBy { v -> v?.let { listOf(it.media, it.summary, it.paused) } }
+                .collect { v -> onParty(v) }
+        }
+    }
+
+    private fun onParty(v: Party.View?) {
+        val was = party != null
+        party = v
+        if (v != null) {
+            if (!wake.isHeld) wake.acquire(6 * 60 * 60_000L)
+            if (!wifi.isHeld) runCatching { wifi.acquire() }
+            val url = v.media?.item?.let { it.background ?: it.poster }
+            if (url != partyArtUrl) {
+                partyArtUrl = url
+                partyArt = null
+                if (url != null) scope.launch {
+                    partyArt = withContext(Dispatchers.IO) { thumb(url) }
+                    refresh()
+                }
+            }
+            refresh()
+        } else if (was) {
+            releaseLocks()
+            if (!prefs.getBoolean(PREF_NOTIFY, true)) stopSelf() else refresh()
+        }
+    }
+
+    private fun releaseLocks() {
+        if (wake.isHeld) runCatching { wake.release() }
+        if (wifi.isHeld) runCatching { wifi.release() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -90,11 +149,13 @@ class RemoteService : Service() {
             ACTION_STOP -> {
                 // Show it first: a start via startForegroundService must always reach startForeground.
                 goForeground()
+                if (party != null) Party.end()
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_KEY -> key(intent.getIntExtra(EXTRA_KEY, 0))
             ACTION_SETTINGS -> applyVolumeKeys()
+            ACTION_PARTY -> {}      // a party started: just be in the foreground
             else -> intent?.getStringExtra(EXTRA_TITLE)?.let { t ->
                 title = t
                 subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty()
@@ -117,6 +178,7 @@ class RemoteService : Service() {
     }
 
     override fun onDestroy() {
+        releaseLocks()
         scope.cancel()
         session.isActive = false
         session.release()
@@ -135,6 +197,12 @@ class RemoteService : Service() {
 
     private fun key(code: Int) {
         if (code == 0) return
+        // In a party, play/pause and seeking go to every TV, through the party.
+        if (party != null) when (code) {
+            TvKeys.PLAY_PAUSE -> return Party.togglePause()
+            TvKeys.FAST_FORWARD -> return Party.seekBy(SEEK_STEP_MS)
+            TvKeys.REWIND -> return Party.seekBy(-SEEK_STEP_MS)
+        }
         TvKeys.press(this, host, code)
         if (code == TvKeys.PLAY_PAUSE) {
             playing = !playing      // right away; then what the TV says
@@ -174,19 +242,26 @@ class RemoteService : Service() {
         }
     }
 
+    private val shownTitle: String get() = party?.media?.item?.name ?: title
+    private val shownLine: String
+        get() = party?.let { p -> listOfNotNull(p.media?.subtitle, p.summary).joinToString(" · ") }
+            ?: subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" }
+    private val shownPlaying: Boolean get() = party?.let { !it.paused } ?: playing
+    private val shownArt: Bitmap? get() = if (party != null) partyArt else art
+
     private fun refresh() {
         if (!::session.isInitialized) return
         // The session only carries the volume keys (and headset buttons) now; its title labels the volume slider.
         // No media-style notification is tied to it, so it doesn't turn into a media player.
         session.setMetadata(
             MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_TITLE, shownTitle)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, tv.ifEmpty { "Nuvio Remote" })
                 .build(),
         )
         session.setPlaybackState(
             PlaybackState.Builder()
-                .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setState(if (shownPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
                 .setActions(
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                         PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND,
@@ -203,9 +278,17 @@ class RemoteService : Service() {
     }
 
     private fun notification(): Notification {
-        val line = subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" }
+        val title = shownTitle
+        val line = shownLine
+        val playing = shownPlaying
+        val art = shownArt
         val close = PendingIntent.getService(
             this, 1, Intent(this, RemoteService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        // Swiping it away mid-party (Android 14 allows it) shouldn't end the party: it just comes back.
+        val dismissed = if (party == null) close else PendingIntent.getService(
+            this, 3, Intent(this, RemoteService::class.java).setAction(ACTION_PARTY),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         fun RemoteViews.common() {
@@ -234,12 +317,12 @@ class RemoteService : Service() {
             .setSmallIcon(R.drawable.ic_stat_remote)
             .setContentTitle(title)
             .setContentText(line)
-            .setSubText(tv.ifEmpty { null })
+            .setSubText(if (party != null) "Watch party" else tv.ifEmpty { null })
             .setStyle(Notification.DecoratedCustomViewStyle())
             .setCustomContentView(small)
             .setCustomBigContentView(big)
             .setContentIntent(openApp())
-            .setDeleteIntent(close)
+            .setDeleteIntent(dismissed)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -300,6 +383,8 @@ class RemoteService : Service() {
         private const val ACTION_KEY = "dev.nuvioremote.KEY"
         private const val ACTION_STOP = "dev.nuvioremote.STOP"
         private const val ACTION_SETTINGS = "dev.nuvioremote.SETTINGS"
+        private const val ACTION_PARTY = "dev.nuvioremote.PARTY"
+        const val SEEK_STEP_MS = 10_000L
         private const val EXTRA_KEY = "key"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_SUBTITLE = "subtitle"
@@ -317,6 +402,13 @@ class RemoteService : Service() {
                         .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_SUBTITLE, subtitle).putExtra(EXTRA_TV, tv)
                         .putExtra(EXTRA_ART, art).putExtra(EXTRA_JUST_SENT, justSent),
                 )
+            }
+        }
+
+        /** A watch party started: keep running (in the foreground) while it lasts. Call while the app is on screen. */
+        fun party(context: Context) {
+            runCatching {
+                context.startForegroundService(Intent(context, RemoteService::class.java).setAction(ACTION_PARTY))
             }
         }
 

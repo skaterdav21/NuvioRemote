@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.nuvioremote.party.Party
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,10 +74,13 @@ import kotlinx.coroutines.launch
 /**
  * The remote: a D-pad with OK, back and home, play/pause between rewind and fast forward, and volume. Keys fire on
  * touch-down (it feels instant); the arrows, seeking and volume repeat while held.
+ *
+ * In a watch party, play/pause and seeking go to every TV in it; the D-pad, back, home and volume to the one picked
+ * here (to pick a source in Nuvio, say).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RemoteSheet(remote: Remote) {
+fun RemoteSheet(remote: Remote, party: Party.View) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val error by TvKeys.error.collectAsState()
     ModalBottomSheet(
@@ -90,19 +96,25 @@ fun RemoteSheet(remote: Remote) {
             // What's on, and where.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val last = remote.recents.firstOrNull()
-                if (last?.item?.poster != null) {
+                val poster = if (party.active) party.media?.item?.poster else last?.item?.poster
+                if (poster != null) {
                     AsyncImage(
-                        last.item.poster, null, contentScale = ContentScale.Crop,
+                        poster, null, contentScale = ContentScale.Crop,
                         modifier = Modifier.width(44.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
                     )
                     Spacer(Modifier.width(12.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        last?.item?.name ?: "Remote", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        (if (party.active) party.media?.item?.name else null) ?: last?.item?.name ?: "Remote",
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (party.active) Text(
+                        "Watch party · ${party.summary}",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    ) else Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.size(8.dp).clip(CircleShape).background(
                                 if (remote.tvReady) Color(0xFF4ADE80) else if (remote.host.isNotBlank()) Color(0xFFFBBF24)
@@ -128,6 +140,25 @@ fun RemoteSheet(remote: Remote) {
                         Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
                         Spacer(Modifier.width(10.dp))
                         Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+
+            // In a party: which TV the D-pad, back, home and volume go to.
+            if (party.active && party.members.size > 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (m in party.members) {
+                        FilterChip(
+                            selected = remote.host.trim() == m.host,
+                            onClick = { remote.pick(m.host, m.name, openPending = false) },
+                            label = { Text(m.name.ifBlank { m.host }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(AppIcons.Tv, null, Modifier.size(18.dp)) },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        )
                     }
                 }
             }

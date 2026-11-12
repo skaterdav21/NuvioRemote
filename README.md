@@ -5,6 +5,10 @@ Open a movie or episode in [Nuvio](https://github.com/NuvioMedia/NuvioTV) on you
 Share an IMDb page to Nuvio Remote (from Chrome or the IMDb app), and Nuvio on the TV opens that title's stream
 picker. Movies open right away; for a series, pick the season and episode, then **Open on TV**.
 
+**Watch party** (3.0): the same movie or episode on two (or more) TVs at home, at the same moment, so you can walk from
+one room to the next and pick up at the same spot. Search, pick a source on the phone, and the TVs play it together and
+stay within a fraction of a second of each other. Pause, play or skip on either TV's remote and the others follow.
+
 ## How it works
 
 - **Finding the TV.** Google TVs announce themselves on the Wi-Fi (mDNS): `_androidtvremote2._tcp` gives the TV's
@@ -25,6 +29,36 @@ picker. Movies open right away; for a series, pick the season and episode, then 
 
   `launchMode=stream` with a `name` goes to the stream picker; without the name, Nuvio opens the title's page.
   For a movie, `contentType=movie` and `videoId` is just the IMDb id.
+
+## Watch party
+
+1. Tap the party button (two people) at the top, tick the TVs, and turn on **Party mode**.
+2. Search and open a title as usual; **Watch party** on its page (or an episode) asks for the source:
+   - **A source from your addons.** Add the Stremio addons you use (their manifest link, set up with your debrid
+     service: Torrentio, Comet, MediaFusion…) under *Addons for sources*. The phone lists their links; the one you pick
+     plays on every TV in [Just Player](https://play.google.com/store/apps/details?id=com.brouken.player) or VLC
+     (install one on each TV). Nuvio can't be handed a link from outside, so the exact same file plays in a player that
+     can. Torrents without debrid can't be opened by a TV on its own and are greyed out.
+   - **Pick it in Nuvio on each TV.** Nuvio opens its own source list on every TV; choose the same source on each.
+3. Each TV is held as soon as it starts. When all are in, they're put at the same spot and started together. The
+   party bar and the notification show how each TV is doing, with play/pause and ±10 s for all of them. In Nuvio, the
+   next episode lines up again by itself; with a source from the phone, **Next** in the party sheet picks the next one.
+
+How it stays in sync ([party/](app/src/main/java/dev/nuvioremote/party), [sync/](app/src/main/java/dev/nuvioremote/sync)):
+
+- **On each TV, a small helper** ([TvAgent.kt](app/src/main/java/dev/nuvioremote/agent/TvAgent.kt)). The phone pushes
+  its own APK to the TV over ADB and starts one class from it with `app_process`, as the shell user (the way scrcpy runs
+  its server). It talks to the player's media session: the exact position, and seeks and speed changes straight to the
+  player. Android TV 10 and later allow this; on older TVs the party falls back to play/pause keys and `dumpsys`.
+- **On the phone, a clock** for the party. Every second each TV is compared with it: a small drift is nudged away by
+  playing 5% faster or slower (no jump on screen, same pitch; the way Nuvio's own watch party does it), a big one is a
+  seek, aimed a little ahead for the time the player takes to play again (learned per TV). A TV that can't change speed
+  is paused for a moment when it's ahead.
+- **The other way round**: a TV paused, resumed or moved by its own remote moves the party's clock, and the others
+  follow.
+- It runs in the remote's foreground service, with the CPU and Wi-Fi kept awake while the party lasts, so it keeps
+  going with the phone locked in your pocket. It ends from the party sheet or the notification's ✕, or on its own after
+  30 minutes with nothing playing.
 
 ## Setup
 

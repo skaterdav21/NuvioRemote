@@ -14,7 +14,7 @@ android {
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "2.2"
+        versionName = "3.0"
     }
 
     // CI writes ci-debug.keystore at the repo root so every build is signed with the same key.
@@ -65,4 +65,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // Talks ADB to the TV over Wi-Fi, from the phone (the same "am start" you'd run from a computer).
     implementation("dev.mobile:dadb:1.2.10")
+
+    testImplementation("junit:junit:4.13.2")
+    // org.json is part of Android; plain JVM tests need the real one.
+    testImplementation("org.json:json:20250517")
 }
