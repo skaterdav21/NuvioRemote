@@ -178,6 +178,22 @@ class SyncTest {
     }
 
     @Test
+    fun sameVideoByLengthThenTitle() {
+        val v = Video("Agent Kim Reactivated", 2_520_000)
+        // The title got rewritten (looked up), same length: same video.
+        assertTrue(v.matches(playing(1_000, 0, duration = 2_521_000).copy(title = "Agent Kim Reactivated · S1 E4")))
+        // Next episode: another length, even with the same (show) title.
+        assertFalse(v.matches(playing(1_000, 0, duration = 2_700_000).copy(title = "Agent Kim Reactivated")))
+        // No lengths: titles decide; a blank one can't tell.
+        val noLength = Video("A", 0)
+        assertTrue(noLength.matches(playing(1_000, 0, duration = 0).copy(title = "A")))
+        assertFalse(noLength.matches(playing(1_000, 0, duration = 0).copy(title = "B")))
+        assertTrue(noLength.matches(playing(1_000, 0, duration = 0).copy(title = "")))
+        // A length that comes in later is kept.
+        assertEquals(Video("A", 5_000), noLength.update(playing(1_000, 0, duration = 5_000).copy(title = "A")))
+    }
+
+    @Test
     fun startsAtTheFurthest() {
         assertEquals(42_000, Sync.startAt(listOf(1_200, 42_000, -1)))
         assertEquals(0, Sync.startAt(emptyList()))

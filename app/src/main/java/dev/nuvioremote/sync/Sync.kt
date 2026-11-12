@@ -35,8 +35,8 @@ class Track {
     var lastDrift: Long? = null
     /** A jump seen once (did someone seek on this TV?), confirmed when the next look shows the same. */
     var jumpSeen: Long? = null
-    /** What it was playing (the session's title) when the party lined up, to notice it moved on to another video. */
-    var key: String? = null
+    /** What it was playing when the party lined up, to notice it moved on to another video. */
+    var key: Video? = null
     var last: Reading? = null
     var lastSeen = 0L
 
@@ -48,6 +48,25 @@ class Track {
 }
 
 data class SeekSent(val target: Long, val at: Long, val paused: Boolean)
+
+/**
+ * Which video a TV plays, from its media session. The length decides when both are known (the next episode is another
+ * length, while a title gets rewritten once the player has looked it up); titles only without lengths.
+ */
+data class Video(val title: String, val durationMs: Long) {
+    fun matches(r: Reading): Boolean {
+        if (durationMs > 0L && r.durationMs > 0L) return abs(durationMs - r.durationMs) <= SAME_LENGTH_MS
+        return title.isBlank() || r.title.isBlank() || title == r.title
+    }
+
+    /** The same video, with what's known now (a length that came in, a new title). */
+    fun update(r: Reading) = Video(r.title.ifBlank { title }, if (r.durationMs > 0L) r.durationMs else durationMs)
+
+    companion object {
+        const val SAME_LENGTH_MS = 2_000L
+        fun of(r: Reading) = Video(r.title, r.durationMs.coerceAtLeast(0L))
+    }
+}
 
 /** What to do with one TV after a look at it. */
 sealed interface Step {

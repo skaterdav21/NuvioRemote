@@ -224,10 +224,10 @@ object TvAgent {
         val args = m.parameterTypes.map { type ->
             when (type) {
                 String::class.java -> CALLER
-                java.lang.Long.TYPE -> values[next++].toLong()
-                java.lang.Float.TYPE -> values[next++].toFloat()
-                java.lang.Integer.TYPE -> values[next++].toInt()
-                java.lang.Boolean.TYPE -> false
+                Long::class.javaPrimitiveType -> values[next++].toLong()
+                Float::class.javaPrimitiveType -> values[next++].toFloat()
+                Int::class.javaPrimitiveType -> values[next++].toInt()
+                Boolean::class.javaPrimitiveType -> false
                 else -> null
             }
         }.toTypedArray()

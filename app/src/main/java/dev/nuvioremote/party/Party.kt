@@ -15,6 +15,7 @@ import dev.nuvioremote.sync.SeekSent
 import dev.nuvioremote.sync.Step
 import dev.nuvioremote.sync.Sync
 import dev.nuvioremote.sync.Track
+import dev.nuvioremote.sync.Video
 import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -152,6 +153,8 @@ object Party {
         var reading: Reading? = null
         var unreachableSince = 0L
         var other = false
+        /** Paused by us for a moment so the others catch up; cancelled by any command of the party's. */
+        var holdJob: Job? = null
         var status = "Connecting…"
         var detail: String? = null
         var tone = Tone.Busy
@@ -410,7 +413,7 @@ object Party {
                 link.pause(r.pkg)
                 r.ready = true
                 r.track.joined = true
-                r.track.key = x.title
+                r.track.key = Video.of(x)
                 r.track.graceUntil = now() + Sync.GRACE_MS
             }
         }
@@ -493,29 +496,32 @@ object Party {
         if (x.play == Play.Playing) lastActive = now
         if (!t.joined) {
             // A late one (its source picked after the others started, or a slow player): straight to the party's spot.
-            if (now - r.launchedAt < 1_500L) {
+            // Only once it plays: in Nuvio, until then, a paused session may be anyone's.
+            if (x.play != Play.Playing || now - r.launchedAt < 1_500L) {
                 describe(r)
                 return false
             }
             t.joined = true
             r.ready = true
             r.pkg = x.pkg
-            t.key = x.title
+            t.key = Video.of(x)
             join(r, link, c, now)
             describe(r)
             return false
         }
-        if (t.key != null && x.title.isNotBlank() && x.title != t.key) {
+        val key = t.key
+        if (key != null && !key.matches(x)) {
             r.other = true
             t.forgetDrift()
             describe(r)
             return false
         }
         r.other = false
+        t.key = key?.update(x) ?: Video.of(x)
         val step = Sync.decide(c, x, t, now, link.precise)
         if (step !is Step.Suspect) t.jumpSeen = null
         Sync.learn(c, x, t, now)
-        val moved = apply(r, link, step, x, now)
+        val moved = act(r, link, step, x, now)
         describe(r)
         return moved
     }
@@ -532,7 +538,7 @@ object Party {
         }
     }
 
-    private fun CoroutineScope.apply(r: Run, link: PartyLink, step: Step, x: Reading, now: Long): Boolean {
+    private fun CoroutineScope.act(r: Run, link: PartyLink, step: Step, x: Reading, now: Long): Boolean {
         val t = r.track
         when (step) {
             Step.Wait -> {}
@@ -562,10 +568,12 @@ object Party {
                 val ms = step.ms.coerceAtMost(MAX_HOLD_MS)
                 t.holdUntil = now + ms + Sync.GRACE_MS
                 t.forgetDrift()
-                launch {
+                r.holdJob?.cancel()
+                r.holdJob = launch {
                     link.pause(r.pkg)
                     delay(ms)
                     link.play(r.pkg)
+                    r.holdJob = null
                 }
             }
             is Step.Viewer -> {
@@ -620,19 +628,23 @@ object Party {
         }
     }
 
-    /** Every TV went on to another video (Nuvio played the next episode): line them up there, from the earliest. */
+    /**
+     * Every TV went on to another video (Nuvio played the next episode): line them up there, from the earliest. Only
+     * once all of them play it: one still at the end of the last video (or loading the next) is waited for.
+     */
     private suspend fun nextVideo(readings: List<Pair<Run, Reading?>>) {
-        val moved = readings.filter { (r, x) ->
-            r.track.joined && x != null && x.positionMs >= 0L && x.title.isNotBlank() &&
-                (x.play == Play.Playing || x.play == Play.Paused)
+        val joined = readings.filter { (r, _) -> r.track.joined }
+        if (joined.isEmpty()) return
+        val moved = joined.mapNotNull { (r, x) ->
+            if (x != null && r.other && x.positionMs >= 0L && (x.play == Play.Playing || x.play == Play.Paused)) r to x else null
         }
-        if (moved.isEmpty() || !moved.all { it.first.other }) return
+        if (moved.size != joined.size) return
         for ((r, x) in moved) {
-            r.track.key = x!!.title
+            r.track.key = Video.of(x)
             r.other = false
         }
         note("Next video: lining up")
-        lineUp(moved.minOf { it.second!!.positionMs }, play = true)
+        lineUp(moved.minOf { it.second.positionMs }, play = true)
     }
 
     private fun autoEnd(now: Long, readings: List<Pair<Run, Reading?>>) {
@@ -678,7 +690,10 @@ object Party {
 
     /** Before a command of ours: give it time to land. True when the TV was nudged (set it back to normal speed). */
     private fun prep(r: Run, now: Long, extra: Long = 0L): Boolean {
+        r.holdJob?.cancel()
+        r.holdJob = null
         val t = r.track
+        t.holdUntil = 0L
         t.graceUntil = now + Sync.GRACE_MS + extra
         t.forgetDrift()
         val nudged = t.nudge != null
@@ -755,6 +770,9 @@ object Party {
         val old = links.toMap()
         links.clear()
         val nudged = runs.values.filter { it.track.nudge != null }.map { it.host to it.pkg }
+        // A TV held back for the others would stay paused: it plays on.
+        val held = runs.values.filter { it.holdJob?.isActive == true }.map { it.host to it.pkg }
+        runs.values.forEach { it.holdJob?.cancel() }
         runs.clear()
         clock = null
         media = null
@@ -765,6 +783,7 @@ object Party {
         scope.launch {
             // Back to normal speed where we were nudging, then hang up.
             for ((h, pkg) in nudged) withTimeoutOrNull(3_000L) { old[h]?.speed(pkg, 1f) }
+            for ((h, pkg) in held) withTimeoutOrNull(3_000L) { old[h]?.play(pkg) }
             old.values.forEach { it.close() }
         }
         running?.cancel()
