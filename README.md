@@ -71,8 +71,9 @@ USB debugging stays on for this to work: anything you allowed on the TV can cont
 
 ## Download
 
-Get the APK from [Releases](../../releases/latest). Each tag like `v1.2.0` builds one, signed with the same release
-key, so a new version installs over the old one.
+Get the APK from the [latest-build pre-release](../../releases/tag/latest-build): every build replaces it, signed
+with the same key, so a new version installs over the old one. (Each build's run in Actions also has it as an artifact,
+in a zip.)
 
 ## Build
 

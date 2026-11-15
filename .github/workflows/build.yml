@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write     # to publish the APK as the "latest-build" pre-release
     env:
       HAS_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_B64 != '' }}
     steps:
@@ -44,6 +46,22 @@ jobs:
         run: |
           keytool -list -v -keystore ci-debug.keystore -storepass android | grep -m1 "SHA256:"
           $(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner verify --print-certs app/build/outputs/apk/release/*.apk | grep SHA-256
+
+      # The APK as a plain download, easy to get on a phone (an Actions artifact is a zip, and only shows on the run's
+      # page in a signed-in browser): one pre-release, "latest-build", replaced by every build.
+      - name: Publish the APK as the latest-build pre-release
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 'versionName = ' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          apk="NuvioRemote-$version-build$GITHUB_RUN_NUMBER.apk"
+          cp app/build/outputs/apk/release/*.apk "$apk"
+          gh release delete latest-build --yes || true
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/latest-build" || true
+          gh release create latest-build "$apk" --prerelease --target "$GITHUB_SHA" \
+            --title "Nuvio Remote $version (build $GITHUB_RUN_NUMBER)" \
+            --notes "Built from $GITHUB_REF_NAME at ${GITHUB_SHA::7}. Download the .apk below on the phone and open it to install; it installs over the previous version."
 
       - uses: actions/upload-artifact@v4
         with:
