@@ -213,19 +213,40 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     val tvLabel: String get() = tvName.ifEmpty { host.trim().ifEmpty { "your TV" } }
     val tvReady: Boolean get() = host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() }
 
+    /** What the Wi-Fi announcement (mDNS) found, and the saved TV when it answers directly (announcements get lost). */
+    private var announced = emptyList<TvFinder.Tv>()
+    private var answered: TvFinder.Tv? = null
+
     val finder = TvFinder(context) { found ->
-        tvs = found
-        Party.seen(found)
-        val same = found.firstOrNull { it.ready && it.name == tvName }
+        announced = found
+        updateTvs()
+    }
+
+    private fun updateTvs() {
+        val a = answered
+        val found = if (a == null || announced.any { it.host == a.host && it.ready }) announced
+        else announced.filter { it.host != a.host } + a
+        tvs = found.sortedBy { !it.ready }
+        Party.seen(tvs)
+        val same = tvs.firstOrNull { it.ready && it.name == tvName && tvName.isNotBlank() }
         when {
             same != null -> host = same.host
-            host.isBlank() -> found.singleOrNull { it.ready }?.let { pick(it.host, it.name, openPending = false) }
+            host.isBlank() -> tvs.singleOrNull { it.ready }?.let { pick(it.host, it.name, openPending = false) }
         }
     }
 
+    /** Looks again: a fresh mDNS search, plus a direct knock on the saved TV's ADB port. Runs on each return to the app. */
     fun searchTvs() {
         finder.start()
         lookingForTvs = true
+        val saved = host.trim()
+        scope.launch {
+            if (saved.isNotEmpty()) {
+                val up = TvFinder.answers(saved)
+                answered = if (up) TvFinder.Tv(saved, tvName.ifBlank { "Android TV" }, ready = true) else null
+                updateTvs()
+            }
+        }
         scope.launch {
             delay(8_000)
             lookingForTvs = false
@@ -391,7 +412,10 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remote = remember { Remote(context, scope) }
-    LaunchedEffect(resumes) { remote.account.refresh() }
+    LaunchedEffect(resumes) {
+        remote.account.refresh()
+        if (resumes > 1) remote.searchTvs()     // the first search starts below; afterwards, look again on each return
+    }
     val party by Party.view.collectAsState()
     val haptics = LocalHapticFeedback.current
     var page by remember { mutableStateOf<Page?>(null) }

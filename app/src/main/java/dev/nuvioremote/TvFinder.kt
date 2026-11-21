@@ -6,7 +6,11 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.NetworkInterface
 
 /**
@@ -28,6 +32,8 @@ class TvFinder(context: Context, private val onChange: (List<Tv>) -> Unit) {
     private val adb = mutableSetOf<String>()
     private val queue = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
+    private var current: Any? = null
+    private val retries = mutableMapOf<String, Int>()
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
 
     fun start() {
@@ -35,6 +41,9 @@ class TvFinder(context: Context, private val onChange: (List<Tv>) -> Unit) {
         names.clear()
         adb.clear()
         queue.clear()
+        retries.clear()
+        current = null
+        resolving = false
         for (type in listOf(REMOTE, ADB)) {
             val l = listener()
             listeners += l
@@ -68,9 +77,19 @@ class TvFinder(context: Context, private val onChange: (List<Tv>) -> Unit) {
         if (resolving) return
         val info = queue.removeFirstOrNull() ?: return
         resolving = true
-        nsd.resolveService(info, object : NsdManager.ResolveListener {
+        val token = Any()
+        current = token
+        // A resolve that never answers (it happens) would block every TV after it: give up after 5 s.
+        main.postDelayed({ if (current === token) done() }, 5_000)
+        val started = runCatching { nsd.resolveService(info, object : NsdManager.ResolveListener {
             override fun onResolveFailed(info: NsdServiceInfo, code: Int) {
-                main.post { done() }
+                main.post {
+                    // Busy (another app or the last resolve still finishing): try this one again shortly.
+                    if (code == NsdManager.FAILURE_ALREADY_ACTIVE && retries.merge(info.serviceName, 1, Int::plus)!! <= 3) {
+                        main.postDelayed({ queue.addLast(info); next() }, 400)
+                    }
+                    if (current === token) done()
+                }
             }
 
             override fun onServiceResolved(r: NsdServiceInfo) {
@@ -84,13 +103,15 @@ class TvFinder(context: Context, private val onChange: (List<Tv>) -> Unit) {
                         else if (r.port == 5555) adb += host
                         publish()
                     }
-                    done()
+                    if (current === token) done()
                 }
             }
-        })
+        }) }
+        if (started.isFailure) done()
     }
 
     private fun done() {
+        current = null
         resolving = false
         next()
     }
@@ -105,8 +126,13 @@ class TvFinder(context: Context, private val onChange: (List<Tv>) -> Unit) {
             .filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }.toSet()
     }.getOrDefault(emptySet())
 
-    private companion object {
-        const val REMOTE = "_androidtvremote2._tcp"
-        const val ADB = "_adb._tcp"
+    companion object {
+        /** Whether [host] takes a connection on the ADB port: the TV is on, with network debugging. */
+        suspend fun answers(host: String): Boolean = withContext(Dispatchers.IO) {
+            runCatching { Socket().use { it.connect(InetSocketAddress(host, TvLink.PORT), 1_500); true } }.getOrDefault(false)
+        }
+
+        private const val REMOTE = "_androidtvremote2._tcp"
+        private const val ADB = "_adb._tcp"
     }
 }
