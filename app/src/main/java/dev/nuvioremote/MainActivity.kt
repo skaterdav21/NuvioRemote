@@ -548,6 +548,9 @@ private fun HomeScreen(
                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)) { append(" remote") }
                 },
                 style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
                 modifier = Modifier.weight(1f),
             )
             AccountHeaderButton(remote.account, onClick = { remote.accountSheet = true })
@@ -562,9 +565,9 @@ private fun HomeScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) { Icon(AppIcons.Remote, "Remote", Modifier.size(20.dp)) }
             }
-            Spacer(Modifier.width(8.dp))
-            TvChip(remote)
         }
+        // The TV on its own line, so the title and buttons never get squeezed (long TV names included).
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) { TvChip(remote) }
         SearchField(query, onQuery, searching, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
         LazyColumn(state = list, modifier = Modifier.fillMaxSize().imePadding()) {
@@ -745,7 +748,7 @@ private fun TvChip(remote: Remote) {
             Text(
                 if (remote.host.isBlank()) "Pick TV" else remote.tvLabel,
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 130.dp),
+                modifier = Modifier.widthIn(max = 260.dp),
             )
         }
     }
