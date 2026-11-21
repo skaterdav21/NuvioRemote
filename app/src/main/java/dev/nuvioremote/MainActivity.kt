@@ -132,6 +132,13 @@ class MainActivity : ComponentActivity() {
     private var shared by mutableStateOf<Title.Shared?>(null)
     /** Opened from the remote notification: show the remote. */
     private var openRemote by mutableStateOf(false)
+    /** Counts each time the app comes back to the front, to refresh Continue watching. */
+    private var resumes by mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumes++
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,7 +148,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                    RemoteApp(shared, onSharedUsed = { shared = null }, openRemote, onRemoteOpened = { openRemote = false })
+                    RemoteApp(shared, onSharedUsed = { shared = null }, openRemote, onRemoteOpened = { openRemote = false }, resumes)
                 }
             }
         }
@@ -184,7 +191,13 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var tvs by mutableStateOf(emptyList<TvFinder.Tv>())
     var lookingForTvs by mutableStateOf(true)
     var tvSheet by mutableStateOf(false)
-    var recents by mutableStateOf(history.load())
+    /** What this phone sent to the TV; with a Nuvio account, merged into the account's row ([recents]). */
+    private var local by mutableStateOf(history.load())
+    /** The Nuvio account: sign-in, profile, and its Continue Watching. */
+    val account = AccountSync(context, scope)
+    /** Continue watching: the account's row (when signed in) plus anything just sent from here. */
+    val recents: List<History.Entry> get() = account.merge(local)
+    var accountSheet by mutableStateOf(false)
     var send by mutableStateOf<Send?>(null)
     var remoteSheet by mutableStateOf(false)
     var notifyOn by mutableStateOf(prefs.getBoolean(RemoteService.PREF_NOTIFY, true))
@@ -274,7 +287,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     fun forget(id: String) {
-        recents = history.remove(id)
+        local = history.remove(id)
+        account.hide(id)
     }
 
     fun addAddon(addon: Addon) {
@@ -314,8 +328,9 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         val full = page?.item?.let { p ->
             p.copy(poster = p.poster ?: item.poster, background = p.background ?: item.background)
         } ?: item
-        val next = if (item.series) page?.after(season, episode) else null
-        recents = history.add(
+        // Signed in, "up next" comes from the account once Nuvio on the TV saves progress, not from guessing here.
+        val next = if (item.series && !account.signedIn) page?.after(season, episode) else null
+        local = history.add(
             History.Entry(
                 item = full,
                 season = if (item.series) season else 0,
@@ -353,6 +368,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                 val name = full.name.ifBlank { error("Couldn't find this title's name.") }
                 TvLink.open(context, host, Title(item.id, name, item.series, season, episode))
                 record(item, season, episode, page)
+                // Nuvio on the TV saves progress as it plays: pull it a little later, and again after a while.
+                scope.launch { delay(90_000); account.refresh(force = true); delay(10 * 60_000); account.refresh(force = true) }
                 val epName = page?.episodes?.firstOrNull { it.season == season && it.episode == episode }?.name
                 showNotification(justSent = true)
                 val done = Send.Done(name + if (item.series) " · S$season E$episode" + (epName?.let { " · $it" } ?: "") else "", tv)
@@ -370,10 +387,11 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 private data class Page(val item: Meta.Item, val typeKnown: Boolean = true, val autoPlay: Boolean = false)
 
 @Composable
-private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemote: Boolean, onRemoteOpened: () -> Unit) {
+private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemote: Boolean, onRemoteOpened: () -> Unit, resumes: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val remote = remember { Remote(context, scope) }
+    LaunchedEffect(resumes) { remote.account.refresh() }
     val party by Party.view.collectAsState()
     val haptics = LocalHapticFeedback.current
     var page by remember { mutableStateOf<Page?>(null) }
@@ -474,6 +492,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
 
     if (remote.remoteSheet) RemoteSheet(remote, party)
     if (remote.tvSheet) TvSheet(remote)
+    if (remote.accountSheet) AccountSheet(remote.account, onDismiss = { remote.accountSheet = false })
     if (remote.partySheet) PartySheet(remote, party)
     remote.partyPick?.let { SourcesSheet(remote, it, party) }
     if (remote.addonsSheet) AddonsSheet(remote)
@@ -531,6 +550,8 @@ private fun HomeScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f),
             )
+            AccountHeaderButton(remote.account, onClick = { remote.accountSheet = true })
+            Spacer(Modifier.width(8.dp))
             PartyHeaderButton(party, onClick = { remote.partySheet = true })
             Spacer(Modifier.width(8.dp))
             Surface(
@@ -635,8 +656,17 @@ private fun HomeScreen(
                             HeroPager(featured, open = open, play = { remote.play(it) })
                         }
                     }
+                    if (!remote.account.signedIn) {
+                        item { SignInPrompt(onClick = { remote.accountSheet = true }) }
+                    }
                     if (remote.recents.isNotEmpty()) {
-                        item { RowHeader("Continue watching") }
+                        item {
+                            RowHeader("Continue watching") {
+                                remote.account.profileName?.let {
+                                    TextButton(onClick = { remote.accountSheet = true }) { Text(it) }
+                                }
+                            }
+                        }
                         item {
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(remote.recents, key = { it.item.id }) { e ->
@@ -875,6 +905,11 @@ private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, f
                 Text(
                     when {
                         e.hasNext -> "UP NEXT · S${e.nextSeason} E${e.nextEpisode}"
+                        e.resuming -> listOfNotNull(
+                            "RESUME",
+                            if (e.item.series) "S${e.season} E${e.episode}" else null,
+                            if (e.minutesLeft > 0) "${e.minutesLeft} MIN LEFT" else null,
+                        ).joinToString(" · ")
                         e.item.series -> "LAST PLAYED · S${e.season} E${e.episode}"
                         else -> "WATCH AGAIN"
                     },
@@ -884,15 +919,22 @@ private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, f
                     e.item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                if (e.hasNext && e.nextName != null) {
+                val sub = if (e.hasNext) e.nextName else if (e.resuming && e.item.series) e.episodeName else null
+                if (sub != null) {
                     Text(
-                        e.nextName, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall,
+                        sub, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             Spacer(Modifier.width(10.dp))
             PlayDot(onClick = play)
+        }
+        if (e.resuming && e.fraction > 0f) {
+            // How far in, like Nuvio's own cards.
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxWidth(e.fraction).height(4.dp).background(GlowBrush))
+            }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Remove from Continue watching") }, onClick = { menu = false; forget() })
@@ -1016,11 +1058,16 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
             val firstEp = d?.first()
             val (label, go) = when {
                 d == null -> "Loading…" to {}
+                !series && entry?.resuming == true ->
+                    "Resume on ${remote.tvLabel}" + (if (entry.minutesLeft > 0) " · ${entry.minutesLeft} min left" else "") to {
+                        remote.play(item, details = d)
+                    }
                 !series -> "Play on ${remote.tvLabel}" to { remote.play(item, details = d) }
                 entry?.hasNext == true -> "Play next · S${entry.nextSeason} E${entry.nextEpisode}" to {
                     remote.play(item, entry.nextSeason, entry.nextEpisode, d)
                 }
                 d.episodes.isEmpty() -> "Play S$manualSeason E$manualEpisode" to { remote.play(item, manualSeason, manualEpisode, d) }
+                entry != null && entry.resuming -> "Resume · S${entry.season} E${entry.episode}" to { remote.play(item, entry.season, entry.episode, d) }
                 entry != null -> "Play again · S${entry.season} E${entry.episode}" to { remote.play(item, entry.season, entry.episode, d) }
                 firstEp != null -> "Play S${firstEp.season} E${firstEp.episode}" to { remote.play(item, firstEp.season, firstEp.episode, d) }
                 else -> "Play" to { remote.play(item, 1, 1, d) }
@@ -1087,7 +1134,8 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                 items(d.episodes.filter { it.season == season }, key = { "${it.season}:${it.episode}" }) { ep ->
                     val tag = when {
                         entry?.hasNext == true && entry.nextSeason == ep.season && entry.nextEpisode == ep.episode -> "UP NEXT"
-                        entry != null && entry.season == ep.season && entry.episode == ep.episode -> "LAST PLAYED"
+                        entry != null && entry.season == ep.season && entry.episode == ep.episode ->
+                            if (entry.resuming) "RESUME" else "LAST PLAYED"
                         else -> null
                     }
                     EpisodeRow(ep, tag, enabled = !busy, onClick = { remote.play(item, ep.season, ep.episode, d) })

@@ -30,6 +30,20 @@ stay within a fraction of a second of each other. Pause, play or skip on either 
   `launchMode=stream` with a `name` goes to the stream picker; without the name, Nuvio opens the title's page.
   For a movie, `contentType=movie` and `videoId` is just the IMDb id.
 
+## Nuvio account (3.1)
+
+Tap the person button at the top and sign in with the account Nuvio on the TV uses. **Continue watching** then
+comes from that account, the same row the TV shows: where you stopped (a progress bar and minutes left), and the next
+episode once one is finished. Pick the profile you watch as if the account has more than one.
+
+- Sign-in keeps only the session tokens, never the password. The access token is renewed with the refresh token before
+  it runs out, and each new refresh token is saved at once, so the app stays signed in across restarts and updates.
+- The row is pulled on launch, each time the app comes back to the front, and 1.5 and 10 minutes after you send
+  something; the last row is kept on the phone, so it shows at once (and offline).
+- Titles sent from the phone show straight away, until Nuvio on the TV has saved progress for them.
+- Removing a card hides it on the phone until you watch that title again; the TV's row isn't changed.
+- Code: [account/](app/src/main/java/dev/nuvioremote/account), [AccountSync.kt](app/src/main/java/dev/nuvioremote/AccountSync.kt).
+
 ## Watch party
 
 1. Tap the party button (two people) at the top, tick the TVs, and turn on **Party mode**.
