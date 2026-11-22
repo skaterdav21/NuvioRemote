@@ -152,6 +152,7 @@ object Party {
         var error: String? = null
         var reading: Reading? = null
         var unreachableSince = 0L
+        var frontChecked = false
         var other = false
         /** Paused by us for a moment so the others catch up; cancelled by any command of the party's. */
         var holdJob: Job? = null
@@ -296,6 +297,8 @@ object Party {
     // MARK: Starting
 
     private suspend fun begin(m: Media) {
+        log(null, "start: ${m.item.name} ${m.subtitle}, " + (m.source?.let { "source ${it.url?.take(80)}" } ?: "in Nuvio") +
+            ", TVs: " + members.joinToString { it.name.ifBlank { it.host } })
         job?.cancelAndJoin()
         seekJob?.cancel()
         pendingSeek = 0L
@@ -328,6 +331,10 @@ object Party {
             runs.values.filter { it.error == null && !it.ready }.map { r -> launch { waitFor(r) } }.joinAll()
             publish()
             val open = runs.values.filter { it.error == null }
+            if (open.isEmpty()) {
+                finish(runs.values.firstNotNullOfOrNull { it.error } ?: "None of the TVs started playing.")
+                return@coroutineScope
+            }
             if (open.none { !it.ready }) break
             if (startNow && open.any { it.ready }) break
             if (!m.inNuvio && now() - since > URL_START_TIMEOUT_MS) {
@@ -341,6 +348,7 @@ object Party {
         }
         // Where each held TV is: start from the furthest (one may have resumed where you left off).
         val spots = joined().map { r -> async { links[r.host]?.read(r.pkg)?.positionMs ?: -1L } }.awaitAll()
+        log(null, "lining up at ${Sync.startAt(spots)} ms (spots: $spots)")
         lineUp(Sync.startAt(spots), play = true)
         phase = Phase.Playing
         publish()
@@ -354,6 +362,7 @@ object Party {
             r.status = "Connecting…"
             publish()
             link.connect()
+            log(r.host, "connected")
             r.status = "Opening…"
             publish()
             val helper = scope.async {
@@ -370,7 +379,7 @@ object Party {
                 r.player = "Nuvio"
                 r.pkg = "*"
                 val title = Title(m.item.id, m.item.name, m.item.series, m.season.coerceAtLeast(1), m.episode.coerceAtLeast(1))
-                checkStarted(link.shell(TvLink.command(title), 20_000))
+                checkStarted(link.shell(TvLink.command(title), 20_000).also { log(r.host, "nuvio: " + it.trim()) })
             } else {
                 val url = source.url ?: error("That source has no link.")
                 val player = Wire.urlPlayers.firstOrNull { it.pkg in installed }
@@ -378,14 +387,17 @@ object Party {
                 r.player = player.label
                 r.pkg = player.pkg
                 link.shell("am force-stop ${player.pkg}", 10_000)
-                checkStarted(link.shell(Wire.urlCommand(player, url, playerTitle(m), source.headers), 20_000))
+                log(r.host, "opening in ${player.label}: ${url.take(120)}")
+                checkStarted(link.shell(Wire.urlCommand(player, url, playerTitle(m), source.headers), 20_000).also { log(r.host, "am: " + it.trim()) })
             }
             r.launchedAt = now()
-            helper.await()
+            val precise = helper.await()
+            log(r.host, if (precise) "sync helper running" else "no sync helper: " + link.helperNote.orEmpty())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             r.error = e.message ?: "Can't reach the TV."
+            log(r.host, "failed: ${r.error} (${e.javaClass.simpleName}: ${e.cause?.message.orEmpty()})")
         }
         describe(r)
         publish()
@@ -403,18 +415,38 @@ object Party {
     private suspend fun waitFor(r: Run) {
         val link = links[r.host] ?: return
         val x = link.read(r.pkg)
+        val before = r.reading
+        if (x?.play != before?.play || x?.pkg != before?.pkg) {
+            log(r.host, "player: " + (x?.let { "${it.pkg} ${it.play} at ${it.positionMs} ms" } ?: "no answer from the TV"))
+        }
         r.reading = x
         if (x == null) {
             if (r.unreachableSince == 0L) r.unreachableSince = now()
         } else {
             r.unreachableSince = 0L
-            if (x.play == Play.Playing && now() - r.launchedAt > 1_500L) {
+            val since = now() - r.launchedAt
+            if (x.play == Play.Error && media?.inNuvio == false) {
+                r.error = "${r.player} couldn't play this source on this TV. Try another source."
+                log(r.host, "player error")
+            } else if (media?.inNuvio == false && x.play == Play.None && since > 20_000L && !r.frontChecked) {
+                // No player session 20 s in: did the player close (a link it can't open) or is it still loading?
+                r.frontChecked = true
+                val front = runCatching {
+                    link.shell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 1", 8_000)
+                }.getOrDefault("").trim()
+                log(r.host, "in front: ${front.ifEmpty { "?" }}")
+                if (front.isNotEmpty() && !front.contains(r.pkg)) {
+                    r.error = "${r.player} closed without playing. The source may not open on this TV: try another."
+                }
+            }
+            if (r.error == null && x.play == Play.Playing && since > 1_500L) {
                 r.pkg = x.pkg
                 link.pause(r.pkg)
                 r.ready = true
                 r.track.joined = true
                 r.track.key = Video.of(x)
                 r.track.graceUntil = now() + Sync.GRACE_MS
+                log(r.host, "ready at ${x.positionMs} ms, holding")
             }
         }
         describe(r)
@@ -594,6 +626,7 @@ object Party {
         }
         clock = next
         val name = from.member.name
+        log(from.host, "viewer ${step.action} at ${step.positionMs} ms")
         note(
             when (step.action) {
                 Step.Action.Paused -> "Paused on $name"
@@ -763,6 +796,7 @@ object Party {
     }
 
     private fun finish(reason: String?) {
+        log(null, "end" + (reason?.let { ": $it" } ?: ""))
         val running = job
         job = null
         seekJob?.cancel()
@@ -807,4 +841,22 @@ object Party {
     }
 
     private fun now() = SystemClock.elapsedRealtime()
+
+    // MARK: Log
+
+    private val logLines = ArrayDeque<String>()
+    private val stamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
+
+    /** What the party did, one line per step, for "Copy party log" (the last 500 lines). */
+    fun log(host: String?, text: String) {
+        val who = host?.let { h -> members.firstOrNull { it.host == h }?.name?.ifBlank { null } ?: h }
+        val rest = (who?.let { " [$it]" } ?: "") + " " + text.replace('\n', ' ').take(400)
+        synchronized(logLines) {
+            val line = stamp.format(java.util.Date()) + rest
+            if (logLines.size >= 500) logLines.removeFirst()
+            logLines.addLast(line)
+        }
+    }
+
+    fun logText(): String = synchronized(logLines) { logLines.joinToString("\n") }
 }

@@ -49,6 +49,7 @@ class PartyLink(context: Context, val host: String) {
     private val ids = AtomicInteger()
     private var misses = 0
     private var lastStart = 0L
+    @Volatile private var lastDumpsys = 0L
 
     /** The helper runs: exact positions, seeks and speed. */
     val precise: Boolean get() = helper != null
@@ -232,11 +233,13 @@ class PartyLink(context: Context, val host: String) {
             val t0 = SystemClock.elapsedRealtime()
             val a = ask("state $pkg")
             val t1 = SystemClock.elapsedRealtime()
-            if (a != null) {
-                return if (a.startsWith("st ")) Wire.parseState(a, (t0 + t1) / 2) else none(pkg, (t0 + t1) / 2)
-            }
+            if (a != null && a.startsWith("st ")) return Wire.parseState(a, (t0 + t1) / 2)
+            // "none": the helper sees no session of that player. Rare, but some players register theirs where the
+            // helper can't list it (another user profile): dumpsys sees them all.
+            if (a != null && SystemClock.elapsedRealtime() - lastDumpsys < 5_000) return none(pkg, (t0 + t1) / 2)
         }
         val t0 = SystemClock.elapsedRealtime()
+        lastDumpsys = t0
         val out = try {
             shell("cat /proc/uptime; dumpsys media_session", 8_000)
         } catch (e: CancellationException) {

@@ -71,6 +71,9 @@ import dev.nuvioremote.addons.AddonClient
 import dev.nuvioremote.addons.AddonParse
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.party.Party
+import dev.nuvioremote.party.PartyCheck
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import dev.nuvioremote.sync.Sync
 import kotlinx.coroutines.launch
 
@@ -140,6 +143,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
 
             Text("TVs in the party", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             PartyTvPicker(remote, party)
+            PartyCheckSection(party)
 
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
@@ -193,6 +197,73 @@ fun PartySheet(remote: Remote, party: Party.View) {
                     "play or skip on any TV's remote and the others follow. It keeps going with the phone in your pocket.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/**
+ * "Check the TVs": each party TV plays a short test video in its link player and takes pause, seek and speed, and
+ * the step that fails is shown. "Copy party log" puts the log of the last party and checks on the clipboard.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PartyCheckSection(party: Party.View) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val results = remember { androidx.compose.runtime.mutableStateMapOf<String, List<PartyCheck.Line>>() }
+    var running by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    val canCheck = party.members.isNotEmpty() && !party.active && !running
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            onClick = {
+                running = true
+                results.clear()
+                scope.launch {
+                    party.members.map { m ->
+                        async { PartyCheck.run(context, m) { lines -> results[m.host] = lines } }
+                    }.awaitAll()
+                    running = false
+                }
+            },
+            enabled = canCheck,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.alpha(if (canCheck || running) 1f else 0.5f),
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (running) LoadingIndicator(Modifier.size(20.dp)) else Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (running) "Checking…" else "Check the TVs", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        TextButton(onClick = {
+            val cm = context.getSystemService(ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Party log", Party.logText().ifEmpty { "(empty)" }))
+            copied = true
+        }) { Text(if (copied) "Log copied" else "Copy party log") }
+    }
+    if (results.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (m in party.members) {
+                val lines = results[m.host] ?: continue
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    for (l in lines) {
+                        val (mark, color) = when (l.result) {
+                            PartyCheck.Result.Ok -> "✓" to Color(0xFF4ADE80)
+                            PartyCheck.Result.Warn -> "!" to Color(0xFFFBBF24)
+                            PartyCheck.Result.Fail -> "✕" to MaterialTheme.colorScheme.error
+                            PartyCheck.Result.Running -> "…" to MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Row {
+                            Text(mark, color = color, fontWeight = FontWeight.Bold, modifier = Modifier.width(18.dp))
+                            Text(l.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
     }
 }
