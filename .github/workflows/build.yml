@@ -62,6 +62,15 @@ jobs:
           gh release create latest-build "$apk" --prerelease --target "$GITHUB_SHA" \
             --title "Nuvio Remote $version (build $GITHUB_RUN_NUMBER)" \
             --notes "Built from $GITHUB_REF_NAME at ${GITHUB_SHA::7}. Download the .apk below on the phone and open it to install; it installs over the previous version."
+          # gh uploads to a draft and then publishes it; that last step has failed once, leaving an "untagged" draft
+          # the download link doesn't reach. Make sure it's published.
+          for i in 1 2 3; do
+            if [ "$(gh release view latest-build --json isDraft --jq .isDraft)" = "false" ]; then break; fi
+            echo "Release still a draft, publishing (try $i)"
+            gh release edit latest-build --draft=false --prerelease --tag latest-build || true
+            sleep 5
+          done
+          gh release view latest-build --json isDraft,url,assets --jq '"draft=\(.isDraft) \(.assets[0].url)"'
 
       - uses: actions/upload-artifact@v4
         with:
