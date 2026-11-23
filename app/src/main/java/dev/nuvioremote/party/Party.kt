@@ -53,7 +53,13 @@ import kotlin.math.abs
  * pocket.
  */
 object Party {
-    data class Member(val host: String, val name: String)
+    /**
+     * A TV in the party. [kind] Box: an Android TV box reached over ADB (Just Player or Nuvio on it). [kind] Tv: a
+     * smart TV's own player reached over DLNA (LG and others), at its description [location].
+     */
+    data class Member(val host: String, val name: String, val kind: Kind = Kind.Box, val location: String? = null)
+
+    enum class Kind { Box, Tv }
 
     /** What the party plays: a title, and the source picked on the phone (null: picked in Nuvio on each TV). */
     data class Media(
@@ -126,6 +132,8 @@ object Party {
     private const val IDLE_END_MS = 30 * 60_000L
     private const val LOST_END_MS = 5 * 60_000L
     private const val URL_START_TIMEOUT_MS = 120_000L
+    /** [Run.pkg] of a TV's own player (DLNA has no packages). */
+    private const val TV_PLAYER = "tv-player"
     private const val LOADING_WAIT_MS = 3_500L
     private const val END_WINDOW_MS = 20_000L
     private const val UP_NEXT_SECONDS = 10
@@ -143,7 +151,7 @@ object Party {
     private var phase = Phase.Off
     private var media: Media? = null
     private var clock: Clock? = null
-    private val links = LinkedHashMap<String, PartyLink>()
+    private val links = LinkedHashMap<String, TvControl>()
     private val runs = LinkedHashMap<String, Run>()
     private var job: Job? = null
     private var startNow = false
@@ -172,6 +180,8 @@ object Party {
         var reading: Reading? = null
         var unreachableSince = 0L
         var frontChecked = 0L
+        /** A TV player playing the source through the phone's relay. */
+        var relayed = false
         /** The source wouldn't open on this TV (a player error, or the player closed or dropped it). */
         var sourceFailed = false
         /** Since when it's been loading (buffering) mid-party, 0 when it isn't. */
@@ -191,11 +201,18 @@ object Party {
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
+        DlnaFinder.init(app)
         val prefs = app.getSharedPreferences("party", Context.MODE_PRIVATE)
         members = runCatching {
             val a = JSONArray(prefs.getString("members", "[]"))
             (0 until a.length()).mapNotNull { i ->
-                a.optJSONObject(i)?.let { Member(it.optString("host"), it.optString("name")) }?.takeIf { it.host.isNotBlank() }
+                a.optJSONObject(i)?.let {
+                    Member(
+                        it.optString("host"), it.optString("name"),
+                        if (it.optString("kind") == "tv") Kind.Tv else Kind.Box,
+                        it.optString("location").takeIf { l -> l.startsWith("http") },
+                    )
+                }?.takeIf { it.host.isNotBlank() }
             }
         }.getOrDefault(emptyList())
         armed = prefs.getBoolean("armed", false) && members.size >= 2
@@ -234,7 +251,15 @@ object Party {
 
     private fun save() {
         app.getSharedPreferences("party", Context.MODE_PRIVATE).edit()
-            .putString("members", JSONArray(members.map { JSONObject().put("host", it.host).put("name", it.name) }).toString())
+            .putString(
+                "members",
+                JSONArray(
+                    members.map {
+                        JSONObject().put("host", it.host).put("name", it.name)
+                            .put("kind", if (it.kind == Kind.Tv) "tv" else "box").put("location", it.location ?: "")
+                    },
+                ).toString(),
+            )
             .putBoolean("armed", armed)
             .apply()
     }
@@ -263,6 +288,7 @@ object Party {
         scope.launch {
             var changed = false
             members = members.map { m ->
+                if (m.kind == Kind.Tv) return@map m
                 val now = tvs.firstOrNull { it.ready && it.name == m.name && m.name.isNotBlank() && m.name != "Android TV" }
                 if (now != null && now.host != m.host && phase == Phase.Off) {
                     changed = true
@@ -366,7 +392,17 @@ object Party {
             l.close()
             links.remove(h)
         }
-        for (mem in members) links.getOrPut(mem.host) { PartyLink(app, mem.host) }
+        for (mem in members) {
+            // A TV that changed between a box and a TV player since last time gets a fresh link.
+            val old = links[mem.host]
+            if (old != null && (old is DlnaLink) != (mem.kind == Kind.Tv)) {
+                old.close()
+                links.remove(mem.host)
+            }
+            links.getOrPut(mem.host) {
+                if (mem.kind == Kind.Tv) DlnaLink(mem.host, mem.location) else PartyLink(app, mem.host)
+            }
+        }
         runs.clear()
         for (mem in members) runs[mem.host] = Run(mem)
         media = m
@@ -447,7 +483,14 @@ object Party {
 
     /** Connects, starts the helper, and opens the title (Nuvio) or the link (a video player) on one TV. */
     private suspend fun open(r: Run, m: Media) {
-        val link = links[r.host] ?: return
+        val any = links[r.host] ?: return
+        if (any is DlnaLink) {
+            openTv(r, m, any, relay = m.source?.headers?.isNotEmpty() == true)
+            describe(r)
+            publish()
+            return
+        }
+        val link = any as PartyLink
         try {
             r.status = "Connecting…"
             publish()
@@ -496,6 +539,41 @@ object Party {
         publish()
     }
 
+    /**
+     * A smart TV's own player (DLNA): the phone hands it the source. [relay]: through the phone's relay, for a
+     * source the TV can't open by itself (tried after the direct link fails, or first when it needs headers).
+     */
+    private suspend fun openTv(r: Run, m: Media, link: DlnaLink, relay: Boolean) {
+        try {
+            val source = m.source ?: error("This TV plays sources picked on the phone: pick a source to include it.")
+            val direct = source.url ?: error("That source has no link.")
+            r.status = "Connecting…"
+            publish()
+            link.connect()
+            r.player = "${link.name}'s player"
+            r.pkg = TV_PLAYER
+            r.relayed = relay
+            val url = if (relay) TestVideoServer.get(app).relayFor(r.host, direct, source.headers, source.filename ?: direct) else direct
+            val mime = Dlna.mime(source.filename ?: direct)
+            r.status = "Opening…"
+            publish()
+            log(r.host, "TV player ${link.name}: ${if (relay) "through the phone" else "direct"}, $mime: ${url.take(120)}")
+            link.open(url, playerTitle(m), mime, m.startMs)
+            r.launchedAt = now()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!relay && m.source?.url != null && e.message?.contains("SetAVTransportURI") == true) {
+                // The TV turned the link down outright (some won't take https): try it through the phone.
+                log(r.host, "TV refused the link (${e.message}), trying through the phone")
+                openTv(r, m, link, relay = true)
+                return
+            }
+            r.error = e.message ?: "Can't reach the TV."
+            log(r.host, "failed: ${r.error}")
+        }
+    }
+
     private fun checkStarted(out: String) {
         val bad = out.lines().firstOrNull { it.contains("Error") || it.contains("Exception") }
         if (bad != null) error(bad.substringAfter("Error:").trim().ifEmpty { bad.trim() }.take(160))
@@ -519,11 +597,25 @@ object Party {
             r.unreachableSince = 0L
             val since = now() - r.launchedAt
             val url = media?.inNuvio == false
-            if (url && x.play == Play.Error) {
+            val tvFailed = link is DlnaLink && url && (
+                x.play == Play.Error || ((x.play == Play.Stopped || x.play == Play.None) && since > 12_000L)
+                )
+            if (tvFailed && !r.relayed && media != null) {
+                // The TV's player couldn't open the link itself: give it the source through the phone.
+                log(r.host, "TV player ${x.play} with the direct link, trying through the phone")
+                r.frontChecked = now()
+                openTv(r, media!!, link as DlnaLink, relay = true)
+                describe(r)
+                return
+            } else if (tvFailed) {
+                r.error = "${r.player} couldn't play this source"
+                r.sourceFailed = true
+                log(r.host, "TV player ${x.play} through the phone too: ${(link as DlnaLink).lastError.orEmpty()}")
+            } else if (url && x.play == Play.Error) {
                 r.error = "${r.player} couldn't play this source"
                 r.sourceFailed = true
                 log(r.host, "player error")
-            } else if (url && !x.session && since > 10_000L && now() - r.frontChecked > 5_000L) {
+            } else if (url && link is PartyLink && !x.session && since > 10_000L && now() - r.frontChecked > 5_000L) {
                 // No media session 10 s in. Just Player drops its session when a link fails to open (and stays on
                 // screen); other players close. Either way the source didn't open, unless the player is still starting.
                 r.frontChecked = now()
@@ -692,7 +784,7 @@ object Party {
         return true
     }
 
-    private fun CoroutineScope.join(r: Run, link: PartyLink, c: Clock, now: Long) {
+    private fun CoroutineScope.join(r: Run, link: TvControl, c: Clock, now: Long) {
         val t = r.track
         val target = c.positionAt(now) + if (c.paused) 0L else t.lead
         t.graceUntil = now + Sync.GRACE_MS + 1_000L
@@ -704,7 +796,7 @@ object Party {
         }
     }
 
-    private fun CoroutineScope.act(r: Run, link: PartyLink, step: Step, x: Reading, now: Long): Boolean {
+    private fun CoroutineScope.act(r: Run, link: TvControl, step: Step, x: Reading, now: Long): Boolean {
         val t = r.track
         when (step) {
             Step.Wait -> {}

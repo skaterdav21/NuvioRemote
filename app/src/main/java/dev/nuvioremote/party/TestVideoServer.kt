@@ -10,6 +10,12 @@ import java.net.Socket
 import java.net.SocketException
 
 /**
+ * The phone's small web server on the home network. Two jobs:
+ *  - /relay/<token>: a source passed through the phone, for TV players that can't open it themselves (an https
+ *    link an older TV refuses, a redirect it won't follow, request headers it can't send). Range requests go
+ *    through, so the TV can seek.
+ *  - the test video below.
+ *
  * Serves the 2-minute test video in the app (assets/party-test.mp4) to the TVs on the home network, for "Check the
  * TVs". The check used to play a public sample video; Google took those down, and a check that depends on someone
  * else's server says nothing about your TVs. Range requests are answered, so players can seek.
@@ -21,15 +27,30 @@ class TestVideoServer private constructor(private val context: Context) {
     @Volatile private var lastRequest = 0L
     private val size: Long by lazy { context.assets.openFd(ASSET).use { it.length } }
 
+    private data class Relay(val url: String, val headers: Map<String, String>)
+    private val relays = java.util.concurrent.ConcurrentHashMap<String, Relay>()
+
     /** The URL a TV at [tvHost] can open, through the phone's address on that network. */
     @Synchronized
-    fun urlFor(tvHost: String): String {
+    fun urlFor(tvHost: String): String = base(tvHost) + "/$NAME"
+
+    /** [url] (with [headers]) passed through this phone, for the TV at [tvHost]. [name] keeps the file type visible. */
+    @Synchronized
+    fun relayFor(tvHost: String, url: String, headers: Map<String, String>, name: String): String {
+        val token = java.util.UUID.nameUUIDFromBytes((url + headers).toByteArray()).toString().replace("-", "").take(20)
+        relays[token] = Relay(url, headers)
+        val safe = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "video.mkv" }
+        return base(tvHost) + "/relay/$token/$safe"
+    }
+
+    private fun base(tvHost: String): String {
         val s = server ?: start()
+        lastRequest = System.currentTimeMillis()
         val ip = DatagramSocket().use { d ->
             d.connect(InetSocketAddress(tvHost, 5555))      // UDP: no packet sent, just picks the route
             (d.localAddress as? Inet4Address)?.hostAddress
         } ?: error("This phone has no address on the TV's network")
-        return "http://$ip:${s.localPort}/$NAME"
+        return "http://$ip:${s.localPort}"
     }
 
     private fun start(): ServerSocket {
@@ -42,7 +63,12 @@ class TestVideoServer private constructor(private val context: Context) {
         Thread({
             while (!s.isClosed) {
                 Thread.sleep(30_000)
-                if (System.currentTimeMillis() - lastRequest > IDLE_MS) stop(s)
+                // A paused party can sit for a while: keep relayed sources up for hours.
+                val idle = if (relays.isEmpty()) IDLE_MS else 4 * 3600_000L
+                if (System.currentTimeMillis() - lastRequest > idle) {
+                    relays.clear()
+                    stop(s)
+                }
             }
         }, "test-video-idle").apply { isDaemon = true }.start()
         return s
@@ -74,7 +100,18 @@ class TestVideoServer private constructor(private val context: Context) {
         }
         val parts = request.split(' ')
         val out = it.getOutputStream().buffered()
-        if (parts.size < 2 || parts[1].substringBefore('?') != "/$NAME") {
+        val path = parts.getOrNull(1)?.substringBefore('?').orEmpty()
+        if (path.startsWith("/relay/")) {
+            val relay = relays[path.removePrefix("/relay/").substringBefore('/')]
+            if (relay == null) {
+                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                return
+            }
+            relay(relay, parts[0] == "HEAD", range, out)
+            return
+        }
+        if (parts.size < 2 || path != "/$NAME") {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             out.flush()
             return
@@ -115,6 +152,51 @@ class TestVideoServer private constructor(private val context: Context) {
             context.assets.open(ASSET).use { data -> copy(data, out, from, length) }
         }
         out.flush()
+    }
+
+    /** Passes one request through to the source, Range included, and its answer back. */
+    private fun relay(r: Relay, head: Boolean, range: String?, out: java.io.OutputStream) {
+        val c = java.net.URL(r.url).openConnection() as java.net.HttpURLConnection
+        try {
+            c.instanceFollowRedirects = true
+            c.connectTimeout = 10_000
+            c.readTimeout = 30_000
+            c.requestMethod = if (head) "HEAD" else "GET"
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) NuvioRemote")
+            for ((k, v) in r.headers) c.setRequestProperty(k, v)
+            if (range != null) c.setRequestProperty("Range", range)
+            val code = c.responseCode
+            val status = when (code) {
+                200 -> "200 OK"; 206 -> "206 Partial Content"; 416 -> "416 Range Not Satisfiable"
+                else -> "$code Upstream"
+            }
+            out.write(
+                buildString {
+                    append("HTTP/1.1 $status\r\n")
+                    append("Content-Type: ${c.contentType ?: "video/x-matroska"}\r\n")
+                    append("Accept-Ranges: bytes\r\n")
+                    c.getHeaderField("Content-Length")?.let { append("Content-Length: $it\r\n") }
+                    c.getHeaderField("Content-Range")?.let { append("Content-Range: $it\r\n") }
+                    append("Connection: close\r\n\r\n")
+                }.toByteArray(),
+            )
+            if (!head && code in 200..299) {
+                val buf = ByteArray(128 * 1024)
+                c.inputStream.use { data ->
+                    while (true) {
+                        val n = data.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        lastRequest = System.currentTimeMillis()
+                    }
+                }
+            }
+            out.flush()
+        } catch (e: java.io.IOException) {
+            // The TV closed the connection (a seek) or the source dropped: nothing to answer.
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun copy(data: InputStream, out: java.io.OutputStream, from: Long, length: Long) {

@@ -71,6 +71,7 @@ import dev.nuvioremote.addons.AddonClient
 import dev.nuvioremote.addons.AddonParse
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.addons.SourceMatch
+import dev.nuvioremote.party.DlnaFinder
 import dev.nuvioremote.party.Party
 import dev.nuvioremote.party.PartyCheck
 import kotlinx.coroutines.async
@@ -410,11 +411,17 @@ private fun TvStatusRow(tv: Party.TvView) {
 @Composable
 private fun PartyTvPicker(remote: Remote, party: Party.View) {
     val picked = party.members.map { it.host }.toSet()
-    val found = remote.tvs.filter { it.ready }
-    val rows = found.map { Party.Member(it.host, it.name) } + party.members.filter { m -> found.none { it.host == m.host } }
+    // Android TV boxes (ADB), then smart TVs' own players (DLNA: LG and others), then picked TVs not seen now.
+    LaunchedEffect(Unit) { DlnaFinder.search() }
+    val boxes = remote.tvs.filter { it.ready }
+    val players = DlnaFinder.renderers.filter { r -> boxes.none { it.host == r.host } }
+    val found = boxes.map { Party.Member(it.host, it.name) } +
+        players.map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) }
+    val rows = found + party.members.filter { m -> found.none { it.host == m.host } }
     if (rows.isEmpty()) {
         Text(
-            if (remote.lookingForTvs) "Looking for TVs on your Wi-Fi…" else "No TVs with USB debugging found on this Wi-Fi.",
+            if (remote.lookingForTvs || DlnaFinder.searching) "Looking for TVs on your Wi-Fi…"
+            else "No TVs found on this Wi-Fi: Android TV boxes need USB debugging on, smart TVs need to be on.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         return
@@ -423,6 +430,7 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
         for (m in rows) {
             val on = m.host in picked
             val seen = found.any { it.host == m.host }
+            val renderer = DlnaFinder.renderers.firstOrNull { it.host == m.host }
             Surface(
                 onClick = {
                     val list = if (on) party.members.filter { it.host != m.host } else party.members + m
@@ -442,7 +450,15 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                     Column(Modifier.weight(1f)) {
                         Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (seen) m.host else "${m.host} · not seen right now",
+                            listOfNotNull(
+                                if (m.kind == Party.Kind.Tv) {
+                                    "TV's own player" + (renderer?.let { r -> " · ${r.manufacturer.ifBlank { "DLNA" }} ${r.model}".trimEnd() } ?: "")
+                                } else {
+                                    null
+                                },
+                                m.host,
+                                if (seen) null else "not seen right now",
+                            ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

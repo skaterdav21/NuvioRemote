@@ -3,6 +3,8 @@
 
     <!-- ADB to the TV over Wi-Fi (port 5555). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Finding TVs with their own player (DLNA, LG and others): an SSDP search on the Wi-Fi. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- The remote in the notification shade and on the lock screen (a media-style foreground service). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

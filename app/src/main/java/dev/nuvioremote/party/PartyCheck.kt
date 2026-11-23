@@ -30,6 +30,10 @@ object PartyCheck {
             if (result != Result.Running) Party.log(member.host, "check: $result $text")
         }
 
+        if (member.kind == Party.Kind.Tv) {
+            runTv(context, member, ::say)
+            return
+        }
         val link = PartyLink(context, member.host)
         var pkg: String? = null
         try {
@@ -148,6 +152,84 @@ object PartyCheck {
             // Close the test video even if the sheet was closed mid-check.
             withContext(NonCancellable) { pkg?.let { p -> runCatching { link.shell("am force-stop $p", 8_000) } } }
             link.close()
+        }
+    }
+
+    /** The same check for a smart TV's own player (DLNA): no app or helper, the phone hands it the test video. */
+    private suspend fun runTv(context: Context, member: Party.Member, say: (Result, String) -> Unit) {
+        val link = DlnaLink(member.host, member.location)
+        var opened = false
+        try {
+            say(Result.Running, "Finding the TV's player…")
+            try {
+                link.connect()
+            } catch (e: Exception) {
+                say(Result.Fail, "${e.message}. Is the TV on? (LG: Settings > General > Devices > TV Management > Quick Start+, and Mobile TV On)")
+                return
+            }
+            say(Result.Ok, "Found ${link.name}'s player")
+
+            say(Result.Running, "Opening the test video…")
+            val testUrl = try {
+                TestVideoServer.get(context).urlFor(member.host)
+            } catch (e: Exception) {
+                say(Result.Fail, "Couldn't share the test video from this phone: ${e.message}")
+                return
+            }
+            Party.log(member.host, "check video: $testUrl")
+            try {
+                link.open(testUrl, "Nuvio Remote test", "video/mp4", 0)
+                opened = true
+            } catch (e: Exception) {
+                say(Result.Fail, "The TV turned the video down: ${e.message}")
+                return
+            }
+
+            var r: Reading? = null
+            val seen = linkedSetOf<String>()
+            for (i in 0 until 30) {
+                delay(1_000)
+                r = link.read("")
+                r?.let { seen += it.play.name }
+                if (r?.play == Play.Playing || r?.play == Play.Error) break
+            }
+            when {
+                r == null -> {
+                    say(Result.Fail, "The TV stopped answering (${link.lastError.orEmpty()})")
+                    return
+                }
+                r.play != Play.Playing -> {
+                    say(Result.Fail, "The TV didn't play the test video in 30 s (seen: ${seen.joinToString()})")
+                    return
+                }
+            }
+            say(Result.Ok, "Plays a link from the phone, at ${r.positionMs / 1000} s")
+
+            link.pause("")
+            delay(1_500)
+            val paused = link.read("")
+            if (paused?.play == Play.Paused) say(Result.Ok, "Pause works") else say(Result.Fail, "Pause didn't take (it's ${paused?.play})")
+
+            val sought = if (link.seek("", 60_000)) {
+                delay(2_500)
+                link.read("")
+            } else {
+                null
+            }
+            if (sought != null && abs(sought.positionMs - 60_000) < 3_000) say(Result.Ok, "Jumping works")
+            else say(Result.Warn, "Jumping didn't land (${link.lastError ?: "at ${sought?.positionMs?.div(1000)} s"}): this TV can only play and pause with the others")
+
+            link.play("")
+            delay(1_500)
+            val again = link.read("")
+            if (again?.play == Play.Playing) say(Result.Ok, "Ready for a party (no speed nudging on TV players: drift is fixed with short pauses)")
+            else say(Result.Warn, "Didn't play again after pausing (it's ${again?.play})")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            say(Result.Fail, "Stopped: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            if (opened) withContext(NonCancellable) { link.stop() }
         }
     }
 }

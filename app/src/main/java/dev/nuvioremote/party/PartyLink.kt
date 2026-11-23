@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * media session. Without it (Android 9 or older, or it didn't start), positions come from `dumpsys media_session` and
  * only play and pause can be sent, as keys.
  */
-class PartyLink(context: Context, val host: String) {
+class PartyLink(context: Context, override val host: String) : TvControl {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connLock = Mutex()
@@ -52,10 +52,10 @@ class PartyLink(context: Context, val host: String) {
     @Volatile private var lastDumpsys = 0L
 
     /** The helper runs: exact positions, seeks and speed. */
-    val precise: Boolean get() = helper != null
+    override val precise: Boolean get() = helper != null
 
     /** Why the helper isn't running, if it isn't. */
-    @Volatile var helperNote: String? = null
+    @Volatile override var helperNote: String? = null
         private set
 
     /** Waiting for the TV to answer the first time (it may be asking "Allow USB debugging?"). */
@@ -79,7 +79,7 @@ class PartyLink(context: Context, val host: String) {
         }
     }
 
-    suspend fun connect() {
+    override suspend fun connect() {
         conn()
     }
 
@@ -219,7 +219,7 @@ class PartyLink(context: Context, val host: String) {
      * Where [pkg]'s player is (`*`: whichever is playing). A None reading when there's no such session; null when
      * the TV can't be reached.
      */
-    suspend fun read(pkg: String): Reading? {
+    override suspend fun read(pkg: String): Reading? {
         if (helper == null && helperNote == null) {
             try {
                 startHelper()
@@ -253,15 +253,15 @@ class PartyLink(context: Context, val host: String) {
 
     private fun none(pkg: String, at: Long) = Reading(pkg, Play.None, -1L, 0f, 0L, "", at, session = false)
 
-    suspend fun play(pkg: String): Boolean = ask("play $pkg") == "ok" || key(KEY_PLAY)
+    override suspend fun play(pkg: String): Boolean = ask("play $pkg") == "ok" || key(KEY_PLAY)
 
-    suspend fun pause(pkg: String): Boolean = ask("pause $pkg") == "ok" || key(KEY_PAUSE)
+    override suspend fun pause(pkg: String): Boolean = ask("pause $pkg") == "ok" || key(KEY_PAUSE)
 
     /** Exact seek; false without the helper. */
-    suspend fun seek(pkg: String, positionMs: Long): Boolean = ask("seek $pkg ${positionMs.coerceAtLeast(0L)}") == "ok"
+    override suspend fun seek(pkg: String, positionMs: Long): Boolean = ask("seek $pkg ${positionMs.coerceAtLeast(0L)}") == "ok"
 
     /** Playback speed; false when the TV can't (no helper, or Android 9). */
-    suspend fun speed(pkg: String, rate: Float): Boolean = ask("speed $pkg $rate") == "ok"
+    override suspend fun speed(pkg: String, rate: Float): Boolean = ask("speed $pkg $rate") == "ok"
 
     private suspend fun key(code: Int): Boolean = try {
         shell("input keyevent $code", 8_000)
@@ -282,7 +282,7 @@ class PartyLink(context: Context, val host: String) {
     }
 
     /** Hangs up: the helper sees the end of its input and quits. Network work, so off the caller's thread. */
-    fun close() {
+    override fun close() {
         scope.launch {
             drop()
             scope.cancel()

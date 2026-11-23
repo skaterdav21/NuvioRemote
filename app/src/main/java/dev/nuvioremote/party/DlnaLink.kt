@@ -1,0 +1,172 @@
+package dev.nuvioremote.party
+
+import android.os.SystemClock
+import dev.nuvioremote.sync.Play
+import dev.nuvioremote.sync.Reading
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * A smart TV's own player, over DLNA: the phone hands it the link (AVTransport SetAVTransportURI), then plays,
+ * pauses, seeks and asks where it is about once a second. No app on the TV. It can't change speed, so the party
+ * fixes drift with short pauses and jumps; positions in whole seconds are sharpened by [Dlna.Phase].
+ */
+class DlnaLink(override val host: String, private var location: String?) : TvControl {
+    private var renderer: Dlna.Renderer? = null
+    private val phase = Dlna.Phase()
+    private val lock = Mutex()
+    /** Seeks with ".500" milliseconds until the TV turns one down, then whole seconds. */
+    @Volatile private var msSeek = true
+    @Volatile private var seekWorks = true
+    @Volatile var lastError: String? = null
+        private set
+
+    override val precise: Boolean get() = seekWorks
+    override val helperNote: String? get() = if (seekWorks) null else "this TV's player won't jump to a spot"
+    val name: String get() = renderer?.name ?: host
+
+    override suspend fun connect() {
+        if (renderer != null) return
+        val loc = location ?: DlnaFinder.find(host)?.location ?: throw IOException("No TV player answers at $host")
+        renderer = describe(loc) ?: run {
+            // The address moved (the TV got a new port after a restart): look it up again.
+            val fresh = DlnaFinder.find(host)?.location ?: throw IOException("The TV at $host has no player for links")
+            describe(fresh) ?: throw IOException("The TV at $host has no player for links")
+        }
+        location = renderer?.location
+    }
+
+    private suspend fun describe(loc: String): Dlna.Renderer? = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = URL(loc).openConnection() as HttpURLConnection
+            c.connectTimeout = 3_000
+            c.readTimeout = 5_000
+            try {
+                Dlna.parseDescription(c.inputStream.bufferedReader().readText(), loc)
+            } finally {
+                c.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    /** Hands the TV the link and starts it (from [startMs] when resuming). */
+    suspend fun open(url: String, title: String, mime: String, startMs: Long) {
+        connect()
+        runCatching { action("Stop", emptyList()) }
+        phase.reset()
+        action(
+            "SetAVTransportURI",
+            listOf("InstanceID" to "0", "CurrentURI" to url, "CurrentURIMetaData" to Dlna.metadata(url, title, mime)),
+            timeoutMs = 15_000,
+        )
+        action("Play", listOf("InstanceID" to "0", "Speed" to "1"))
+        if (startMs > 0) {
+            // Most TVs only take a seek once the video is playing.
+            for (i in 0 until 20) {
+                val r = read("")
+                if (r?.play == Play.Playing) break
+                kotlinx.coroutines.delay(500)
+            }
+            seek("", startMs)
+        }
+    }
+
+    suspend fun stop() {
+        runCatching { action("Stop", emptyList()) }
+    }
+
+    override suspend fun read(pkg: String): Reading? {
+        val t0 = SystemClock.elapsedRealtime()
+        return try {
+            val transport = action("GetTransportInfo", emptyList(), timeoutMs = 4_000)
+            val position = action("GetPositionInfo", emptyList(), timeoutMs = 4_000)
+            val t1 = SystemClock.elapsedRealtime()
+            val at = (t0 + t1) / 2
+            val state = Dlna.value(transport, "CurrentTransportState").orEmpty()
+            val status = Dlna.value(transport, "CurrentTransportStatus").orEmpty()
+            val play = when {
+                status.equals("ERROR_OCCURRED", true) -> Play.Error
+                state == "PLAYING" -> Play.Playing
+                state == "PAUSED_PLAYBACK" || state == "PAUSED" -> Play.Paused
+                state == "TRANSITIONING" -> Play.Buffering
+                state == "STOPPED" -> Play.Stopped
+                state == "NO_MEDIA_PRESENT" -> Play.None
+                else -> Play.Other
+            }
+            val rel = Dlna.parseTime(Dlna.value(position, "RelTime")) ?: -1L
+            val dur = Dlna.parseTime(Dlna.value(position, "TrackDuration")) ?: 0L
+            val pos = phase.estimate(rel, at, play == Play.Playing)
+            Reading(
+                pkg = pkg, play = play, positionMs = pos, speed = if (play == Play.Playing) 1f else 0f,
+                durationMs = dur, title = Dlna.value(position, "TrackURI").orEmpty().substringAfterLast('/').take(80),
+                at = at, session = play != Play.None,
+            )
+        } catch (e: Exception) {
+            lastError = e.message
+            null
+        }
+    }
+
+    override suspend fun play(pkg: String): Boolean = ok { action("Play", listOf("InstanceID" to "0", "Speed" to "1")) }
+
+    override suspend fun pause(pkg: String): Boolean = ok { action("Pause", emptyList()) }
+
+    override suspend fun seek(pkg: String, positionMs: Long): Boolean {
+        phase.reset()
+        if (msSeek) {
+            if (ok { seekTo(Dlna.formatTime(positionMs, withMs = true)) }) return true
+            msSeek = false
+        }
+        // Whole seconds: round to the nearest.
+        val done = ok { seekTo(Dlna.formatTime(positionMs + 500)) }
+        if (!done) seekWorks = false
+        return done
+    }
+
+    private suspend fun seekTo(target: String) =
+        action("Seek", listOf("InstanceID" to "0", "Unit" to "REL_TIME", "Target" to target), timeoutMs = 8_000)
+
+    override suspend fun speed(pkg: String, rate: Float): Boolean = rate == 1f
+
+    override fun close() {}
+
+    private suspend fun ok(block: suspend () -> Unit): Boolean = try {
+        block(); true
+    } catch (e: Exception) {
+        lastError = e.message
+        false
+    }
+
+    /** One AVTransport action; the answer's XML, or an IOException with the TV's error. */
+    private suspend fun action(name: String, args: List<Pair<String, String>>, timeoutMs: Int = 6_000): String {
+        connect()
+        val r = renderer ?: throw IOException("Not connected")
+        val all = if (args.none { it.first == "InstanceID" }) listOf("InstanceID" to "0") + args else args
+        val body = Dlna.envelope(name, all)
+        return lock.withLock {
+            withContext(Dispatchers.IO) {
+                val c = URL(r.avTransport).openConnection() as HttpURLConnection
+                try {
+                    c.requestMethod = "POST"
+                    c.connectTimeout = 3_000
+                    c.readTimeout = timeoutMs
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
+                    c.setRequestProperty("SOAPACTION", "\"${Dlna.AV_TRANSPORT}#$name\"")
+                    c.outputStream.use { it.write(body.toByteArray()) }
+                    val code = c.responseCode
+                    val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (code !in 200..299) throw IOException("$name: ${Dlna.fault(text) ?: "HTTP $code"}")
+                    text
+                } finally {
+                    c.disconnect()
+                }
+            }
+        }
+    }
+}
