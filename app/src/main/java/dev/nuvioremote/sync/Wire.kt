@@ -60,6 +60,13 @@ object Wire {
      * The player for a source on a TV with [installed]: the first of [urlPlayers], except that a source that needs
      * request headers goes to one that sends them (Just Player, VLC and mpv take none from a link).
      */
+    /**
+     * The app in front, one line: "mCurrentFocus=Window{… u0 com.brouken.player/…PlayerActivity}". dumpsys window
+     * is quick and reads the same on Android 9 to 14 (dumpsys activity activities is slow on some boxes and changed
+     * its wording).
+     */
+    const val FRONT_COMMAND = "dumpsys window | grep -m 1 -E 'mCurrentFocus=|mFocusedApp='"
+
     fun playerFor(installed: Set<String>, needsHeaders: Boolean): UrlPlayer? {
         val have = urlPlayers.filter { it.pkg in installed }
         return if (needsHeaders) have.firstOrNull { it.headers } ?: have.firstOrNull() else have.firstOrNull()

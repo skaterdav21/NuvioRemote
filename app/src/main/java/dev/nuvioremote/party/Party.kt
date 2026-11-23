@@ -528,7 +528,7 @@ object Party {
                 // screen); other players close. Either way the source didn't open, unless the player is still starting.
                 r.frontChecked = now()
                 val front = runCatching {
-                    link.shell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 1", 8_000)
+                    link.shell(Wire.FRONT_COMMAND, 8_000)
                 }.getOrDefault("").trim()
                 log(r.host, "no player session; in front: ${front.ifEmpty { "?" }}")
                 if (front.isNotEmpty()) {

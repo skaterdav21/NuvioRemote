@@ -20,8 +20,6 @@ object PartyCheck {
 
     data class Line(val result: Result, val text: String)
 
-    /** A public sample video (Google's, used by Android TV samples): plays on any TV, no account. */
-    private const val TEST_URL = "https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
 
     suspend fun run(context: Context, member: Party.Member, update: (List<Line>) -> Unit) {
         val lines = mutableListOf<Line>()
@@ -59,8 +57,16 @@ object PartyCheck {
             say(Result.Ok, "Player: ${player.label}")
 
             say(Result.Running, "Opening a test video in ${player.label}…")
+            // Served from this phone: the check tests the TV and its player, not somebody's website.
+            val testUrl = try {
+                TestVideoServer.get(context).urlFor(member.host)
+            } catch (e: Exception) {
+                say(Result.Fail, "Couldn't share the test video from this phone: ${e.message}")
+                return
+            }
+            Party.log(member.host, "check video: $testUrl")
             link.shell("am force-stop ${player.pkg}", 10_000)
-            val out = link.shell(Wire.urlCommand(player, TEST_URL, "Nuvio Remote test"), 20_000).trim()
+            val out = link.shell(Wire.urlCommand(player, testUrl, "Nuvio Remote test"), 20_000).trim()
             Party.log(member.host, "check am: $out")
             val bad = out.lines().firstOrNull { it.contains("Error") || it.contains("Exception") }
             if (bad != null) {
@@ -74,7 +80,7 @@ object PartyCheck {
             for (i in 0 until 30) {
                 delay(1_000)
                 r = link.read(player.pkg)
-                r?.let { seen += it.play.name }
+                r?.let { seen += if (it.session) it.play.name else "no session" }
                 if (r?.play == Play.Playing && r.positionMs >= 0L) break
                 if (r?.play == Play.Error) break
             }
@@ -84,21 +90,24 @@ object PartyCheck {
                     return
                 }
                 r.play == Play.Error -> {
-                    say(Result.Fail, "${player.label} reported an error playing the test video (is the TV online?)")
+                    say(Result.Fail, "${player.label} reported an error playing the test video from this phone")
                     return
                 }
                 r.play != Play.Playing -> {
                     val front = runCatching {
-                        link.shell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 1", 8_000)
+                        link.shell(Wire.FRONT_COMMAND, 8_000)
                     }.getOrDefault("").trim()
                     Party.log(member.host, "check front: $front")
                     say(
                         Result.Fail,
-                        if (front.contains(player.pkg)) {
-                            "${player.label} is open but the phone can't see it playing after 30 s " +
-                                "(seen: ${seen.joinToString().ifEmpty { "no player session" }}). Send me the party log"
-                        } else {
-                            "${player.label} didn't stay open (in front: ${front.substringAfterLast(' ').ifEmpty { "?" }})"
+                        when {
+                            front.contains(player.pkg) && !r.session ->
+                                "${player.label} is open but dropped the test video (it couldn't load it from this phone: " +
+                                    "same Wi-Fi? a VPN or ad blocker on the phone?)"
+                            front.contains(player.pkg) ->
+                                "${player.label} is open but not playing after 30 s (seen: ${seen.joinToString()})"
+                            front.isEmpty() -> "${player.label} didn't play in 30 s (seen: ${seen.joinToString().ifEmpty { "nothing" }})"
+                            else -> "${player.label} closed (in front now: ${front.take(80)})"
                         },
                     )
                     return
