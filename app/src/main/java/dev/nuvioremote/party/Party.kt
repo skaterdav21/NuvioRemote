@@ -1055,7 +1055,7 @@ object Party {
         }
         when {
             r.error != null -> set(r.error.orEmpty(), Tone.Bad)
-            link?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
+            (link as? PartyLink)?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
             r.unreachableSince > 0L -> set("Can't reach the TV", Tone.Bad)
             !t.joined -> when {
                 r.launchedAt == 0L -> set("Opening…", Tone.Busy)
