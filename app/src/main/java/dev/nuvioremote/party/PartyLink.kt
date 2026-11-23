@@ -251,7 +251,7 @@ class PartyLink(context: Context, val host: String) {
         return Wire.parseDumpsys(out, pkg, t0 + 40) ?: none(pkg, t0 + 40)
     }
 
-    private fun none(pkg: String, at: Long) = Reading(pkg, Play.None, -1L, 0f, 0L, "", at)
+    private fun none(pkg: String, at: Long) = Reading(pkg, Play.None, -1L, 0f, 0L, "", at, session = false)
 
     suspend fun play(pkg: String): Boolean = ask("play $pkg") == "ok" || key(KEY_PLAY)
 

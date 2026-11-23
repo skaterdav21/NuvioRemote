@@ -31,13 +31,15 @@ data class Reading(
     val durationMs: Long,
     val title: String,
     val at: Long = 0L,
+    /** False when the player has no media session at all (closed, or Just Player after a source error). */
+    val session: Boolean = true,
 ) {
     /** In its last seconds: a pause here is the end of the video, not someone pressing pause. */
     val nearEnd: Boolean get() = durationMs > 0L && positionMs > durationMs - Sync.END_MS
 }
 
 /** A video player on the TV that opens a link (a source picked on the phone). */
-data class UrlPlayer(val pkg: String, val label: String, val component: String?)
+data class UrlPlayer(val pkg: String, val label: String, val component: String?, val headers: Boolean = false)
 
 /** The texts that go to and come from the TV: the helper's answers, `dumpsys`, `pm`, and the `am start` lines. */
 object Wire {
@@ -50,9 +52,18 @@ object Wire {
         UrlPlayer("com.brouken.player", "Just Player", "com.brouken.player/.PlayerActivity"),
         UrlPlayer("org.videolan.vlc", "VLC", "org.videolan.vlc/.gui.video.VideoPlayerActivity"),
         UrlPlayer("is.xyz.mpv", "mpv", "is.xyz.mpv/.MPVActivity"),
-        UrlPlayer("com.mxtech.videoplayer.pro", "MX Player Pro", null),
-        UrlPlayer("com.mxtech.videoplayer.ad", "MX Player", null),
+        UrlPlayer("com.mxtech.videoplayer.pro", "MX Player Pro", null, headers = true),
+        UrlPlayer("com.mxtech.videoplayer.ad", "MX Player", null, headers = true),
     )
+
+    /**
+     * The player for a source on a TV with [installed]: the first of [urlPlayers], except that a source that needs
+     * request headers goes to one that sends them (Just Player, VLC and mpv take none from a link).
+     */
+    fun playerFor(installed: Set<String>, needsHeaders: Boolean): UrlPlayer? {
+        val have = urlPlayers.filter { it.pkg in installed }
+        return if (needsHeaders) have.firstOrNull { it.headers } ?: have.firstOrNull() else have.firstOrNull()
+    }
 
     /** The helper's answer to `state`: `st <pkg> <state> <positionMs> <speed> <durationMs> <title>`, or null. */
     fun parseState(answer: String, at: Long = 0L): Reading? {
@@ -123,7 +134,13 @@ object Wire {
      * Opens [url] in [player] from the start, as Nuvio itself hands a stream to an external player (title, headers,
      * and each player's start-position extra). VLC would otherwise resume where it last stopped that link.
      */
-    fun urlCommand(player: UrlPlayer, url: String, title: String, headers: Map<String, String> = emptyMap()): String = buildString {
+    fun urlCommand(
+        player: UrlPlayer,
+        url: String,
+        title: String,
+        headers: Map<String, String> = emptyMap(),
+        startMs: Long = 0L,
+    ): String = buildString {
         append("am start")
         if (player.component != null) append(" -n ").append(player.component) else append(" -p ").append(player.pkg)
         append(" -a android.intent.action.VIEW -t 'video/*' -d ").append(quote(url))
@@ -132,10 +149,12 @@ object Wire {
             append(" --es title ").append(quote(title))
             append(" --es android.intent.extra.TITLE ").append(quote(title))
         }
-        append(" --ei position 0 --el extra_position 0 --ez from_start true")
-        if (headers.isNotEmpty()) {
-            // am splits a string array on commas; a comma inside a value is escaped as "\,".
-            val values = headers.entries.joinToString(",") { (k, v) -> "$k: $v".replace(",", "\\,") }
+        val start = startMs.coerceIn(0L, Int.MAX_VALUE.toLong())
+        append(" --ei position $start --el extra_position $start")
+        if (start == 0L) append(" --ez from_start true")
+        if (headers.isNotEmpty() && player.headers) {
+            // MX Player: a string array of name, value, name, value. am splits it on commas ("\," inside a value).
+            val values = headers.entries.flatMap { (k, v) -> listOf(k, v) }.joinToString(",") { it.replace(",", "\\,") }
             append(" --esa headers ").append(quote(values))
         }
     }

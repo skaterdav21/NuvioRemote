@@ -62,6 +62,10 @@ object Party {
         val episode: Int = 0,
         val episodeName: String? = null,
         val source: Source? = null,
+        /** Backup sources, most like [source] first: the party moves on to the next if no TV can open this one. */
+        val alternates: List<Source> = emptyList(),
+        /** Where to start (resuming from Continue watching); 0 from the beginning. */
+        val startMs: Long = 0L,
     ) {
         val inNuvio: Boolean get() = source == null
         val subtitle: String
@@ -97,6 +101,12 @@ object Party {
         /** Some TVs are ready and others aren't: they could start without them. */
         val canStartNow: Boolean = false,
         val message: String? = null,
+        /** Pause every TV while one is loading (buffering), and go on together. */
+        val waitForLoading: Boolean = true,
+        /** A series in a party plays its next episode by itself (a source like this one). */
+        val autoNext: Boolean = true,
+        /** "Next: S1 E5 in 8 s", while the next episode is counting down. */
+        val upNext: String? = null,
     ) {
         val active: Boolean get() = phase != Phase.Off
         val on: Boolean get() = armed && members.size >= 2
@@ -116,6 +126,9 @@ object Party {
     private const val IDLE_END_MS = 30 * 60_000L
     private const val LOST_END_MS = 5 * 60_000L
     private const val URL_START_TIMEOUT_MS = 120_000L
+    private const val LOADING_WAIT_MS = 3_500L
+    private const val END_WINDOW_MS = 20_000L
+    private const val UP_NEXT_SECONDS = 10
 
     private val engine = Executors.newSingleThreadExecutor { Thread(it, "watch-party").apply { isDaemon = true } }
         .asCoroutineDispatcher()
@@ -139,6 +152,12 @@ object Party {
     private var message: String? = null
     private var messageAt = 0L
     private var lastActive = 0L
+    private var waitForLoading = true
+    private var autoNext = true
+    private var upNext: String? = null
+    private var upNextJob: Job? = null
+    /** A TV that was loading made the party wait: who, to say when it goes on. */
+    private var waitingFor: String? = null
 
     /** One TV during a party. */
     private class Run(val member: Member) {
@@ -152,7 +171,13 @@ object Party {
         var error: String? = null
         var reading: Reading? = null
         var unreachableSince = 0L
-        var frontChecked = false
+        var frontChecked = 0L
+        /** The source wouldn't open on this TV (a player error, or the player closed or dropped it). */
+        var sourceFailed = false
+        /** Since when it's been loading (buffering) mid-party, 0 when it isn't. */
+        var loadingSince = 0L
+        /** Its last reading while playing or paused: was it at the end when it stopped? */
+        var lastPlaying: Reading? = null
         var other = false
         /** Paused by us for a moment so the others catch up; cancelled by any command of the party's. */
         var holdJob: Job? = null
@@ -174,7 +199,37 @@ object Party {
             }
         }.getOrDefault(emptyList())
         armed = prefs.getBoolean("armed", false) && members.size >= 2
+        waitForLoading = prefs.getBoolean("waitForLoading", true)
+        autoNext = prefs.getBoolean("autoNext", true)
         publish()
+    }
+
+    fun setWaitForLoading(on: Boolean) {
+        scope.launch {
+            waitForLoading = on
+            app.getSharedPreferences("party", Context.MODE_PRIVATE).edit().putBoolean("waitForLoading", on).apply()
+            publish()
+        }
+    }
+
+    fun setAutoNext(on: Boolean) {
+        scope.launch {
+            autoNext = on
+            app.getSharedPreferences("party", Context.MODE_PRIVATE).edit().putBoolean("autoNext", on).apply()
+            if (!on) cancelUpNext()
+            publish()
+        }
+    }
+
+    /** Stop the countdown to the next episode (the TVs stay where they are). */
+    fun cancelUpNext() {
+        scope.launch {
+            upNextJob?.cancel()
+            upNextJob = null
+            if (upNext != null) note("Next episode cancelled")
+            upNext = null
+            publish()
+        }
     }
 
     private fun save() {
@@ -302,6 +357,10 @@ object Party {
         job?.cancelAndJoin()
         seekJob?.cancel()
         pendingSeek = 0L
+        upNextJob?.takeIf { it != kotlin.coroutines.coroutineContext[Job] }?.cancel()
+        upNextJob = null
+        upNext = null
+        waitingFor = null
         val hosts = members.map { it.host }.toSet()
         for ((h, l) in links.toList()) if (h !in hosts) {
             l.close()
@@ -332,13 +391,28 @@ object Party {
             publish()
             val open = runs.values.filter { it.error == null }
             if (open.isEmpty()) {
+                if (tryNextSource(m)) return@coroutineScope
                 finish(runs.values.firstNotNullOfOrNull { it.error } ?: "None of the TVs started playing.")
                 return@coroutineScope
             }
+            // A held TV that plays on by itself (Just Player starts once the TV's display has switched to the
+            // video's frame rate): hold it again.
+            open.filter { it.ready }.map { r ->
+                launch {
+                    val link = links[r.host] ?: return@launch
+                    val x = link.read(r.pkg) ?: return@launch
+                    if (x.play == Play.Playing && now() > r.track.graceUntil) {
+                        log(r.host, "played on while held, holding again")
+                        link.pause(r.pkg)
+                        r.track.graceUntil = now() + Sync.GRACE_MS
+                    }
+                }
+            }.joinAll()
             if (open.none { !it.ready }) break
             if (startNow && open.any { it.ready }) break
             if (!m.inNuvio && now() - since > URL_START_TIMEOUT_MS) {
                 if (open.none { it.ready }) {
+                    if (tryNextSource(m)) return@coroutineScope
                     finish("None of the TVs started playing that source.")
                     return@coroutineScope
                 }
@@ -353,6 +427,22 @@ object Party {
         phase = Phase.Playing
         publish()
         keepTogether()
+    }
+
+    /**
+     * No TV could open the source: start over with the next backup source (picked on the phone with it). True when
+     * there was one.
+     */
+    private fun tryNextSource(m: Media): Boolean {
+        val next = m.alternates.firstOrNull() ?: return false
+        log(null, "source failed everywhere, trying the next: ${next.label} (${next.url?.take(80)})")
+        val retry = m.copy(source = next, alternates = m.alternates.drop(1))
+        scope.launch {
+            begin(retry)
+            note("That source didn't play: trying ${next.label}")
+            publish()
+        }
+        return true
     }
 
     /** Connects, starts the helper, and opens the title (Nuvio) or the link (a video player) on one TV. */
@@ -382,13 +472,16 @@ object Party {
                 checkStarted(link.shell(TvLink.command(title), 20_000).also { log(r.host, "nuvio: " + it.trim()) })
             } else {
                 val url = source.url ?: error("That source has no link.")
-                val player = Wire.urlPlayers.firstOrNull { it.pkg in installed }
-                    ?: error("No player for links on this TV: install Just Player or VLC from the Play Store.")
+                val player = Wire.playerFor(installed, source.headers.isNotEmpty())
+                    ?: error("No player for links on this TV: install Just Player from the Play Store.")
+                if (source.headers.isNotEmpty() && !player.headers) {
+                    log(r.host, "source wants headers ${source.headers.keys}, ${player.label} can't send them (MX Player can)")
+                }
                 r.player = player.label
                 r.pkg = player.pkg
                 link.shell("am force-stop ${player.pkg}", 10_000)
                 log(r.host, "opening in ${player.label}: ${url.take(120)}")
-                checkStarted(link.shell(Wire.urlCommand(player, url, playerTitle(m), source.headers), 20_000).also { log(r.host, "am: " + it.trim()) })
+                checkStarted(link.shell(Wire.urlCommand(player, url, playerTitle(m), source.headers, m.startMs), 20_000).also { log(r.host, "am: " + it.trim()) })
             }
             r.launchedAt = now()
             val precise = helper.await()
@@ -425,18 +518,23 @@ object Party {
         } else {
             r.unreachableSince = 0L
             val since = now() - r.launchedAt
-            if (x.play == Play.Error && media?.inNuvio == false) {
-                r.error = "${r.player} couldn't play this source on this TV. Try another source."
+            val url = media?.inNuvio == false
+            if (url && x.play == Play.Error) {
+                r.error = "${r.player} couldn't play this source"
+                r.sourceFailed = true
                 log(r.host, "player error")
-            } else if (media?.inNuvio == false && x.play == Play.None && since > 20_000L && !r.frontChecked) {
-                // No player session 20 s in: did the player close (a link it can't open) or is it still loading?
-                r.frontChecked = true
+            } else if (url && !x.session && since > 10_000L && now() - r.frontChecked > 5_000L) {
+                // No media session 10 s in. Just Player drops its session when a link fails to open (and stays on
+                // screen); other players close. Either way the source didn't open, unless the player is still starting.
+                r.frontChecked = now()
                 val front = runCatching {
                     link.shell("dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n 1", 8_000)
                 }.getOrDefault("").trim()
-                log(r.host, "in front: ${front.ifEmpty { "?" }}")
-                if (front.isNotEmpty() && !front.contains(r.pkg)) {
-                    r.error = "${r.player} closed without playing. The source may not open on this TV: try another."
+                log(r.host, "no player session; in front: ${front.ifEmpty { "?" }}")
+                if (front.isNotEmpty()) {
+                    r.error = if (front.contains(r.pkg)) "${r.player} couldn't open this source"
+                    else "${r.player} closed without playing this source"
+                    r.sourceFailed = true
                 }
             }
             if (r.error == null && x.play == Play.Playing && since > 1_500L) {
@@ -499,6 +597,7 @@ object Party {
                 moved = look(r, x, now)
             }
             if (!moved) nextVideo(readings)
+            if (!moved) endOfEpisode(readings)
             if (phase == Phase.Off) return@coroutineScope
             autoEnd(now, readings)
             if (phase == Phase.Off) return@coroutineScope
@@ -520,6 +619,13 @@ object Party {
         }
         r.unreachableSince = 0L
         val c = clock ?: return false
+        if (x.play == Play.Buffering && t.joined && !r.other) {
+            if (r.loadingSince == 0L) r.loadingSince = now
+            if (waitForLoadingTv(r, x, c, now)) return true
+        } else {
+            r.loadingSince = 0L
+        }
+        if ((x.play == Play.Playing || x.play == Play.Paused) && x.positionMs >= 0L && t.joined && !r.other) r.lastPlaying = x
         if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) {
             if (x.play != Play.Buffering) t.forgetDrift() else t.lastDrift = null
             describe(r)
@@ -556,6 +662,34 @@ object Party {
         val moved = act(r, link, step, x, now)
         describe(r)
         return moved
+    }
+
+    /**
+     * A TV has been loading for a while mid-party (a slow link, a weak box): pause the others at its spot, so nobody
+     * misses anything. When it plays again, that counts as a "play" on its remote, and everyone goes on together.
+     */
+    private fun CoroutineScope.waitForLoadingTv(r: Run, x: Reading, c: Clock, now: Long): Boolean {
+        val t = r.track
+        if (!waitForLoading || c.paused || phase != Phase.Playing) return false
+        if (now - r.loadingSince < LOADING_WAIT_MS || now < t.graceUntil || now < t.holdUntil || t.seekSent != null) return false
+        val at = if (x.positionMs >= 0L) minOf(x.positionMs, c.positionAt(now)) else c.positionAt(now)
+        clock = Clock(true, at, now)
+        waitingFor = r.host
+        val name = r.member.name.ifBlank { r.host }
+        log(r.host, "loading for ${now - r.loadingSince} ms, the others wait at $at ms")
+        note("Waiting for $name to load…")
+        for (o in joined()) {
+            o.track.forgetDrift()
+            if (o === r) continue
+            val link = links[o.host] ?: continue
+            val unNudge = prep(o, now, extra = 500L)
+            launch {
+                if (unNudge) link.speed(o.pkg, 1f)
+                link.pause(o.pkg)
+                if (link.precise) link.seek(o.pkg, at)
+            }
+        }
+        return true
     }
 
     private fun CoroutineScope.join(r: Run, link: PartyLink, c: Clock, now: Long) {
@@ -625,12 +759,13 @@ object Party {
             Step.Action.Jumped -> if (c.paused) Clock(true, step.positionMs, now) else Clock(false, step.positionMs, x.at)
         }
         clock = next
+        if (step.action != Step.Action.Paused) waitingFor = null
         val name = from.member.name
         log(from.host, "viewer ${step.action} at ${step.positionMs} ms")
         note(
             when (step.action) {
                 Step.Action.Paused -> "Paused on $name"
-                Step.Action.Resumed -> "Playing, from $name"
+                Step.Action.Resumed -> if (waitingFor == from.host) "$name caught up: playing" else "Playing, from $name"
                 Step.Action.Jumped -> "Moved to ${Sync.time(step.positionMs)} on $name"
             },
         )
@@ -678,6 +813,75 @@ object Party {
         }
         note("Next video: lining up")
         lineUp(moved.minOf { it.second.positionMs }, play = true)
+    }
+
+    /**
+     * A series played from a link: when every TV's player has stopped at the end (Just Player closes itself there),
+     * count down and start the next episode on all of them, with the source most like this one.
+     */
+    private fun endOfEpisode(readings: List<Pair<Run, Reading?>>) {
+        val m = media ?: return
+        val source = m.source ?: return
+        if (!m.item.series || !autoNext || upNextJob != null || phase != Phase.Playing) return
+        val joined = readings.filter { (r, _) -> r.track.joined }
+        if (joined.isEmpty()) return
+        val ended = joined.all { (r, x) ->
+            val last = r.lastPlaying
+            x != null && (!x.session || x.play == Play.None || x.play == Play.Stopped || (x.play == Play.Paused && x.nearEnd)) &&
+                last != null && last.durationMs > 0L && last.positionMs > last.durationMs - END_WINDOW_MS
+        }
+        if (!ended) return
+        log(null, "episode ended on every TV")
+        upNextJob = scope.launch { playNext(m, source) }
+    }
+
+    private suspend fun playNext(m: Media, like: Source) {
+        try {
+            val details = Meta.details(m.item.id, true)
+            val ep = details?.after(m.season, m.episode)?.takeIf { it.aired }
+            if (ep == null) {
+                note(if (details == null) "Couldn't look up the next episode" else "That was the last episode out")
+                upNext = null
+                publish()
+                return
+            }
+            val label = "S${ep.season} E${ep.episode}" + (ep.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+            for (s in UP_NEXT_SECONDS downTo 1) {
+                upNext = "Next: $label in $s s"
+                publish()
+                delay(1_000)
+            }
+            upNext = "Finding a source for $label…"
+            publish()
+            val videoId = Title(m.item.id, m.item.name, true, ep.season, ep.episode).videoId
+            val addons = dev.nuvioremote.addons.AddonStore(app).load().filter { it.serves("series", videoId) }
+            val sources = dev.nuvioremote.addons.AddonClient.streams(addons, "series", videoId).flatMap { it.sources }
+            val ranked = dev.nuvioremote.addons.SourceMatch.rank(like, sources)
+            val pick = ranked.firstOrNull()
+            if (pick == null) {
+                note("No source found for $label: pick one with Next")
+                upNext = null
+                publish()
+                return
+            }
+            log(null, "next episode $label with ${pick.label} · ${pick.addon}")
+            upNext = null
+            begin(
+                Media(
+                    item = m.item, season = ep.season, episode = ep.episode, episodeName = ep.name.ifBlank { null },
+                    source = pick, alternates = ranked.drop(1).take(3),
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(null, "next episode failed: ${e.message}")
+            note("Couldn't start the next episode")
+            upNext = null
+            publish()
+        } finally {
+            if (upNextJob == kotlin.coroutines.coroutineContext[Job]) upNextJob = null
+        }
     }
 
     private fun autoEnd(now: Long, readings: List<Pair<Run, Reading?>>) {
@@ -770,7 +974,7 @@ object Party {
             phase == Phase.Starting -> set("Ready", Tone.Good, "Waiting for the others")
             r.other -> set("Playing something else", Tone.Wait)
             x == null || x.positionMs < 0L -> set("Not playing", Tone.Wait)
-            x.play == Play.Buffering -> set("Buffering…", Tone.Busy)
+            x.play == Play.Buffering -> set(if (waitingFor == r.host) "Loading, the others wait" else "Buffering…", Tone.Busy)
             x.play != Play.Playing && x.play != Play.Paused -> set("Not playing", Tone.Wait)
             now < t.holdUntil -> set("Waiting for the others", Tone.Busy)
             now < t.graceUntil && t.seekSent != null -> set("Catching up", Tone.Busy)
@@ -800,6 +1004,10 @@ object Party {
         val running = job
         job = null
         seekJob?.cancel()
+        upNextJob?.cancel()
+        upNextJob = null
+        upNext = null
+        waitingFor = null
         pendingSeek = 0L
         val old = links.toMap()
         links.clear()
@@ -837,6 +1045,9 @@ object Party {
             tvs = runs.values.map { TvView(it.host, it.member.name.ifBlank { it.host }, it.status, it.detail, it.tone, drift(it), it.player) },
             canStartNow = phase == Phase.Starting && runs.values.any { it.ready } && runs.values.any { it.error == null && !it.ready },
             message = message?.takeIf { now - messageAt < 8_000L },
+            waitForLoading = waitForLoading,
+            autoNext = autoNext,
+            upNext = upNext,
         )
     }
 

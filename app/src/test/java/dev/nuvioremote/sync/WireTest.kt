@@ -72,9 +72,22 @@ class WireTest {
         assertTrue(cmd.contains("-t 'video/*' -d 'https://x.example/a b'\\''s.mkv'"))
         assertTrue(cmd.contains("--es title 'Bob'\\''s Movie'"))
         assertTrue(cmd.contains("--ez from_start true"))
-        assertTrue(cmd.contains("--esa headers 'Referer: https://y\\,z'"))
+        assertFalse(cmd.contains("headers"))      // VLC takes none from a link
         val mx = Wire.urlPlayers.first { it.component == null }
         assertTrue(Wire.urlCommand(mx, "https://a/b", "").startsWith("am start -p ${mx.pkg} "))
+        val mxCmd = Wire.urlCommand(mx, "https://a/b", "", mapOf("Referer" to "https://y,z"), startMs = 90_000)
+        assertTrue(mxCmd.contains("--esa headers 'Referer,https://y\\,z'"))
+        assertTrue(mxCmd.contains("--ei position 90000"))
+        assertFalse(mxCmd.contains("from_start"))
+    }
+
+    @Test
+    fun playerForHeaders() {
+        val both = setOf("com.brouken.player", "com.mxtech.videoplayer.ad")
+        assertEquals("com.brouken.player", Wire.playerFor(both, needsHeaders = false)?.pkg)
+        assertEquals("com.mxtech.videoplayer.ad", Wire.playerFor(both, needsHeaders = true)?.pkg)
+        assertEquals("com.brouken.player", Wire.playerFor(setOf("com.brouken.player"), needsHeaders = true)?.pkg)
+        assertEquals(null, Wire.playerFor(emptySet(), needsHeaders = false))
     }
 
     @Test

@@ -70,6 +70,7 @@ import coil3.compose.AsyncImage
 import dev.nuvioremote.addons.AddonClient
 import dev.nuvioremote.addons.AddonParse
 import dev.nuvioremote.addons.Source
+import dev.nuvioremote.addons.SourceMatch
 import dev.nuvioremote.party.Party
 import dev.nuvioremote.party.PartyCheck
 import kotlinx.coroutines.async
@@ -169,6 +170,17 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 )
             }
 
+            PartySwitch(
+                "Wait for a TV that's loading",
+                "If one TV stalls on a slow link, the others pause at the same spot and all go on together",
+                party.waitForLoading,
+            ) { Party.setWaitForLoading(it) }
+            PartySwitch(
+                "Play the next episode",
+                "When an episode ends on every TV, the next one starts on all of them with a source like this one",
+                party.autoNext,
+            ) { Party.setAutoNext(it) }
+
             Surface(
                 onClick = { remote.addonsSheet = true },
                 shape = RoundedCornerShape(24.dp),
@@ -191,13 +203,29 @@ fun PartySheet(remote: Remote, party: Party.View) {
             }
 
             Text(
-                "A source picked on the phone plays in Just Player or VLC on every TV (Nuvio can't be handed a link): " +
+                "A source picked on the phone plays in Just Player on every TV (MX Player for sources that need headers; " +
+                    "Nuvio can't be handed a link). If no TV can open it, the next most similar source is tried. " +
                     "install one on each TV. Or let Nuvio open its own source list on each TV and pick the same source on " +
                     "every one. The TVs are held as they start, then lined up and kept within a fraction of a second: pause, " +
                     "play or skip on any TV's remote and the others follow. It keeps going with the phone in your pocket.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun PartySwitch(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { onChange(!checked) }.padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
     }
 }
 
@@ -315,6 +343,14 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                         )
                     }
                     IconButton(onClick = { Party.seekBy(RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastForward, "Ahead 10 seconds") }
+                }
+                party.upNext?.let { text ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { Party.cancelUpNext() }) { Text("Cancel") }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { Party.resync() }) {
@@ -565,7 +601,12 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     )
                 }
             }
-            items(sources) { s -> SourceRow(s, onClick = { remote.startParty(pick, s) }) }
+            items(sources) { s ->
+                SourceRow(s, onClick = {
+                    // Backups, most like this one, in case the TVs can't open it.
+                    remote.startParty(pick, s, SourceMatch.rank(s, sources).take(3))
+                })
+            }
             val failed = answers.filter { it.error != null }
             if (failed.isNotEmpty()) {
                 item {
@@ -603,6 +644,7 @@ private fun SourceRow(s: Source, onClick: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 s.quality?.let { Pill(it, accent = true) }
                 for (t in s.tags.take(3)) Pill(t)
+                if (s.headers.isNotEmpty()) Pill("Needs MX Player")
                 s.sizeBytes?.let { Pill(AddonParse.sizeLabel(it)) }
                 Spacer(Modifier.weight(1f))
                 Text(s.addon, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)

@@ -50,7 +50,7 @@ object PartyCheck {
             else say(Result.Warn, "No sync helper (${link.helperNote ?: "unknown"}): only play and pause")
 
             val installed = link.installed()
-            val player = Wire.urlPlayers.firstOrNull { it.pkg in installed }
+            val player = Wire.playerFor(installed, needsHeaders = false)
             if (player == null) {
                 say(Result.Fail, "No link player: install Just Player from the Play Store on this TV")
                 return

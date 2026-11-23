@@ -324,9 +324,14 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
      * Starts the watch party on the party's TVs with [pick] and [source] (null: picked in Nuvio on each TV), or moves
      * a running one to it. It goes in Continue watching like a play.
      */
-    fun startParty(pick: PartyPick, source: Source?) {
+    fun startParty(pick: PartyPick, source: Source?, alternates: List<Source> = emptyList()) {
         partyPick = null
         partySheet = true
+        // Resuming something from Continue watching: start every TV where you stopped.
+        val resume = recents.firstOrNull {
+            it.item.id == pick.item.id && it.resuming && (!pick.item.series || (it.season == pick.season && it.episode == pick.episode))
+        }
+        val startMs = resume?.positionMs?.minus(5_000)?.coerceAtLeast(0) ?: 0L
         scope.launch {
             val page = pick.details ?: Meta.details(pick.item.id, pick.item.series)
             val full = record(pick.item, pick.season, pick.episode, page)
@@ -339,6 +344,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                     episode = if (full.series) pick.episode else 0,
                     episodeName = epName,
                     source = source,
+                    alternates = alternates,
+                    startMs = if (source != null) startMs else 0L,
                 ),
             )
         }
