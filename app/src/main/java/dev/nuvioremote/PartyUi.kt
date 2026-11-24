@@ -73,6 +73,7 @@ import dev.nuvioremote.addons.Source
 import dev.nuvioremote.addons.SourceMatch
 import dev.nuvioremote.party.DlnaFinder
 import dev.nuvioremote.party.Party
+import dev.nuvioremote.party.Power
 import dev.nuvioremote.party.PartyCheck
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -432,6 +433,43 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
         )
         TextButton(onClick = { scope.launch { DlnaFinder.search() } }, enabled = !DlnaFinder.searching) { Text("Search again") }
     }
+    // Learn the smart TVs' network addresses (for turning them on later) through a box, while they're on.
+    val boxHosts = boxes.map { it.host }
+    val playerHosts = players.map { it.host }
+    LaunchedEffect(boxHosts, playerHosts) { Power.learn(playerHosts, boxHosts) }
+    var waking by remember { mutableStateOf(false) }
+    var macFor by remember { mutableStateOf<Party.Member?>(null) }
+    var powerNote by remember { mutableStateOf<String?>(null) }
+    if (party.members.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                powerNote ?: "Turn on every TV in the party",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    waking = true
+                    scope.launch {
+                        val sent = Power.wakeAll(party.members)
+                        val missing = party.members.filter { sent[it.host] != true }
+                        powerNote = if (missing.isEmpty()) "Turning on… (smart TVs take about 15 s)"
+                        else "Couldn't wake: " + missing.joinToString { it.name.ifBlank { it.host } }
+                        kotlinx.coroutines.delay(15_000)
+                        DlnaFinder.search()
+                        remote.searchTvs()
+                        waking = false
+                    }
+                },
+                enabled = !waking,
+            ) {
+                Icon(AppIcons.Power, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (waking) "Turning on…" else "Turn all on")
+            }
+        }
+    }
+    macFor?.let { m -> MacDialog(m, onDone = { macFor = null }) }
     if (rows.isEmpty()) {
         Text(
             if (remote.lookingForTvs || DlnaFinder.searching) "Looking for TVs on your Wi-Fi…"
@@ -476,10 +514,59 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    // Power: a box wakes over ADB; a smart TV over Wake-on-LAN once its address is known.
+                    IconButton(onClick = {
+                        if (m.kind == Party.Kind.Tv && Power.mac(m.host) == null) {
+                            macFor = m
+                        } else {
+                            scope.launch {
+                                val ok = if (m.kind == Party.Kind.Tv) Power.wakeTv(m.host) else Power.wakeBox(m.host)
+                                powerNote = (m.name.ifBlank { m.host }) + if (ok) ": turning on…" else ": couldn't reach it"
+                                if (ok && m.kind == Party.Kind.Tv) {
+                                    Power.waitForTv(m.host, 30_000)
+                                    powerNote = (m.name.ifBlank { m.host }) +
+                                        if (DlnaFinder.renderers.any { it.host == m.host }) ": on" else ": no answer yet (is Turn on via Wi-Fi on?)"
+                                }
+                            }
+                        }
+                    }) {
+                        Icon(AppIcons.Power, "Turn on", tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
     }
+}
+
+/** A smart TV's network (MAC) address, for turning it on, when no box could look it up. */
+@Composable
+private fun MacDialog(m: Party.Member, onDone: () -> Unit) {
+    var text by remember { mutableStateOf(Power.mac(m.host).orEmpty()) }
+    val valid = Power.normalize(text) != null
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Turn on ${m.name.ifBlank { m.host }}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "The phone wakes a smart TV with its network (MAC) address. It's usually learned on its own through " +
+                        "one of your Android TV boxes while the TV is on. To type it: on the TV, Settings > General > " +
+                        "About This TV (or Network > Wi-Fi > Advanced), \"Wi-Fi MAC address\" (wired: \"Ethernet MAC\"). " +
+                        "Also turn on \"Turn on via Wi-Fi\" / \"Mobile TV On\".",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    label = { Text("MAC address") }, placeholder = { Text("A0:B1:C2:D3:E4:F5") },
+                    isError = text.isNotBlank() && !valid,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { Power.setMac(m.host, text); onDone() }, enabled = valid) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
+    )
 }
 
 // MARK: Party bar

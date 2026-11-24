@@ -202,6 +202,7 @@ object Party {
         if (::app.isInitialized) return
         app = context.applicationContext
         DlnaFinder.init(app)
+        Power.init(app)
         val prefs = app.getSharedPreferences("party", Context.MODE_PRIVATE)
         members = runCatching {
             val a = JSONArray(prefs.getString("members", "[]"))
@@ -496,6 +497,8 @@ object Party {
             publish()
             link.connect()
             log(r.host, "connected")
+            // Asleep? Wake it (and its TV, over HDMI-CEC). Nothing happens when it's already on.
+            runCatching { link.shell("input keyevent KEYCODE_WAKEUP", 8_000) }
             r.status = "Opening…"
             publish()
             val helper = scope.async {
@@ -549,6 +552,16 @@ object Party {
             val direct = source.url ?: error("That source has no link.")
             r.status = "Connecting…"
             publish()
+            if (DlnaFinder.renderers.none { it.host == r.host } && DlnaFinder.search().none { it.host == r.host }) {
+                // Off or asleep: Wake-on-LAN, then wait for its player to answer.
+                if (Power.wakeTv(r.host)) {
+                    r.status = "Turning the TV on…"
+                    publish()
+                    if (!Power.waitForTv(r.host, 40_000)) error("The TV didn't turn on (is \"Turn on via Wi-Fi\" on?)")
+                } else {
+                    error("The TV is off and its network address isn't known yet: turn it on once with the remote")
+                }
+            }
             link.connect()
             r.player = "${link.name}'s player"
             r.pkg = TV_PLAYER
