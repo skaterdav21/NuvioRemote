@@ -14,8 +14,11 @@
     <!-- A watch party keeps the TVs in sync with the phone in your pocket: CPU and Wi-Fi awake while it lasts. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- usesCleartextTraffic: TVs on the home network speak plain HTTP (DLNA descriptions and control, the phone's
+         relay and test video). Without it Android refuses every TV player. -->
     <application
         android:name=".App"
+        android:usesCleartextTraffic="true"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"
