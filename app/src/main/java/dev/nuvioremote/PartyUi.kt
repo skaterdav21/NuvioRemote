@@ -413,7 +413,7 @@ private fun TvStatusRow(tv: Party.TvView) {
 private fun PartyTvPicker(remote: Remote, party: Party.View) {
     val picked = party.members.map { it.host }.toSet()
     // Android TV boxes (ADB), then smart TVs' own players (DLNA: LG and others), then picked TVs not seen now.
-    LaunchedEffect(Unit) { DlnaFinder.search() }
+    LaunchedEffect(Unit) { if (!party.active) DlnaFinder.search() }
     val boxes = remote.tvs.filter { it.ready }
     val players = DlnaFinder.renderers.filter { r -> boxes.none { it.host == r.host } }
     val found = boxes.map { Party.Member(it.host, it.name) } +

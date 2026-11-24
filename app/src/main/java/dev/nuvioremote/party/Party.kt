@@ -490,7 +490,9 @@ object Party {
     private suspend fun open(r: Run, m: Media) {
         val any = links[r.host] ?: return
         if (any is DlnaLink) {
-            openTv(r, m, any, relay = m.source?.headers?.isNotEmpty() == true)
+            // TV players (LG at least) refuse https links ("716 Resource not found"): those go through the phone.
+            val src = m.source
+            openTv(r, m, any, relay = src?.headers?.isNotEmpty() == true || src?.url?.startsWith("https") == true)
             describe(r)
             publish()
             return
@@ -573,8 +575,8 @@ object Party {
             r.player = "${link.name}'s player"
             r.pkg = TV_PLAYER
             r.relayed = relay
-            val url = if (relay) TestVideoServer.get(app).relayFor(r.host, direct, source.headers, source.filename ?: direct) else direct
             val mime = Dlna.mime(source.filename ?: direct)
+            val url = if (relay) TestVideoServer.get(app).relayFor(r.host, direct, source.headers, source.filename ?: direct, mime) else direct
             r.status = "Opening…"
             publish()
             log(r.host, "TV player ${link.name}: ${if (relay) "through the phone" else "direct"}, $mime: ${url.take(120)}")
@@ -651,7 +653,11 @@ object Party {
         val x = link.read(r.pkg)
         val before = r.reading
         if (x?.play != before?.play || x?.pkg != before?.pkg) {
-            log(r.host, "player: " + (x?.let { "${it.pkg} ${it.play} at ${it.positionMs} ms" } ?: "no answer from the TV"))
+            log(
+                r.host,
+                "player: " + (x?.let { "${it.pkg} ${it.play} at ${it.positionMs} ms" }
+                    ?: ("no answer from the TV" + ((link as? DlnaLink)?.lastError?.let { " ($it)" } ?: ""))),
+            )
         }
         r.reading = x
         if (x == null) {

@@ -88,8 +88,9 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     override suspend fun read(pkg: String): Reading? {
         val t0 = SystemClock.elapsedRealtime()
         return try {
-            val transport = action("GetTransportInfo", emptyList(), timeoutMs = 4_000)
-            val position = action("GetPositionInfo", emptyList(), timeoutMs = 4_000)
+            // A TV busy opening a stream can be slow to answer: give it a few seconds.
+            val transport = action("GetTransportInfo", emptyList(), timeoutMs = 8_000)
+            val position = action("GetPositionInfo", emptyList(), timeoutMs = 8_000)
             val t1 = SystemClock.elapsedRealtime()
             val at = (t0 + t1) / 2
             val state = Dlna.value(transport, "CurrentTransportState").orEmpty()
@@ -112,7 +113,7 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
                 at = at, session = play != Play.None,
             )
         } catch (e: Exception) {
-            lastError = e.message
+            lastError = "${e.javaClass.simpleName}: ${e.message}"
             null
         }
     }

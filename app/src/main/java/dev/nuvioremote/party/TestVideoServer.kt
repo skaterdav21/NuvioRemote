@@ -27,7 +27,12 @@ class TestVideoServer private constructor(private val context: Context) {
     @Volatile private var lastRequest = 0L
     private val size: Long by lazy { context.assets.openFd(ASSET).use { it.length } }
 
-    private data class Relay(val url: String, val headers: Map<String, String>)
+    private data class Relay(val url: String, val headers: Map<String, String>, val mime: String)
+
+    /** What DLNA TVs (LG among them) look for on a stream: it streams, and it can be read from any byte. */
+    private val dlnaHeaders =
+        "transferMode.dlna.org: Streaming\r\n" +
+            "contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
     private val relays = java.util.concurrent.ConcurrentHashMap<String, Relay>()
 
     /** The URL a TV at [tvHost] can open, through the phone's address on that network. */
@@ -36,9 +41,9 @@ class TestVideoServer private constructor(private val context: Context) {
 
     /** [url] (with [headers]) passed through this phone, for the TV at [tvHost]. [name] keeps the file type visible. */
     @Synchronized
-    fun relayFor(tvHost: String, url: String, headers: Map<String, String>, name: String): String {
+    fun relayFor(tvHost: String, url: String, headers: Map<String, String>, name: String, mime: String = "video/x-matroska"): String {
         val token = java.util.UUID.nameUUIDFromBytes((url + headers).toByteArray()).toString().replace("-", "").take(20)
-        relays[token] = Relay(url, headers)
+        relays[token] = Relay(url, headers, mime)
         val safe = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "video.mkv" }
         return base(tvHost) + "/relay/$token/$safe"
     }
@@ -142,6 +147,7 @@ class TestVideoServer private constructor(private val context: Context) {
             buildString {
                 append("HTTP/1.1 $status\r\n")
                 append("Content-Type: video/mp4\r\n")
+                append(dlnaHeaders)
                 append("Accept-Ranges: bytes\r\n")
                 append("Content-Length: $length\r\n")
                 if (partial) append("Content-Range: bytes $from-$to/$size\r\n")
@@ -173,7 +179,10 @@ class TestVideoServer private constructor(private val context: Context) {
             out.write(
                 buildString {
                     append("HTTP/1.1 $status\r\n")
-                    append("Content-Type: ${c.contentType ?: "video/x-matroska"}\r\n")
+                    // The file type from its name: debrid servers often say application/octet-stream, which TVs refuse.
+                    val type = c.contentType?.takeIf { it.startsWith("video/") } ?: r.mime
+                    append("Content-Type: $type\r\n")
+                    append(dlnaHeaders)
                     append("Accept-Ranges: bytes\r\n")
                     c.getHeaderField("Content-Length")?.let { append("Content-Length: $it\r\n") }
                     c.getHeaderField("Content-Range")?.let { append("Content-Range: $it\r\n") }
