@@ -12,7 +12,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import java.net.DatagramPacket
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.MulticastSocket
@@ -56,6 +61,29 @@ object DlnaFinder {
     suspend fun find(host: String): Dlna.Renderer? =
         renderers.firstOrNull { it.host == host } ?: search().firstOrNull { it.host == host }
 
+    /** The phone's Wi-Fi: its network (to bind sockets to), interface name, IPv4 address and prefix length. */
+    private data class Wifi(val network: Network?, val iface: NetworkInterface?, val address: Inet4Address?, val prefix: Int)
+
+    private fun wifi(): Wifi {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val net = runCatching {
+            @Suppress("DEPRECATION")
+            cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+        }.getOrNull()
+        val lp = net?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
+        val la = lp?.linkAddresses?.firstOrNull { it.address is Inet4Address }
+        val iface = lp?.interfaceName?.let { runCatching { NetworkInterface.getByName(it) }.getOrNull() }
+        return Wifi(net, iface, la?.address as? Inet4Address, la?.prefixLength ?: 24)
+    }
+
+    /**
+     * Discovery answers' locations. Three ways, since home networks lose multicast in different ways:
+     *  - multicast M-SEARCH on the Wi-Fi interface (Android otherwise may send it out on mobile data),
+     *    for media renderers, AVTransport and every root device;
+     *  - the same search sent straight to every address on the Wi-Fi (/24 at most), which reaches TVs behind
+     *    routers or mesh points that drop multicast;
+     *  - every answer is logged, so a TV that answers but isn't a player shows up in the party log.
+     */
     private fun ssdp(): Set<String> {
         val lockWifi = runCatching {
             (app.getSystemService(Context.WIFI_SERVICE) as WifiManager).createMulticastLock("nuvio-remote-dlna").apply {
@@ -64,48 +92,92 @@ object DlnaFinder {
             }
         }.getOrNull()
         val out = linkedSetOf<String>()
+        val answered = linkedSetOf<String>()
+        val w = wifi()
         try {
             MulticastSocket(null as java.net.SocketAddress?).use { s ->
                 s.reuseAddress = true
                 s.bind(java.net.InetSocketAddress(0))
-                s.soTimeout = 400
+                runCatching { w.network?.bindSocket(s) }
+                runCatching { w.iface?.let { s.networkInterface = it } }
+                s.soTimeout = 300
                 s.timeToLive = 4
                 val group = InetAddress.getByName(Dlna.SSDP_HOST)
-                val msg = Dlna.searchRequest(2).toByteArray()
-                val packet = DatagramPacket(msg, msg.size, group, Dlna.SSDP_PORT)
-                val end = System.currentTimeMillis() + 3_200
-                var sent = 0
+                val targets = listOf(Dlna.RENDERER, Dlna.AV_TRANSPORT, "upnp:rootdevice")
+                fun send(to: InetAddress, st: String) {
+                    val msg = Dlna.searchRequest(2, st).toByteArray()
+                    runCatching { s.send(DatagramPacket(msg, msg.size, to, Dlna.SSDP_PORT)) }
+                }
+                val sweep = sweepHosts(w)
+                val start = System.currentTimeMillis()
+                val end = start + 4_000
+                var round = 0
                 val buf = ByteArray(4096)
                 while (System.currentTimeMillis() < end) {
-                    if (sent < 3 && System.currentTimeMillis() > end - 3_200 + sent * 900L) {
-                        runCatching { s.send(packet) }
-                        sent++
+                    val elapsed = System.currentTimeMillis() - start
+                    if (round < 3 && elapsed >= round * 1_000L) {
+                        for (st in targets) send(group, st)
+                        // Straight to every address, once (renderers only, to keep the answers few).
+                        if (round == 0) for (h in sweep) send(h, Dlna.RENDERER)
+                        round++
                     }
                     try {
                         val p = DatagramPacket(buf, buf.size)
                         s.receive(p)
-                        Dlna.location(String(p.data, 0, p.length, Charsets.ISO_8859_1))?.let { out += it }
+                        val text = String(p.data, 0, p.length, Charsets.ISO_8859_1)
+                        val from = p.address?.hostAddress.orEmpty()
+                        Dlna.location(text)?.let {
+                            if (out.add(it)) answered += "$from (${Dlna.header(text, "SERVER").orEmpty().take(60)})"
+                        }
                     } catch (e: SocketTimeoutException) {
                         // keep listening until the end
                     }
                 }
             }
         } catch (e: Exception) {
-            // No Wi-Fi, multicast blocked: nothing found.
+            Party.log(null, "TV search failed: ${e.javaClass.simpleName} ${e.message}")
         } finally {
             runCatching { lockWifi?.release() }
         }
+        Party.log(
+            null,
+            "TV search on ${w.iface?.name ?: "?"} ${w.address?.hostAddress ?: "?"}/${w.prefix}: " +
+                if (answered.isEmpty()) "no answers" else "answers from ${answered.joinToString()}",
+        )
         return out
+    }
+
+    /** Every other address on the phone's Wi-Fi subnet (a /24 at most; nothing when the subnet isn't known). */
+    private fun sweepHosts(w: Wifi): List<InetAddress> {
+        val a = w.address ?: return emptyList()
+        val prefix = w.prefix.coerceIn(24, 30)
+        val ip = a.address.fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xff) }
+        val mask = (0xffffffffL shl (32 - prefix)) and 0xffffffffL
+        val net = ip and mask
+        val count = (1L shl (32 - prefix)) - 2
+        return (1..count).map { net + it }.filter { it != ip }.mapNotNull { v ->
+            runCatching {
+                InetAddress.getByAddress(byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte()))
+            }.getOrNull()
+        }
     }
 
     private fun describe(location: String): Dlna.Renderer? = runCatching {
         val c = URL(location).openConnection() as HttpURLConnection
         c.connectTimeout = 2_500
         c.readTimeout = 4_000
+        c.setRequestProperty("User-Agent", "Android/14 UPnP/1.0 NuvioRemote/1.0")
         try {
-            Dlna.parseDescription(c.inputStream.bufferedReader().readText(), location)
+            val xml = c.inputStream.bufferedReader().readText()
+            Dlna.parseDescription(xml, location).also { r ->
+                Party.log(
+                    null,
+                    "TV search: $location is " + (r?.let { "${it.manufacturer} ${it.name}, a player" }
+                        ?: "\"${Regex("<friendlyName>(.*?)</friendlyName>").find(xml)?.groupValues?.get(1).orEmpty()}\", not a player"),
+                )
+            }
         } finally {
             c.disconnect()
         }
-    }.getOrNull()
+    }.onFailure { Party.log(null, "TV search: couldn't read $location: ${it.message}") }.getOrNull()
 }

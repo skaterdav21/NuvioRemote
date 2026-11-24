@@ -29,23 +29,29 @@ object Dlna {
         val isLg: Boolean get() = manufacturer.contains("LG", ignoreCase = true)
     }
 
-    fun searchRequest(mx: Int = 2): String =
+    fun searchRequest(mx: Int = 2, st: String = RENDERER): String =
         "M-SEARCH * HTTP/1.1\r\n" +
             "HOST: $SSDP_HOST:$SSDP_PORT\r\n" +
             "MAN: \"ssdp:discover\"\r\n" +
             "MX: $mx\r\n" +
-            "ST: $RENDERER\r\n" +
+            "ST: $st\r\n" +
             "USER-AGENT: Android UPnP/1.0 NuvioRemote/1.0\r\n\r\n"
 
     /** The LOCATION of a discovery answer (HTTP/1.1 200 OK with headers in any case), or null. */
     fun location(answer: String): String? {
-        if (!answer.startsWith("HTTP/1.1 200") && !answer.startsWith("NOTIFY")) return null
+        val first = answer.lineSequence().firstOrNull().orEmpty()
+        if (!(first.startsWith("HTTP/") && first.contains(" 200")) && !first.startsWith("NOTIFY")) return null
         return answer.lineSequence()
             .map { it.trim() }
             .firstOrNull { it.startsWith("LOCATION:", ignoreCase = true) }
             ?.substringAfter(':')?.trim()
             ?.takeIf { it.startsWith("http") }
     }
+
+    /** A header of a discovery answer (SERVER, ST…), any case. */
+    fun header(answer: String, name: String): String? =
+        answer.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("$name:", ignoreCase = true) }
+            ?.substringAfter(':')?.trim()
 
     private fun tag(xml: String, name: String): String? =
         Regex("<(?:\\w+:)?$name(?:\\s[^>]*)?>(.*?)</(?:\\w+:)?$name>", RegexOption.DOT_MATCHES_ALL)

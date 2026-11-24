@@ -418,6 +418,20 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     val found = boxes.map { Party.Member(it.host, it.name) } +
         players.map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) }
     val rows = found + party.members.filter { m -> found.none { it.host == m.host } }
+    val scope = rememberCoroutineScope()
+    // Smart TVs: how the search went, and a way to look again (a TV just turned on).
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when {
+                DlnaFinder.searching -> "Looking for smart TVs…"
+                players.isEmpty() -> "No smart TV players found (turn the TVs on)"
+                else -> "${players.size} smart TV player${if (players.size == 1) "" else "s"} found"
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { scope.launch { DlnaFinder.search() } }, enabled = !DlnaFinder.searching) { Text("Search again") }
+    }
     if (rows.isEmpty()) {
         Text(
             if (remote.lookingForTvs || DlnaFinder.searching) "Looking for TVs on your Wi-Fi…"

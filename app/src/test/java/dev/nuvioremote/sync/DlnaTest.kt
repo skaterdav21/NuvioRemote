@@ -44,6 +44,8 @@ class DlnaTest {
         val a = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLocation: http://192.168.86.40:1754/\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
         assertEquals("http://192.168.86.40:1754/", Dlna.location(a))
         assertNull(Dlna.location("M-SEARCH * HTTP/1.1\r\n"))
+        assertEquals("http://10.0.0.5:49152/d.xml", Dlna.location("HTTP/1.0 200 OK\r\nLOCATION: http://10.0.0.5:49152/d.xml\r\n\r\n"))
+        assertEquals("WebOS/4.1.0 UPnP/1.0", Dlna.header("HTTP/1.1 200 OK\r\nServer: WebOS/4.1.0 UPnP/1.0\r\n", "SERVER"))
     }
 
     @Test
