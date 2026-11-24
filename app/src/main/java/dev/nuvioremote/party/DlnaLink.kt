@@ -62,9 +62,14 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
         action(
             "SetAVTransportURI",
             listOf("InstanceID" to "0", "CurrentURI" to url, "CurrentURIMetaData" to Dlna.metadata(url, title, mime)),
-            timeoutMs = 15_000,
+            timeoutMs = 30_000,
         )
-        action("Play", listOf("InstanceID" to "0", "Speed" to "1"))
+        // The TV can sit on Play while it opens the link: wait, and don't fail on a slow answer (readings tell).
+        try {
+            action("Play", listOf("InstanceID" to "0", "Speed" to "1"), timeoutMs = 25_000)
+        } catch (e: java.net.SocketTimeoutException) {
+            lastError = "Play: no answer in 25 s"
+        }
         if (startMs > 0) {
             // Most TVs only take a seek once the video is playing.
             for (i in 0 until 20) {

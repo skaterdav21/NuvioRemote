@@ -16,7 +16,7 @@ android {
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "3.8"
+        versionName = "3.9"
     }
 
     // CI writes ci-debug.keystore at the repo root so every build is signed with the same key.

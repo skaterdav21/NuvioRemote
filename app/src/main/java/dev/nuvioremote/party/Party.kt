@@ -19,6 +19,9 @@ import dev.nuvioremote.sync.Video
 import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -379,6 +382,7 @@ object Party {
     // MARK: Starting
 
     private suspend fun begin(m: Media) {
+        finalUrls.clear()       // debrid links expire: follow the redirects again for each party
         log(null, "start: ${m.item.name} ${m.subtitle}, " + (m.source?.let { "source ${it.url?.take(80)}" } ?: "in Nuvio") +
             ", TVs: " + members.joinToString { it.name.ifBlank { it.host } })
         job?.cancelAndJoin()
@@ -549,7 +553,10 @@ object Party {
     private suspend fun openTv(r: Run, m: Media, link: DlnaLink, relay: Boolean) {
         try {
             val source = m.source ?: error("This TV plays sources picked on the phone: pick a source to include it.")
-            val direct = source.url ?: error("That source has no link.")
+            val given = source.url ?: error("That source has no link.")
+            // Addon links (Torrentio, AIOStreams) redirect to the debrid server; TV players often won't follow a
+            // redirect ("716 Resource not found"). Follow it once on the phone and hand the TVs where it lands.
+            val direct = finalUrl(given, source.headers)
             r.status = "Connecting…"
             publish()
             if (DlnaFinder.renderers.none { it.host == r.host } && DlnaFinder.search().none { it.host == r.host }) {
@@ -585,6 +592,49 @@ object Party {
             r.error = e.message ?: "Can't reach the TV."
             log(r.host, "failed: ${r.error}")
         }
+    }
+
+    private val finalUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val finalLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Where [url] ends up after redirects (asked once per party, shared by all TVs); [url] itself if that fails. */
+    private suspend fun finalUrl(url: String, headers: Map<String, String>): String = finalLock.withLock {
+        finalUrls[url]?.let { return@withLock it }
+        val landed = withContext(Dispatchers.IO) {
+            runCatching {
+                var current = url
+                var hops = 0
+                while (hops < 8) {
+                    val c = java.net.URL(current).openConnection() as java.net.HttpURLConnection
+                    try {
+                        c.instanceFollowRedirects = false       // across http/https too, one hop at a time
+                        c.connectTimeout = 10_000
+                        c.readTimeout = 45_000                  // a debrid service can take a while to make the link
+                        c.setRequestProperty("Range", "bytes=0-0")
+                        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) NuvioRemote")
+                        for ((k, v) in headers) c.setRequestProperty(k, v)
+                        val code = c.responseCode
+                        val next = c.getHeaderField("Location")
+                        if (code in 300..399 && next != null) {
+                            current = java.net.URL(java.net.URL(current), next).toString()
+                            hops++
+                        } else {
+                            if (code >= 400) log(null, "the source answered $code")
+                            break
+                        }
+                    } finally {
+                        c.disconnect()
+                    }
+                }
+                current
+            }.getOrElse { e ->
+                log(null, "couldn't follow the source's redirects: ${e.message}")
+                url
+            }
+        }
+        if (landed != url) log(null, "source lands on ${landed.take(120)}")
+        finalUrls[url] = landed
+        landed
     }
 
     private fun checkStarted(out: String) {

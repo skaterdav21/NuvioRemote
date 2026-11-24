@@ -5,6 +5,7 @@ import dev.nuvioremote.sync.Play
 import dev.nuvioremote.sync.Reading
 import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -63,9 +64,9 @@ object PartyCheck {
             say(Result.Running, "Opening a test video in ${player.label}…")
             // Served from this phone: the check tests the TV and its player, not somebody's website.
             val testUrl = try {
-                TestVideoServer.get(context).urlFor(member.host)
+                withContext(Dispatchers.IO) { TestVideoServer.get(context).urlFor(member.host) }
             } catch (e: Exception) {
-                say(Result.Fail, "Couldn't share the test video from this phone: ${e.message}")
+                say(Result.Fail, "Couldn't share the test video from this phone: ${e.message ?: e.javaClass.simpleName}")
                 return
             }
             Party.log(member.host, "check video: $testUrl")
@@ -171,9 +172,9 @@ object PartyCheck {
 
             say(Result.Running, "Opening the test video…")
             val testUrl = try {
-                TestVideoServer.get(context).urlFor(member.host)
+                withContext(Dispatchers.IO) { TestVideoServer.get(context).urlFor(member.host) }
             } catch (e: Exception) {
-                say(Result.Fail, "Couldn't share the test video from this phone: ${e.message}")
+                say(Result.Fail, "Couldn't share the test video from this phone: ${e.message ?: e.javaClass.simpleName}")
                 return
             }
             Party.log(member.host, "check video: $testUrl")
