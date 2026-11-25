@@ -185,6 +185,8 @@ object Party {
         var frontChecked = 0L
         /** A TV player playing the source through the phone's relay. */
         var relayed = false
+        /** Plain http was tried for this TV (if the TV couldn't play it, the retry goes through the phone). */
+        var triedPlain = false
         /** The source wouldn't open on this TV (a player error, or the player closed or dropped it). */
         var sourceFailed = false
         /** Since when it's been loading (buffering) mid-party, 0 when it isn't. */
@@ -383,6 +385,7 @@ object Party {
 
     private suspend fun begin(m: Media) {
         finalUrls.clear()       // debrid links expire: follow the redirects again for each party
+        plainUrls.clear()
         log(null, "start: ${m.item.name} ${m.subtitle}, " + (m.source?.let { "source ${it.url?.take(80)}" } ?: "in Nuvio") +
             ", TVs: " + members.joinToString { it.name.ifBlank { it.host } })
         job?.cancelAndJoin()
@@ -490,7 +493,8 @@ object Party {
     private suspend fun open(r: Run, m: Media) {
         val any = links[r.host] ?: return
         if (any is DlnaLink) {
-            // TV players (LG at least) refuse https links ("716 Resource not found"): those go through the phone.
+            // TV players (LG at least) refuse https links ("716 Resource not found"). A debrid server that also
+            // answers on plain http lets the TV fetch it itself (openTv tries that); otherwise through the phone.
             val src = m.source
             openTv(r, m, any, relay = src?.headers?.isNotEmpty() == true || src?.url?.startsWith("https") == true)
             describe(r)
@@ -574,9 +578,15 @@ object Party {
             link.connect()
             r.player = "${link.name}'s player"
             r.pkg = TV_PLAYER
-            r.relayed = relay
             val mime = Dlna.mime(source.filename ?: direct)
-            val url = if (relay) TestVideoServer.get(app).relayFor(r.host, direct, source.headers, source.filename ?: direct, mime) else direct
+            val plain = if (relay && !r.triedPlain && source.headers.isEmpty() && direct.startsWith("https://")) plainHttp(direct) else null
+            if (plain != null) r.triedPlain = true
+            val url = when {
+                plain != null -> plain          // the TV fetches it itself: the phone stays out of the stream
+                relay -> TestVideoServer.get(app).relayFor(r.host, direct, source.headers, source.filename ?: direct, mime)
+                else -> direct
+            }
+            r.relayed = relay && plain == null
             r.status = "Opening…"
             publish()
             log(r.host, "TV player ${link.name}: ${if (relay) "through the phone" else "direct"}, $mime: ${url.take(120)}")
@@ -637,6 +647,35 @@ object Party {
         if (landed != url) log(null, "source lands on ${landed.take(120)}")
         finalUrls[url] = landed
         landed
+    }
+
+    private val plainUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * The http:// form of an https link, when the server serves the file there too (without sending it back to
+     * https): a TV player can then fetch it directly. Null when it doesn't. Asked once per party.
+     */
+    private suspend fun plainHttp(url: String): String? = finalLock.withLock {
+        plainUrls[url]?.let { return@withLock it.ifEmpty { null } }
+        val http = "http://" + url.removePrefix("https://")
+        val ok = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = java.net.URL(http).openConnection() as java.net.HttpURLConnection
+                try {
+                    c.instanceFollowRedirects = false
+                    c.connectTimeout = 5_000
+                    c.readTimeout = 15_000
+                    c.setRequestProperty("Range", "bytes=0-0")
+                    val code = c.responseCode
+                    code == 200 || code == 206
+                } finally {
+                    c.disconnect()
+                }
+            }.getOrDefault(false)
+        }
+        log(null, if (ok) "the source also answers on plain http: TVs fetch it themselves" else "no plain http for this source: TVs go through the phone")
+        plainUrls[url] = if (ok) http else ""
+        if (ok) http else null
     }
 
     private fun checkStarted(out: String) {
