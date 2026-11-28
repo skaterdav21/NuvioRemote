@@ -212,8 +212,34 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var addonsSheet by mutableStateOf(false)
     var addons by mutableStateOf(addonStore.load())
 
-    val tvLabel: String get() = tvName.ifEmpty { host.trim().ifEmpty { "your TV" } }
-    val tvReady: Boolean get() = host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() }
+    /**
+     * A smart TV picked as "your TV" (its own player, over DLNA: LG and others). Play then casts to it (source
+     * first); a box picked instead clears it.
+     */
+    var smartTv by mutableStateOf(
+        prefs.getString("smartTv.host", null)?.let { h ->
+            Party.Member(h, prefs.getString("smartTv.name", "").orEmpty(), Party.Kind.Tv,
+                prefs.getString("smartTv.location", "")?.takeIf { it.startsWith("http") })
+        },
+    )
+        private set
+    val tvLabel: String get() = smartTv?.let { it.name.ifBlank { it.host } } ?: tvName.ifEmpty { host.trim().ifEmpty { "your TV" } }
+    val tvReady: Boolean
+        get() = smartTv?.let { t -> dev.nuvioremote.party.DlnaFinder.renderers.any { it.host == t.host } }
+            ?: (host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() })
+    /** Something is picked to play on: a box or a smart TV. */
+    val hasTv: Boolean get() = smartTv != null || host.isNotBlank()
+
+    fun pickSmart(tv: Party.Member) {
+        smartTv = tv
+        prefs.edit().putString("smartTv.host", tv.host).putString("smartTv.name", tv.name)
+            .putString("smartTv.location", tv.location ?: "").apply()
+        pending?.let {
+            pending = null
+            tvSheet = false
+            it()
+        }
+    }
 
     /** What the Wi-Fi announcement (mDNS) found, and the saved TV when it answers directly (announcements get lost). */
     private var announced = emptyList<TvFinder.Tv>()
@@ -256,6 +282,11 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     fun pick(host: String, name: String, openPending: Boolean = true) {
+        if (openPending && smartTv != null) {
+            // A box picked by hand: it's "your TV" again.
+            smartTv = null
+            prefs.edit().remove("smartTv.host").remove("smartTv.name").remove("smartTv.location").apply()
+        }
         this.host = host
         tvName = name
         prefs.edit().putString("host", host.trim()).putString("tvName", name).apply()
@@ -278,8 +309,9 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             TvKeys.FAST_FORWARD -> return Party.seekBy(RemoteService.SEEK_STEP_MS)
             TvKeys.REWIND -> return Party.seekBy(-RemoteService.SEEK_STEP_MS)
         }
-        if (host.isBlank()) {
-            tvSheet = true
+        if (host.isBlank() || smartTv != null) {
+            // A smart TV has no remote buttons; its play/pause/skip work while casting (above).
+            if (smartTv == null) tvSheet = true
             return
         }
         TvKeys.press(context, host, code)
@@ -398,6 +430,11 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     fun play(item: Meta.Item, season: Int = 1, episode: Int = 1, details: Meta.Details? = null) {
         if (Party.view.value.on) {
             partyPick = PartyPick(item, season, episode, details)
+            return
+        }
+        // A smart TV is "your TV": cast to it (its source is picked first, best pick on top).
+        smartTv?.let { tv ->
+            partyPick = PartyPick(item, season, episode, details, castTo = tv)
             return
         }
         if (send is Send.Busy) return
@@ -794,7 +831,7 @@ private fun HomeScreen(
 private fun TvChip(remote: Remote) {
     val dot = when {
         remote.tvReady -> Color(0xFF4ADE80)
-        remote.host.isNotBlank() -> Color(0xFFFBBF24)
+        remote.hasTv -> Color(0xFFFBBF24)
         else -> MaterialTheme.colorScheme.outline
     }
     Surface(
@@ -805,10 +842,10 @@ private fun TvChip(remote: Remote) {
         Row(Modifier.padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(8.dp))
-            Icon(AppIcons.Tv, null, Modifier.size(18.dp))
+            Icon(if (remote.smartTv != null) AppIcons.Cast else AppIcons.Tv, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                if (remote.host.isBlank()) "Pick TV" else remote.tvLabel,
+                if (!remote.hasTv) "Pick TV" else remote.tvLabel,
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 260.dp),
             )
@@ -1306,6 +1343,11 @@ private fun EpisodeRow(ep: Meta.Episode, tag: String?, enabled: Boolean, onClick
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TvSheet(remote: Remote) {
+    val appContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        Party.init(appContext)
+        dev.nuvioremote.party.DlnaFinder.search()
+    }
     val context = LocalContext.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var manual by remember { mutableStateOf(remote.host.isNotBlank() && remote.tvName.isBlank()) }
@@ -1337,7 +1379,7 @@ private fun TvSheet(remote: Remote) {
             for (tv in remote.tvs) {
                 TvCard(
                     tv = tv,
-                    selected = tv.ready && tv.host == remote.host.trim(),
+                    selected = remote.smartTv == null && tv.ready && tv.host == remote.host.trim(),
                     onClick = {
                         if (tv.ready) {
                             manual = false
@@ -1346,6 +1388,7 @@ private fun TvSheet(remote: Remote) {
                     },
                 )
             }
+            SmartTvList(remote)
             AnimatedVisibility(visible = manual || (!remote.lookingForTvs && remote.tvs.none { it.ready })) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -1377,6 +1420,66 @@ private fun TvSheet(remote: Remote) {
                 val cm = context.getSystemService(ClipboardManager::class.java)
                 cm.setPrimaryClip(ClipData.newPlainText("Crash report", CrashLog.report(context)))
             }) { Text("Copy crash report") }
+        }
+    }
+}
+
+
+/**
+ * In "Your TV": the smart TVs on this Wi-Fi with their own player (LG and others), the same ones a party sees.
+ * Picking one makes Play cast to it.
+ */
+@Composable
+private fun SmartTvList(remote: Remote) {
+    val boxes = remote.tvs.map { it.host }.toSet()
+    val found = dev.nuvioremote.party.DlnaFinder.renderers.filter { it.host !in boxes }
+    val picked = remote.smartTv
+    val rows = found.map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) } +
+        listOfNotNull(picked?.takeIf { p -> found.none { it.host == p.host } })
+    if (rows.isEmpty()) {
+        if (dev.nuvioremote.party.DlnaFinder.searching) {
+            Text(
+                "Looking for smart TVs…", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    Text(
+        "Smart TVs · their own player",
+        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    for (m in rows) {
+        val on = picked?.host == m.host
+        val seen = found.any { it.host == m.host }
+        val r = found.firstOrNull { it.host == m.host }
+        Surface(
+            onClick = { remote.pickSmart(m) },
+            shape = RoundedCornerShape(24.dp),
+            color = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Cast, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        listOfNotNull(
+                            r?.manufacturer?.takeIf { it.isNotBlank() },
+                            m.host,
+                            if (seen) "plays here: pick a source, it casts" else "not seen right now",
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

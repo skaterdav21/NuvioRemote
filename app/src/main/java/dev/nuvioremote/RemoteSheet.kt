@@ -117,7 +117,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                     ) else Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.size(8.dp).clip(CircleShape).background(
-                                if (remote.tvReady) Color(0xFF4ADE80) else if (remote.host.isNotBlank()) Color(0xFFFBBF24)
+                                if (remote.tvReady) Color(0xFF4ADE80) else if (remote.hasTv) Color(0xFFFBBF24)
                                 else MaterialTheme.colorScheme.outline,
                             ),
                         )
