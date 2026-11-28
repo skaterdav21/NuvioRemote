@@ -189,11 +189,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 "If one TV stalls on a slow link, the others pause at the same spot and all go on together",
                 party.waitForLoading,
             ) { Party.setWaitForLoading(it) }
-            PartySwitch(
-                "Play the next episode",
-                "When an episode ends on every TV, the next one starts on all of them with a source like this one",
-                party.autoNext,
-            ) { Party.setAutoNext(it) }
+            NextModePicker(party.nextMode)
 
             Surface(
                 onClick = { remote.addonsSheet = true },
@@ -358,14 +354,7 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                     }
                     IconButton(onClick = { Party.seekBy(RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastForward, "Ahead 10 seconds") }
                 }
-                party.upNext?.let { text ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { Party.cancelUpNext() }) { Text("Cancel") }
-                    }
-                }
+                UpNextRow(remote, party)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { Party.resync() }) {
                         Icon(AppIcons.Sync, null, Modifier.size(18.dp))
@@ -972,3 +961,70 @@ fun PartyHeaderButton(party: Party.View, onClick: () -> Unit) {
 /** Space so a list's end isn't hidden under the party bar. */
 @Composable
 fun PartyBarRoom() = Spacer(Modifier.height(88.dp))
+
+
+/** "When an episode ends": nothing, offer the next one (default), or play it after a 10 s countdown. */
+@Composable
+private fun NextModePicker(mode: Party.NextMode) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("When an episode ends", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((m, label) in listOf(Party.NextMode.Off to "Stop", Party.NextMode.Ask to "Offer the next", Party.NextMode.Auto to "Play the next")) {
+                FilterChip(selected = mode == m, onClick = { Party.setNextMode(m) }, label = { Text(label) }, shape = CircleShape)
+            }
+        }
+        Text(
+            when (mode) {
+                Party.NextMode.Off -> "The TVs stop at the end. You can still queue the next episode while one plays."
+                Party.NextMode.Ask -> "The next episode is looked up and offered: play it, pick another source, or stop."
+                Party.NextMode.Auto -> "After a 10 s countdown the next episode plays on every TV, with a source like this one."
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * The next episode, wherever it stands: counting down (Cancel), offered (Play now, Other source, Dismiss), or not
+ * yet (Queue it, so it plays right after this one).
+ */
+@Composable
+private fun UpNextRow(remote: Remote, party: Party.View) {
+    val scope = rememberCoroutineScope()
+    val countdown = party.upNext
+    val offer = party.nextOffer
+    when {
+        countdown != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text(countdown, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { Party.cancelUpNext() }) { Text("Cancel") }
+        }
+        offer != null -> Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (party.nextQueued) "Queued next" else "Up next",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(offer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { Party.playNextNow() }) { Text("Play now") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val m = party.media ?: return@launch
+                            val (s, e) = Party.nextEpisode() ?: return@launch
+                            val cast = party.castingTo?.let { name -> remote.lastCast?.takeIf { it.name.ifBlank { it.host } == name } }
+                            remote.partyPick = PartyPick(m.item, s, e, null, castTo = cast)
+                        }
+                    }) { Text("Other source") }
+                    TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
+                }
+            }
+        }
+        party.canQueueNext -> TextButton(onClick = { Party.queueNext(true) }) {
+            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Queue the next episode")
+        }
+    }
+}

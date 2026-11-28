@@ -162,6 +162,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_REMOTE = "remote"
+        /** Set by the quick panel's Move: play the last thing on the (new) TV when the app comes up. */
+        @Volatile var playLastOnOpen = false
     }
 
     /** Chrome shares the page's URL as the text and its title as the subject; the IMDb app, both in the text. */
@@ -229,6 +231,27 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             ?: (host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() })
     /** Something is picked to play on: a box or a smart TV. */
     val hasTv: Boolean get() = smartTv != null || host.isNotBlank()
+
+    /** "Your TV" as saved (the quick panel changes it outside the app). */
+    fun reloadTv() {
+        val h = prefs.getString("host", "").orEmpty()
+        val n = prefs.getString("tvName", "").orEmpty()
+        if (h != host) host = h
+        if (n != tvName) tvName = n
+        val sh = prefs.getString("smartTv.host", null)
+        if (sh?.let { s -> smartTv?.host == s } != true) {
+            smartTv = sh?.let {
+                Party.Member(it, prefs.getString("smartTv.name", "").orEmpty(), Party.Kind.Tv,
+                    prefs.getString("smartTv.location", "")?.takeIf { l -> l.startsWith("http") })
+            }
+        }
+    }
+
+    /** Plays the last thing watched (Continue watching's first) on your TV: Nuvio picks up where it was. */
+    fun playLast() {
+        val e = recents.firstOrNull() ?: return
+        if (e.item.series) play(e.item, e.season.coerceAtLeast(1), e.episode.coerceAtLeast(1)) else play(e.item)
+    }
 
     fun pickSmart(tv: Party.Member) {
         smartTv = tv
@@ -479,6 +502,11 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val scope = rememberCoroutineScope()
     val remote = remember { Remote(context, scope) }
     LaunchedEffect(resumes) {
+        remote.reloadTv()       // the quick panel may have picked another TV
+        if (MainActivity.playLastOnOpen) {
+            MainActivity.playLastOnOpen = false
+            remote.playLast()
+        }
         remote.account.refresh()
         if (resumes > 1) remote.searchTvs()     // the first search starts below; afterwards, look again on each return
     }

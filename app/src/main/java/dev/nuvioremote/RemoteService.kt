@@ -25,8 +25,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.view.View
-import android.widget.RemoteViews
 import dev.nuvioremote.party.Party
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +101,7 @@ class RemoteService : Service() {
         )
         session = MediaSession(this, "NuvioRemote").apply {
             setCallback(callback)
-            setSessionActivity(openApp())
+            setSessionActivity(openQuick())
             isActive = true
         }
         applyVolumeKeys()
@@ -112,7 +110,9 @@ class RemoteService : Service() {
             // What the notification shows of the party: re-drawn only when that changes.
             Party.view
                 .map { v -> v.takeIf { it.active } }
-                .distinctUntilChangedBy { v -> v?.let { listOf(it.media, it.summary, it.paused) } }
+                .distinctUntilChangedBy { v ->
+                    v?.let { listOf(it.media, it.summary, it.paused, it.upNext, it.nextOffer, it.nextQueued, it.castingTo, it.durationMs > 0, it.positionMs / 15_000) }
+                }
                 .collect { v -> onParty(v) }
         }
     }
@@ -154,6 +154,7 @@ class RemoteService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_KEY -> key(intent.getIntExtra(EXTRA_KEY, 0))
+            ACTION_CUSTOM -> intent.getStringExtra(EXTRA_ACTION)?.let { if (it == A_PLAY) key(TvKeys.PLAY_PAUSE) else custom(it) }
             ACTION_SETTINGS -> applyVolumeKeys()
             ACTION_PARTY -> {}      // a party started: just be in the foreground
             else -> intent?.getStringExtra(EXTRA_TITLE)?.let { t ->
@@ -193,6 +194,40 @@ class RemoteService : Service() {
         override fun onSkipToNext() = key(TvKeys.FAST_FORWARD)
         override fun onSkipToPrevious() = key(TvKeys.REWIND)
         override fun onStop() = stopSelf()
+        override fun onSeekTo(pos: Long) {
+            if (party != null) Party.seekTo(pos)
+        }
+        override fun onCustomAction(action: String, extras: android.os.Bundle?) = custom(action)
+    }
+
+    /** The notification's own buttons (media controls on Android 13+ show them from the session). */
+    private fun custom(action: String) {
+        val p = party
+        when (action) {
+            A_BACK -> if (p != null) Party.seekBy(-SEEK_STEP_MS) else key(TvKeys.REWIND)
+            A_AHEAD -> if (p != null) Party.seekBy(AHEAD_MS) else key(TvKeys.FAST_FORWARD)
+            A_NEXT -> Party.playNextNow()
+            A_QUEUE -> Party.queueNext(true)
+            A_UNQUEUE -> Party.cancelUpNext()
+        }
+    }
+
+    /** The buttons for now, in order: back, play/pause, ahead (the compact three), then next/queue and TVs. */
+    private fun buttons(): List<Triple<String, String, Int>> {
+        val p = party
+        val list = mutableListOf(
+            Triple(A_BACK, if (p != null) "Back 10 s" else "Rewind", R.drawable.ic_n_replay10),
+            Triple(A_PLAY, if (shownPlaying) "Pause" else "Play", if (shownPlaying) R.drawable.ic_n_pause else R.drawable.ic_n_play),
+            Triple(A_AHEAD, if (p != null) "Ahead 30 s" else "Fast forward", if (p != null) R.drawable.ic_n_forward30 else R.drawable.ic_n_forward),
+        )
+        when {
+            p == null -> list += Triple(A_REMOTE, "Remote", R.drawable.ic_stat_remote)
+            p.nextOffer != null && !p.nextQueued -> list += Triple(A_NEXT, "Play next", R.drawable.ic_n_next)
+            p.nextQueued -> list += Triple(A_UNQUEUE, "Unqueue next", R.drawable.ic_n_queue)
+            p.canQueueNext -> list += Triple(A_QUEUE, "Queue next", R.drawable.ic_n_queue)
+        }
+        list += Triple(A_TVS, "TVs", R.drawable.ic_n_tv)
+        return list
     }
 
     private fun key(code: Int) {
@@ -244,30 +279,49 @@ class RemoteService : Service() {
 
     private val shownTitle: String get() = party?.media?.item?.name ?: title
     private val shownLine: String
-        get() = party?.let { p -> listOfNotNull(p.media?.subtitle, p.summary).joinToString(" · ") }
-            ?: subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" }
+        get() = party?.let { p ->
+            listOfNotNull(
+                p.media?.subtitle?.takeIf { it.isNotBlank() },
+                p.upNext ?: p.nextOffer?.let { (if (p.nextQueued) "Queued: " else "Up next: ") + it } ?: p.summary,
+            ).joinToString(" · ")
+        } ?: subtitle.ifEmpty { "On ${tv.ifEmpty { "your TV" }}" }
+    private val shownWhere: String
+        get() = party?.let { p -> p.castingTo ?: "Watch party · ${p.tvs.size} TVs" } ?: tv.ifEmpty { "Nuvio Remote" }
     private val shownPlaying: Boolean get() = party?.let { !it.paused } ?: playing
     private val shownArt: Bitmap? get() = if (party != null) partyArt else art
 
     private fun refresh() {
         if (!::session.isInitialized) return
-        // The session only carries the volume keys (and headset buttons) now; its title labels the volume slider.
-        // No media-style notification is tied to it, so it doesn't turn into a media player.
+        val p = party
         session.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, shownTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, tv.ifEmpty { "Nuvio Remote" })
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, shownLine)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, shownWhere)
+                .apply {
+                    shownArt?.let { putBitmap(MediaMetadata.METADATA_KEY_ART, it) }
+                    // A party knows the length and the spot: the media controls get a seek bar.
+                    if (p != null && p.durationMs > 0) putLong(MediaMetadata.METADATA_KEY_DURATION, p.durationMs)
+                }
                 .build(),
         )
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setState(if (shownPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
-                .setActions(
-                    PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND,
-                )
-                .build(),
-        )
+        val state = PlaybackState.Builder()
+            .setState(
+                if (shownPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                if (p != null && p.durationMs > 0) p.positionMs else PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                if (p != null && !p.paused) 1f else 0f,
+            )
+            .setActions(
+                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                    (if (p != null && p.durationMs > 0) PlaybackState.ACTION_SEEK_TO else 0L),
+            )
+        // No skip actions: Android 13+ puts the first two custom ones beside play (back, ahead), the rest after.
+        // TVs and Remote open screens, which only a notification button may do: there they're tap targets, and on
+        // the Android 13+ media player tapping it opens the quick panel (TVs, next episode, remote).
+        for ((id, label, icon) in buttons()) if (id != A_PLAY && id != A_TVS && id != A_REMOTE) {
+            state.addCustomAction(PlaybackState.CustomAction.Builder(id, label, icon).build())
+        }
+        session.setPlaybackState(state.build())
         getSystemService(NotificationManager::class.java).notify(ID, notification())
     }
 
@@ -277,11 +331,12 @@ class RemoteService : Service() {
         else startForeground(ID, notification())
     }
 
+    /**
+     * A media notification tied to the session: artwork, what's on and where, play/pause with back and ahead, the
+     * next episode (queue it, or play it when offered) and a TVs button (switch, add or drop TVs). Android 13+ also
+     * shows it as a media player in Quick Settings and on the lock screen, with a seek bar during a party or cast.
+     */
     private fun notification(): Notification {
-        val title = shownTitle
-        val line = shownLine
-        val playing = shownPlaying
-        val art = shownArt
         val close = PendingIntent.getService(
             this, 1, Intent(this, RemoteService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -291,45 +346,33 @@ class RemoteService : Service() {
             this, 3, Intent(this, RemoteService::class.java).setAction(ACTION_PARTY),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        fun RemoteViews.common() {
-            setTextViewText(R.id.title, title)
-            setTextViewText(R.id.subtitle, line)
-            setImageViewResource(R.id.play, if (playing) R.drawable.ic_n_pause else R.drawable.ic_n_play)
-            setContentDescription(R.id.play, if (playing) "Pause" else "Play")
-            setOnClickPendingIntent(R.id.rewind, press(TvKeys.REWIND))
-            setOnClickPendingIntent(R.id.play, press(TvKeys.PLAY_PAUSE))
-            setOnClickPendingIntent(R.id.forward, press(TvKeys.FAST_FORWARD))
-        }
-        val small = RemoteViews(packageName, R.layout.notif_remote_small).apply { common() }
-        val big = RemoteViews(packageName, R.layout.notif_remote_big).apply {
-            common()
-            art?.let { setImageViewBitmap(R.id.art, it) }
-            setViewVisibility(R.id.art, if (art != null) View.VISIBLE else View.GONE)
-            setOnClickPendingIntent(R.id.close, close)
-            listOf(
-                R.id.back to TvKeys.BACK, R.id.home to TvKeys.HOME,
-                R.id.up to TvKeys.UP, R.id.down to TvKeys.DOWN, R.id.left to TvKeys.LEFT, R.id.right to TvKeys.RIGHT,
-                R.id.ok to TvKeys.OK,
-                R.id.vol_down to TvKeys.VOLUME_DOWN, R.id.mute to TvKeys.MUTE, R.id.vol_up to TvKeys.VOLUME_UP,
-            ).forEach { (id, code) -> setOnClickPendingIntent(id, press(code)) }
-        }
-        return Notification.Builder(this, CHANNEL)
+        val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_remote)
-            .setContentTitle(title)
-            .setContentText(line)
-            .setSubText(if (party != null) "Watch party" else tv.ifEmpty { null })
-            .setStyle(Notification.DecoratedCustomViewStyle())
-            .setCustomContentView(small)
-            .setCustomBigContentView(big)
-            .setContentIntent(openApp())
+            .setContentTitle(shownTitle)
+            .setContentText(shownLine)
+            .setSubText(shownWhere)
+            .setLargeIcon(shownArt)
+            .setContentIntent(openQuick())
             .setDeleteIntent(dismissed)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(true)
+            .setOngoing(party != null)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setColor(0xFF9B6BFF.toInt())
-            .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
-            .build()
+        buttons().forEachIndexed { i, (id, label, icon) ->
+            val intent = when (id) {
+                A_TVS -> openQuick()
+                A_REMOTE -> openApp()
+                else -> PendingIntent.getService(
+                    this, 100 + i, Intent(this, RemoteService::class.java).setAction(ACTION_CUSTOM).putExtra(EXTRA_ACTION, id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            }
+            b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, intent).build())
+        }
+        b.setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        return b.build()
     }
 
     /** A notification button: one key press on the TV. */
@@ -338,7 +381,13 @@ class RemoteService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** Tapping it opens the app on its remote. */
+    /** The quick panel: what's playing, the TVs (switch, add, drop, turn off), the next episode, the remote. */
+    private fun openQuick(): PendingIntent = PendingIntent.getActivity(
+        this, 4, Intent(this, QuickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** The app on its remote. */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this, 2,
         Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_REMOTE, true)
@@ -384,6 +433,17 @@ class RemoteService : Service() {
         private const val ACTION_STOP = "dev.nuvioremote.STOP"
         private const val ACTION_SETTINGS = "dev.nuvioremote.SETTINGS"
         private const val ACTION_PARTY = "dev.nuvioremote.PARTY"
+        private const val ACTION_CUSTOM = "dev.nuvioremote.CUSTOM"
+        private const val EXTRA_ACTION = "action"
+        private const val A_BACK = "back"
+        private const val A_PLAY = "play"
+        private const val A_AHEAD = "ahead"
+        private const val A_NEXT = "next"
+        private const val A_QUEUE = "queue"
+        private const val A_UNQUEUE = "unqueue"
+        private const val A_TVS = "tvs"
+        private const val A_REMOTE = "remote"
+        private const val AHEAD_MS = 30_000L
         const val SEEK_STEP_MS = 10_000L
         private const val EXTRA_KEY = "key"
         private const val EXTRA_TITLE = "title"

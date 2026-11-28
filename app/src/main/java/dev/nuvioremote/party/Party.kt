@@ -64,6 +64,8 @@ object Party {
 
     enum class Kind { Box, Tv }
 
+    enum class NextMode { Off, Ask, Auto }
+
     /** What the party plays: a title, and the source picked on the phone (null: picked in Nuvio on each TV). */
     data class Media(
         val item: Meta.Item,
@@ -112,14 +114,21 @@ object Party {
         val message: String? = null,
         /** Pause every TV while one is loading (buffering), and go on together. */
         val waitForLoading: Boolean = true,
-        /** A series in a party plays its next episode by itself (a source like this one). */
-        val autoNext: Boolean = true,
-        /** "Next: S1 E5 in 8 s", while the next episode is counting down. */
+        /** What happens when an episode ends on every TV: nothing, offer the next one, or play it. */
+        val nextMode: NextMode = NextMode.Ask,
+        /** "Next: S1 E5 in 8 s", while the next episode is counting down or being found. */
         val upNext: String? = null,
+        /** The next episode, offered (Ask) or queued: "S1 E5 · Name". Play it with [playNextNow]. */
+        val nextOffer: String? = null,
+        /** Queued by hand: the next episode plays when this one ends, whatever [nextMode] says. */
+        val nextQueued: Boolean = false,
         /** Casting to one TV (not a party): its name. */
         val castingTo: String? = null,
     ) {
         val active: Boolean get() = phase != Phase.Off
+        val autoNext: Boolean get() = nextMode == NextMode.Auto
+        /** A series played from a source picked on the phone: next-episode handling applies. */
+        val canQueueNext: Boolean get() = media?.let { it.item.series && !it.inNuvio } == true
         val on: Boolean get() = armed && members.size >= 2
         val inSync: Int get() = tvs.count { it.tone == Tone.Good }
         /** "2 TVs in sync", "Starting…", "1 of 2 in sync". */
@@ -169,7 +178,11 @@ object Party {
     private var messageAt = 0L
     private var lastActive = 0L
     private var waitForLoading = true
-    private var autoNext = true
+    private var nextMode = NextMode.Ask
+    private var nextQueued = false
+    /** The next episode, ready to go (looked up when queued, offered or counted down). */
+    private var nextReady: Media? = null
+    private var nextOffer: String? = null
     private var upNext: String? = null
     private var upNextJob: Job? = null
     /** A TV that was loading made the party wait: who, to say when it goes on. */
@@ -228,7 +241,8 @@ object Party {
         }.getOrDefault(emptyList())
         armed = prefs.getBoolean("armed", false) && members.size >= 2
         waitForLoading = prefs.getBoolean("waitForLoading", true)
-        autoNext = prefs.getBoolean("autoNext", true)
+        nextMode = prefs.getString("nextMode", null)?.let { runCatching { NextMode.valueOf(it) }.getOrNull() }
+            ?: NextMode.Ask
         publish()
     }
 
@@ -240,25 +254,160 @@ object Party {
         }
     }
 
-    fun setAutoNext(on: Boolean) {
+    fun setAutoNext(on: Boolean) = setNextMode(if (on) NextMode.Auto else NextMode.Ask)
+
+    fun setNextMode(mode: NextMode) {
         scope.launch {
-            autoNext = on
-            app.getSharedPreferences("party", Context.MODE_PRIVATE).edit().putBoolean("autoNext", on).apply()
-            if (!on) cancelUpNext()
+            nextMode = mode
+            app.getSharedPreferences("party", Context.MODE_PRIVATE).edit().putString("nextMode", mode.name).apply()
             publish()
         }
     }
 
-    /** Stop the countdown to the next episode (the TVs stay where they are). */
+    /**
+     * Queue (or unqueue) the next episode: it plays right after this one ends. Looked up now, so it starts at once
+     * and the phone shows which episode and source it'll be.
+     */
+    fun queueNext(on: Boolean) {
+        scope.launch {
+            nextQueued = on
+            publish()
+            if (!on) return@launch
+            val m = media ?: return@launch
+            val like = m.source ?: return@launch
+            if (nextReady == null) {
+                upNext = "Finding the next episode…"
+                publish()
+                nextReady = prepareNext(m, like)
+                upNext = null
+                if (nextReady == null) nextQueued = false
+            }
+            nextOffer = nextReady?.let(::label)
+            note(nextReady?.let { "Queued: ${label(it)}" } ?: "No next episode to queue")
+            publish()
+        }
+    }
+
+    /** Play the offered or queued next episode now, on the same TVs. */
+    fun playNextNow() {
+        scope.launch {
+            upNextJob?.cancel()
+            upNextJob = null
+            val m = media ?: return@launch
+            val next = nextReady ?: m.source?.let { prepareNext(m, it) } ?: return@launch
+            begin(next)
+        }
+    }
+
+    /** The next episode's season and episode (for picking its source by hand), when there's a series on. */
+    suspend fun nextEpisode(): Pair<Int, Int>? {
+        val m = media ?: return null
+        nextReady?.let { return it.season to it.episode }
+        val ep = Meta.details(m.item.id, true)?.after(m.season, m.episode)?.takeIf { it.aired } ?: return null
+        return ep.season to ep.episode
+    }
+
+    /** Stop the countdown to the next episode, or drop the offer or queue (the TVs stay where they are). */
     fun cancelUpNext() {
         scope.launch {
             upNextJob?.cancel()
             upNextJob = null
             if (upNext != null) note("Next episode cancelled")
             upNext = null
+            nextOffer = null
+            nextQueued = false
             publish()
         }
     }
+
+    /** To a spot, on every TV (the notification's progress bar). */
+    fun seekTo(positionMs: Long) {
+        scope.launch {
+            val c = clock ?: return@launch
+            seekBy(positionMs - c.positionAt(now()) - pendingSeek)
+        }
+    }
+
+    // MARK: Switching TVs
+
+    /**
+     * Adds a TV to what's playing: it opens the same thing (at the party's spot, for a link) and joins the others
+     * once it plays. Kept in the party's TVs for next time too (not when casting).
+     */
+    fun addTv(member: Member) {
+        scope.launch {
+            val m = media ?: return@launch
+            if (phase == Phase.Off || runs.containsKey(member.host)) return@launch
+            if (castTo == null && members.none { it.host == member.host }) setMembersNow(members + member)
+            val link = linkFor(member)
+            val r = Run(member)
+            runs[member.host] = r
+            log(member.host, "added to what's playing")
+            note("Adding ${member.name.ifBlank { member.host }}…")
+            publish()
+            val at = clock?.positionAt(now()) ?: 0L
+            open(r, if (m.inNuvio) m else m.copy(startMs = at))
+            if (link is DlnaLink || !m.inNuvio) r.launchedAt = now()
+            publish()
+        }
+    }
+
+    /**
+     * Takes a TV out of what's playing; [pause] pauses it there. The last one out ends it. A party keeps the TV in
+     * its list (untick it in the party sheet to drop it for good).
+     */
+    fun removeTv(host: String, pause: Boolean = true) {
+        scope.launch {
+            val r = runs.remove(host) ?: return@launch
+            val link = links[host]
+            log(host, "taken out of what's playing")
+            if (pause && link != null) launch { runCatching { link.pause(r.pkg) } }
+            note("${r.member.name.ifBlank { host }} left")
+            if (runs.values.none { it.error == null }) finish(null) else publish()
+        }
+    }
+
+    /**
+     * Casting: moves what's playing to [member], from where it is now; the TV it was on pauses. Not casting (a
+     * party), the same as [addTv].
+     */
+    fun moveTo(member: Member) {
+        scope.launch {
+            val m = media ?: return@launch
+            val from = castTo
+            if (from == null) {
+                addTv(member)
+                return@launch
+            }
+            if (from.host == member.host) return@launch
+            val at = clock?.positionAt(now()) ?: 0L
+            val old = runs[from.host]
+            val oldLink = links[from.host]
+            log(member.host, "moving here from ${from.name.ifBlank { from.host }} at $at ms")
+            castTo = member
+            begin(m.copy(startMs = if (m.inNuvio) 0L else at))
+            if (old != null && oldLink != null) launch { runCatching { oldLink.pause(old.pkg) } }
+        }
+    }
+
+    private fun setMembersNow(list: List<Member>) {
+        members = list.distinctBy { it.host }
+        save()
+    }
+
+    private fun linkFor(mem: Member): TvControl {
+        val old = links[mem.host]
+        if (old != null && (old is DlnaLink) != (mem.kind == Kind.Tv)) {
+            old.close()
+            links.remove(mem.host)
+        }
+        return links.getOrPut(mem.host) {
+            if (mem.kind == Kind.Tv) DlnaLink(mem.host, mem.location) else PartyLink(app, mem.host)
+        }
+    }
+
+    private fun label(m: Media): String =
+        "S${m.season} E${m.episode}" + (m.episodeName?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
 
     private fun save() {
         app.getSharedPreferences("party", Context.MODE_PRIVATE).edit()
@@ -416,6 +565,9 @@ object Party {
         upNextJob?.takeIf { it != kotlin.coroutines.coroutineContext[Job] }?.cancel()
         upNextJob = null
         upNext = null
+        nextQueued = false
+        nextReady = null
+        nextOffer = null
         waitingFor = null
         val group = group()
         val hosts = group.map { it.host }.toSet()
@@ -1048,7 +1200,8 @@ object Party {
     private fun endOfEpisode(readings: List<Pair<Run, Reading?>>) {
         val m = media ?: return
         val source = m.source ?: return
-        if (!m.item.series || !autoNext || upNextJob != null || phase != Phase.Playing) return
+        if (!m.item.series || upNextJob != null || nextOffer != null && !nextQueued || phase != Phase.Playing) return
+        if (nextMode == NextMode.Off && !nextQueued) return
         val joined = readings.filter { (r, _) -> r.track.joined }
         if (joined.isEmpty()) return
         val ended = joined.all { (r, x) ->
@@ -1058,46 +1211,81 @@ object Party {
         }
         if (!ended) return
         log(null, "episode ended on every TV")
-        upNextJob = scope.launch { playNext(m, source) }
+        upNextJob = scope.launch {
+            when {
+                nextQueued -> playNext(m, source, countdown = 3)
+                nextMode == NextMode.Auto -> playNext(m, source, countdown = UP_NEXT_SECONDS)
+                else -> offerNext(m, source)
+            }
+        }
     }
 
-    private suspend fun playNext(m: Media, like: Source) {
+    /** The next episode with the source most like this one's; null (and a note) when there's none. */
+    private suspend fun prepareNext(m: Media, like: Source): Media? {
+        val details = Meta.details(m.item.id, true)
+        val ep = details?.after(m.season, m.episode)?.takeIf { it.aired }
+        if (ep == null) {
+            note(if (details == null) "Couldn't look up the next episode" else "That was the last episode out")
+            return null
+        }
+        val videoId = Title(m.item.id, m.item.name, true, ep.season, ep.episode).videoId
+        val addons = dev.nuvioremote.addons.AddonStore(app).load().filter { it.serves("series", videoId) }
+        val sources = dev.nuvioremote.addons.AddonClient.streams(addons, "series", videoId).flatMap { it.sources }
+        val ranked = dev.nuvioremote.addons.SourceMatch.rank(like, sources)
+        val pick = ranked.firstOrNull()
+        if (pick == null) {
+            note("No source found for S${ep.season} E${ep.episode}: pick one")
+            return null
+        }
+        log(null, "next episode S${ep.season}E${ep.episode} with ${pick.label} · ${pick.addon}")
+        return Media(
+            item = m.item, season = ep.season, episode = ep.episode, episodeName = ep.name.ifBlank { null },
+            source = pick, alternates = ranked.drop(1).take(3),
+        )
+    }
+
+    /** Ask: offer the next episode (looked up now, so Play starts it at once) and wait for the phone. */
+    private suspend fun offerNext(m: Media, like: Source) {
         try {
-            val details = Meta.details(m.item.id, true)
-            val ep = details?.after(m.season, m.episode)?.takeIf { it.aired }
-            if (ep == null) {
-                note(if (details == null) "Couldn't look up the next episode" else "That was the last episode out")
+            upNext = "Finding the next episode…"
+            publish()
+            val next = nextReady ?: prepareNext(m, like)
+            upNext = null
+            nextReady = next
+            nextOffer = next?.let(::label)
+            publish()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            upNext = null
+            publish()
+        } finally {
+            if (upNextJob == kotlin.coroutines.coroutineContext[Job]) upNextJob = null
+        }
+    }
+
+    /** Auto or queued: count down [countdown] seconds, then the next episode on every TV. */
+    private suspend fun playNext(m: Media, like: Source, countdown: Int) {
+        try {
+            val next = nextReady ?: run {
+                upNext = "Finding the next episode…"
+                publish()
+                prepareNext(m, like)
+            }
+            if (next == null) {
                 upNext = null
                 publish()
                 return
             }
-            val label = "S${ep.season} E${ep.episode}" + (ep.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
-            for (s in UP_NEXT_SECONDS downTo 1) {
-                upNext = "Next: $label in $s s"
+            nextReady = next
+            nextOffer = label(next)
+            for (sec in countdown downTo 1) {
+                upNext = "Next: ${label(next)} in $sec s"
                 publish()
                 delay(1_000)
             }
-            upNext = "Finding a source for $label…"
-            publish()
-            val videoId = Title(m.item.id, m.item.name, true, ep.season, ep.episode).videoId
-            val addons = dev.nuvioremote.addons.AddonStore(app).load().filter { it.serves("series", videoId) }
-            val sources = dev.nuvioremote.addons.AddonClient.streams(addons, "series", videoId).flatMap { it.sources }
-            val ranked = dev.nuvioremote.addons.SourceMatch.rank(like, sources)
-            val pick = ranked.firstOrNull()
-            if (pick == null) {
-                note("No source found for $label: pick one with Next")
-                upNext = null
-                publish()
-                return
-            }
-            log(null, "next episode $label with ${pick.label} · ${pick.addon}")
             upNext = null
-            begin(
-                Media(
-                    item = m.item, season = ep.season, episode = ep.episode, episodeName = ep.name.ifBlank { null },
-                    source = pick, alternates = ranked.drop(1).take(3),
-                ),
-            )
+            begin(next)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1234,6 +1422,9 @@ object Party {
         upNextJob = null
         upNext = null
         waitingFor = null
+        nextQueued = false
+        nextReady = null
+        nextOffer = null
         pendingSeek = 0L
         val old = links.toMap()
         links.clear()
@@ -1272,7 +1463,9 @@ object Party {
             canStartNow = phase == Phase.Starting && runs.values.any { it.ready } && runs.values.any { it.error == null && !it.ready },
             message = message?.takeIf { now - messageAt < 8_000L },
             waitForLoading = waitForLoading,
-            autoNext = autoNext,
+            nextMode = nextMode,
+            nextOffer = nextOffer,
+            nextQueued = nextQueued,
             upNext = upNext,
             castingTo = castTo?.takeIf { phase != Phase.Off }?.let { it.name.ifBlank { it.host } },
         )

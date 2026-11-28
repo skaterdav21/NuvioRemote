@@ -39,6 +39,25 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- The quick panel: from the notification, the media player and the tile, over whatever is on screen. -->
+        <activity
+            android:name=".QuickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.nuvioremote.quick"
+            android:theme="@style/Theme.NuvioRemote.Quick" />
+        <service
+            android:name=".QuickTile"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_remote"
+            android:label="Nuvio Remote"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
+        </service>
         <service
             android:name=".RemoteService"
             android:exported="false"
