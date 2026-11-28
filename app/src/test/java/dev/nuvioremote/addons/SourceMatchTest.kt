@@ -41,4 +41,13 @@ class SourceMatchTest {
         assertTrue("ntb" in w)
         assertTrue("hevc" in w)
     }
+
+    @Test
+    fun suggestionFitsTheScreen() {
+        val uhdDv = src("A", "TB 4K", "https://a.example/uhd", "4K", file = "Movie.2160p.DV.HDR.mkv")
+        val fhd = src("A", "TB 1080p", "https://a.example/fhd", "1080p", file = "Movie.1080p.WEB.x264.mkv")
+        val cam = src("A", "CAM", "https://a.example/cam", "1080p", file = "Movie.HDCAM.mkv")
+        assertEquals("https://a.example/fhd", SourceMatch.suggest(listOf(uhdDv, cam, fhd), tvPlayer = true)?.url)
+        assertEquals("https://a.example/uhd", SourceMatch.suggest(listOf(uhdDv, cam, fhd), tvPlayer = false)?.url)
+    }
 }

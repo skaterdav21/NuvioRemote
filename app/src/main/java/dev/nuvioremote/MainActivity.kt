@@ -738,6 +738,14 @@ private fun HomeScreen(
                                             }
                                         },
                                         forget = { remote.forget(e.item.id) },
+                                        onCast = {
+                                            val (cs, ce) = when {
+                                                e.hasNext -> e.nextSeason to e.nextEpisode
+                                                e.item.series -> e.season to e.episode
+                                                else -> 1 to 1
+                                            }
+                                            remote.castFor = PartyPick(e.item, cs, ce, null)
+                                        },
                                     )
                                 }
                             }
@@ -945,7 +953,7 @@ private fun TitleArt(item: Meta.Item, height: Dp, big: Boolean = false) {
 /** A title you've played: its backdrop, what's next, and a play button for it. Long-press to remove. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, forget: () -> Unit) {
+private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, forget: () -> Unit, onCast: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -994,6 +1002,7 @@ private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, f
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Cast to…") }, onClick = { menu = false; onCast() })
             DropdownMenuItem(text = { Text("Remove from Continue watching") }, onClick = { menu = false; forget() })
         }
     }
@@ -1154,7 +1163,15 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                 // Cast: this title to any one screen on the Wi-Fi (a smart TV's own player or a box).
                 Box(
                     Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .clickable(enabled = d != null) { remote.castFor = PartyPick(item, castSeason, castEpisode, d) },
+                        .combinedClickable(
+                            enabled = d != null,
+                            onLongClick = {
+                                // Long press: the TV cast to last time, straight to its sources.
+                                val last = remote.lastCast
+                                if (last != null) remote.partyPick = PartyPick(item, castSeason, castEpisode, d, castTo = last)
+                                else remote.castFor = PartyPick(item, castSeason, castEpisode, d)
+                            },
+                        ) { remote.castFor = PartyPick(item, castSeason, castEpisode, d) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(AppIcons.Cast, "Cast to a TV", tint = MaterialTheme.colorScheme.primary)

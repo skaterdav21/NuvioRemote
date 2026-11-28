@@ -72,6 +72,8 @@ import dev.nuvioremote.addons.AddonParse
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.addons.SourceMatch
 import dev.nuvioremote.party.DlnaFinder
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import dev.nuvioremote.party.Party
 import dev.nuvioremote.party.Power
 import dev.nuvioremote.party.PartyCheck
@@ -643,6 +645,17 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
         .sortedBy { !it.playable }
     val cast = pick.castTo
     val tvNames = party.members.joinToString(", ") { it.name.ifBlank { it.host } }
+    // A smart TV's own player is among the screens: suggest what it plays best (1080p, no DV/DTS/headers).
+    val tvPlayer = cast?.kind == Party.Kind.Tv || (cast == null && party.members.any { it.kind == Party.Kind.Tv })
+    val best = SourceMatch.suggest(sources, tvPlayer)
+    var quality by remember(pick) { mutableStateOf<String?>(null) }
+    val qualities = sources.mapNotNull { it.quality }.distinct()
+    val shown = sources.filter { quality == null || it.quality == quality }
+    fun go(s: Source) {
+        // Backups, most like this one, in case the TVs can't open it.
+        val backups = SourceMatch.rank(s, sources).take(3)
+        if (cast != null) remote.cast(pick, s, backups) else remote.startParty(pick, s, backups)
+    }
     ModalBottomSheet(
         onDismissRequest = { remote.partyPick = null },
         sheetState = state,
@@ -730,13 +743,56 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     )
                 }
             }
-            items(sources) { s ->
-                SourceRow(s, onClick = {
-                    // Backups, most like this one, in case the TVs can't open it.
-                    val backups = SourceMatch.rank(s, sources).take(3)
-                    if (cast != null) remote.cast(pick, s, backups) else remote.startParty(pick, s, backups)
-                })
+            best?.let { b ->
+                item(key = "best") {
+                    Surface(
+                        onClick = { go(b) },
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
+                                Icon(if (cast != null) AppIcons.Cast else Icons.Rounded.PlayArrow, null, tint = Color.White)
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (cast != null) "Cast the best pick" else "Play the best pick",
+                                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    listOfNotNull(b.quality, b.sizeBytes?.let { AddonParse.sizeLabel(it) }, b.addon).joinToString(" · ") +
+                                        if (tvPlayer) " · suits TV players" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    (b.filename ?: b.name).replace('\n', ' '),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
+            if (qualities.size > 1) {
+                item(key = "qualities") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = quality == null, onClick = { quality = null }, label = { Text("All ${sources.size}") }, shape = CircleShape)
+                        for (q in qualities) {
+                            FilterChip(
+                                selected = quality == q, onClick = { quality = if (quality == q) null else q },
+                                label = { Text("$q ${sources.count { it.quality == q }}") }, shape = CircleShape,
+                            )
+                        }
+                    }
+                }
+            }
+            items(shown) { s -> SourceRow(s, onClick = { go(s) }) }
             val failed = answers.filter { it.error != null }
             if (failed.isNotEmpty()) {
                 item {

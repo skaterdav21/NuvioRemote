@@ -44,4 +44,36 @@ object SourceMatch {
             .map { it.value }
 
     fun best(like: Source, candidates: List<Source>): Source? = rank(like, candidates).firstOrNull()
+
+    /**
+     * The source to suggest first for a screen. A TV's own player ([tvPlayer]): 1080p over 4K (it may come through
+     * the phone), nothing it can't handle (request headers, Dolby Vision, DTS). A box: the best quality. Ties keep the
+     * addons' own order, which is usually their ranking.
+     */
+    fun suggest(sources: List<Source>, tvPlayer: Boolean): Source? =
+        sources.withIndex()
+            .filter { it.value.playable }
+            .maxWithOrNull(compareBy<IndexedValue<Source>> { fit(it.value, tvPlayer) }.thenByDescending { it.index })
+            ?.value
+
+    fun fit(s: Source, tvPlayer: Boolean): Int {
+        val q = (s.quality ?: "").lowercase(Locale.ROOT)
+        val text = listOfNotNull(s.filename, s.name, s.description).joinToString(" ").lowercase(Locale.ROOT) + " " +
+            s.tags.joinToString(" ").lowercase(Locale.ROOT)
+        val res = when {
+            "2160" in q || "4k" in q || "uhd" in q -> if (tvPlayer) 30 else 40
+            "1080" in q -> if (tvPlayer) 40 else 30
+            "720" in q -> 20
+            q.isBlank() -> 15
+            else -> 10
+        }
+        var score = res * 10
+        if (tvPlayer) {
+            if (s.headers.isNotEmpty()) score -= 300
+            if (Regex("""\b(dv|dovi|dolby[ .]?vision)\b""").containsMatchIn(text)) score -= 60
+            if (Regex("""\bdts\b""").containsMatchIn(text)) score -= 40
+        }
+        if (Regex("""\b(cam|ts|telesync|hdcam)\b""").containsMatchIn(text)) score -= 200
+        return score
+    }
 }
