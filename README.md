@@ -44,6 +44,14 @@ episode once one is finished. Pick the profile you watch as if the account has m
 - Removing a card hides it on the phone until you watch that title again; the TV's row isn't changed.
 - Code: [account/](app/src/main/java/dev/nuvioremote/account), [AccountSync.kt](app/src/main/java/dev/nuvioremote/AccountSync.kt).
 
+## Cast (3.12)
+
+The cast button next to Play on a title's page sends it to one screen on whatever Wi-Fi the phone is on: a smart
+TV's own player (LG, Samsung, Sony and most others, nothing to install) or an Android TV box with USB debugging.
+Pick the screen, then the source; it plays the way a party does on one TV: resume, backup sources, next episode, the
+phone's relay for links the TV can't open, Wake-on-LAN, and the remote and notification controls. The party's saved
+TVs aren't touched. The last screen cast to is offered first.
+
 ## Watch party
 
 1. Tap the party button (two people) at the top, tick the TVs, and turn on **Party mode**.

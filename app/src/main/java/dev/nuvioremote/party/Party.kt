@@ -116,6 +116,8 @@ object Party {
         val autoNext: Boolean = true,
         /** "Next: S1 E5 in 8 s", while the next episode is counting down. */
         val upNext: String? = null,
+        /** Casting to one TV (not a party): its name. */
+        val castingTo: String? = null,
     ) {
         val active: Boolean get() = phase != Phase.Off
         val on: Boolean get() = armed && members.size >= 2
@@ -124,8 +126,9 @@ object Party {
         val summary: String
             get() = when (phase) {
                 Phase.Off -> if (on) "${members.size} TVs ready for a party" else "Watch party"
-                Phase.Starting -> "Starting on ${tvs.size} TVs…"
-                Phase.Playing -> if (inSync == tvs.size) "${tvs.size} TVs in sync" else "$inSync of ${tvs.size} in sync"
+                Phase.Starting -> castingTo?.let { "Starting on $it…" } ?: "Starting on ${tvs.size} TVs…"
+                Phase.Playing -> castingTo?.let { "Casting to $it" }
+                    ?: if (inSync == tvs.size) "${tvs.size} TVs in sync" else "$inSync of ${tvs.size} in sync"
             }
     }
 
@@ -150,6 +153,8 @@ object Party {
 
     private lateinit var app: Context
     private var members = emptyList<Member>()
+    /** Casting: the one TV it plays on, instead of the party's [members]. */
+    private var castTo: Member? = null
     private var armed = false
     private var phase = Phase.Off
     private var media: Media? = null
@@ -314,7 +319,24 @@ object Party {
     fun start(context: Context, m: Media) {
         init(context)
         RemoteService.party(app)
-        scope.launch { begin(m) }
+        scope.launch {
+            castTo = null
+            begin(m)
+        }
+    }
+
+    /**
+     * Casts [m] to one TV, any the phone can reach on this Wi-Fi (a smart TV's own player or a box), with all of a
+     * party's handling: the phone's relay for links the TV can't open, backups, resume, next episode, and the
+     * remote's controls. The party's saved TVs stay as they are.
+     */
+    fun cast(context: Context, m: Media, target: Member) {
+        init(context)
+        RemoteService.party(app)
+        scope.launch {
+            castTo = target
+            begin(m)
+        }
     }
 
     /** Go with the TVs that are ready; the others join when they play. */
@@ -387,7 +409,7 @@ object Party {
         finalUrls.clear()       // debrid links expire: follow the redirects again for each party
         plainUrls.clear()
         log(null, "start: ${m.item.name} ${m.subtitle}, " + (m.source?.let { "source ${it.url?.take(80)}" } ?: "in Nuvio") +
-            ", TVs: " + members.joinToString { it.name.ifBlank { it.host } })
+            ", TVs: " + group().joinToString { it.name.ifBlank { it.host } } + if (castTo != null) " (cast)" else "")
         job?.cancelAndJoin()
         seekJob?.cancel()
         pendingSeek = 0L
@@ -395,12 +417,13 @@ object Party {
         upNextJob = null
         upNext = null
         waitingFor = null
-        val hosts = members.map { it.host }.toSet()
+        val group = group()
+        val hosts = group.map { it.host }.toSet()
         for ((h, l) in links.toList()) if (h !in hosts) {
             l.close()
             links.remove(h)
         }
-        for (mem in members) {
+        for (mem in group) {
             // A TV that changed between a box and a TV player since last time gets a fresh link.
             val old = links[mem.host]
             if (old != null && (old is DlnaLink) != (mem.kind == Kind.Tv)) {
@@ -412,7 +435,7 @@ object Party {
             }
         }
         runs.clear()
-        for (mem in members) runs[mem.host] = Run(mem)
+        for (mem in group) runs[mem.host] = Run(mem)
         media = m
         clock = null
         phase = Phase.Starting
@@ -422,6 +445,9 @@ object Party {
         publish()
         job = scope.launch { go(m) }
     }
+
+    /** The TVs a start plays on: the cast target, or the party's TVs. */
+    private fun group(): List<Member> = castTo?.let { listOf(it) } ?: members
 
     private suspend fun go(m: Media) = coroutineScope {
         runs.values.map { r -> launch { open(r, m) } }.joinAll()
@@ -1248,6 +1274,7 @@ object Party {
             waitForLoading = waitForLoading,
             autoNext = autoNext,
             upNext = upNext,
+            castingTo = castTo?.takeIf { phase != Phase.Off }?.let { it.name.ifBlank { it.host } },
         )
     }
 
@@ -1260,7 +1287,7 @@ object Party {
 
     /** What the party did, one line per step, for "Copy party log" (the last 500 lines). */
     fun log(host: String?, text: String) {
-        val who = host?.let { h -> members.firstOrNull { it.host == h }?.name?.ifBlank { null } ?: h }
+        val who = host?.let { h -> group().firstOrNull { it.host == h }?.name?.ifBlank { null } ?: h }
         val rest = (who?.let { " [$it]" } ?: "") + " " + text.replace('\n', ' ').take(400)
         synchronized(logLines) {
             val line = stamp.format(java.util.Date()) + rest

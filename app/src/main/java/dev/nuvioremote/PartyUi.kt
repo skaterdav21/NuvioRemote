@@ -81,7 +81,14 @@ import dev.nuvioremote.sync.Sync
 import kotlinx.coroutines.launch
 
 /** A title waiting for its source, to start (or move) the watch party. */
-data class PartyPick(val item: Meta.Item, val season: Int, val episode: Int, val details: Meta.Details?)
+data class PartyPick(
+    val item: Meta.Item,
+    val season: Int,
+    val episode: Int,
+    val details: Meta.Details?,
+    /** Casting to this one TV instead of a party. */
+    val castTo: Party.Member? = null,
+)
 
 private val Good = Color(0xFF4ADE80)
 private val Amber = Color(0xFFFBBF24)
@@ -120,7 +127,10 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 ) { Icon(AppIcons.Party, null, tint = Color.White) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Watch party", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        party.castingTo?.let { "Casting to $it" } ?: "Watch party",
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    )
                     Text(
                         party.message ?: party.summary,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -631,6 +641,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
     val loading = answers.size < asking.size
     val sources = asking.flatMap { a -> answers.firstOrNull { it.addon == a }?.sources.orEmpty() }
         .sortedBy { !it.playable }
+    val cast = pick.castTo
     val tvNames = party.members.joinToString(", ") { it.name.ifBlank { it.host } }
     ModalBottomSheet(
         onDismissRequest = { remote.partyPick = null },
@@ -651,14 +662,15 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "Watch party on $tvNames",
+                        cast?.let { "Cast to ${it.name.ifBlank { it.host }}" } ?: "Watch party on $tvNames",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            item {
+            // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
+            if (cast?.kind != Party.Kind.Tv) item {
                 Surface(
-                    onClick = { remote.startParty(pick, null) },
+                    onClick = { if (cast != null) remote.cast(pick, null) else remote.startParty(pick, null) },
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
@@ -721,7 +733,8 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
             items(sources) { s ->
                 SourceRow(s, onClick = {
                     // Backups, most like this one, in case the TVs can't open it.
-                    remote.startParty(pick, s, SourceMatch.rank(s, sources).take(3))
+                    val backups = SourceMatch.rank(s, sources).take(3)
+                    if (cast != null) remote.cast(pick, s, backups) else remote.startParty(pick, s, backups)
                 })
             }
             val failed = answers.filter { it.error != null }

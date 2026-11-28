@@ -207,6 +207,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     // The watch party's sheets, and the addons its sources come from.
     var partySheet by mutableStateOf(false)
     var partyPick by mutableStateOf<PartyPick?>(null)
+    /** Choosing a TV to cast this title to (then its source, in the sources sheet). */
+    var castFor by mutableStateOf<PartyPick?>(null)
     var addonsSheet by mutableStateOf(false)
     var addons by mutableStateOf(addonStore.load())
 
@@ -324,6 +326,27 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
      * Starts the watch party on the party's TVs with [pick] and [source] (null: picked in Nuvio on each TV), or moves
      * a running one to it. It goes in Continue watching like a play.
      */
+    /** Casts [pick] to its one TV ([PartyPick.castTo]), the way a party plays, and remembers that TV for next time. */
+    fun cast(pick: PartyPick, source: Source?, alternates: List<Source> = emptyList()) {
+        val target = pick.castTo ?: return
+        context.getSharedPreferences("cast", Context.MODE_PRIVATE).edit()
+            .putString("host", target.host).putString("name", target.name)
+            .putString("kind", target.kind.name).putString("location", target.location ?: "").apply()
+        startParty(pick, source, alternates)
+    }
+
+    /** The TV cast to last time, offered first. */
+    val lastCast: Party.Member?
+        get() {
+            val p = context.getSharedPreferences("cast", Context.MODE_PRIVATE)
+            val host = p.getString("host", null) ?: return null
+            return Party.Member(
+                host, p.getString("name", "").orEmpty(),
+                runCatching { Party.Kind.valueOf(p.getString("kind", "Box")!!) }.getOrDefault(Party.Kind.Box),
+                p.getString("location", "")?.takeIf { it.startsWith("http") },
+            )
+        }
+
     fun startParty(pick: PartyPick, source: Source?, alternates: List<Source> = emptyList()) {
         partyPick = null
         partySheet = true
@@ -336,9 +359,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             val page = pick.details ?: Meta.details(pick.item.id, pick.item.series)
             val full = record(pick.item, pick.season, pick.episode, page)
             val epName = page?.episodes?.firstOrNull { it.season == pick.season && it.episode == pick.episode }?.name
-            Party.start(
-                context,
-                Party.Media(
+            val media = Party.Media(
                     item = full,
                     season = if (full.series) pick.season else 0,
                     episode = if (full.series) pick.episode else 0,
@@ -346,8 +367,9 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                     source = source,
                     alternates = alternates,
                     startMs = if (source != null) startMs else 0L,
-                ),
-            )
+                )
+            val target = pick.castTo
+            if (target != null) Party.cast(context, media, target) else Party.start(context, media)
         }
     }
 
@@ -526,6 +548,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     if (remote.accountSheet) AccountSheet(remote.account, onDismiss = { remote.accountSheet = false })
     if (remote.partySheet) PartySheet(remote, party)
     remote.partyPick?.let { SourcesSheet(remote, it, party) }
+    remote.castFor?.let { CastSheet(remote, it) }
     if (remote.addonsSheet) AddonsSheet(remote)
 }
 
@@ -1109,11 +1132,34 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
             // In party mode the same button picks a source for the party's TVs.
             val partyLabel = if (!party.on || d == null) label
             else "Watch party · " + label.removePrefix("Play on ${remote.tvLabel}").removePrefix("Play ").ifBlank { "${party.members.size} TVs" }
-            GlowButton(
-                partyLabel, onClick = go, enabled = d != null, busy = busy,
-                icon = if (party.on) AppIcons.Party else Icons.Rounded.PlayArrow,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-            )
+            // What the big button plays, for Cast.
+            val (castSeason, castEpisode) = when {
+                !series -> 1 to 1
+                entry?.hasNext == true -> entry.nextSeason to entry.nextEpisode
+                d != null && d.episodes.isEmpty() -> manualSeason to manualEpisode
+                entry != null -> entry.season to entry.episode
+                firstEp != null -> firstEp.season to firstEp.episode
+                else -> 1 to 1
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlowButton(
+                    partyLabel, onClick = go, enabled = d != null, busy = busy,
+                    icon = if (party.on) AppIcons.Party else Icons.Rounded.PlayArrow,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                // Cast: this title to any one screen on the Wi-Fi (a smart TV's own player or a box).
+                Box(
+                    Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable(enabled = d != null) { remote.castFor = PartyPick(item, castSeason, castEpisode, d) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Cast, "Cast to a TV", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
 
         if (d != null) {
