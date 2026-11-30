@@ -80,6 +80,7 @@ import dev.nuvioremote.party.PartyCheck
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import dev.nuvioremote.sync.Sync
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** A title waiting for its source, to start (or move) the watch party. */
@@ -90,7 +91,11 @@ data class PartyPick(
     val details: Meta.Details?,
     /** Casting to this one TV instead of a party. */
     val castTo: Party.Member? = null,
+    /** Opened to pick by hand ("Other source"): never auto-picked. */
+    val manual: Boolean = false,
 )
+
+private const val AUTO_PICK_SECONDS = 3
 
 private val Good = Color(0xFF4ADE80)
 private val Amber = Color(0xFFFBBF24)
@@ -640,10 +645,34 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
     var quality by remember(pick) { mutableStateOf<String?>(null) }
     val qualities = sources.mapNotNull { it.quality }.distinct()
     val shown = sources.filter { quality == null || it.quality == quality }
-    fun go(s: Source) {
+    fun go(s: Source, from: List<Source> = sources) {
         // Backups, most like this one, in case the TVs can't open it.
-        val backups = SourceMatch.rank(s, sources).take(3)
+        val backups = SourceMatch.rank(s, from).take(3)
         if (cast != null) remote.cast(pick, s, backups) else remote.startParty(pick, s, backups)
+    }
+
+    // Auto-pick: once the addons have answered (8 s at most), a short countdown, then the best pick goes.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE) }
+    var autoPick by remember { mutableStateOf(prefs.getBoolean("autoPick", false)) }
+    var autoStopped by remember(pick) { mutableStateOf(pick.manual) }
+    var autoLeft by remember(pick) { mutableStateOf<Int?>(null) }
+    val bestNow by androidx.compose.runtime.rememberUpdatedState(best)
+    val loadingNow by androidx.compose.runtime.rememberUpdatedState(loading)
+    val sourcesNow by androidx.compose.runtime.rememberUpdatedState(sources)
+    LaunchedEffect(pick, autoPick, autoStopped) {
+        autoLeft = null
+        if (!autoPick || autoStopped) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(8_000) {
+            androidx.compose.runtime.snapshotFlow { loadingNow }.first { !it }
+        }
+        androidx.compose.runtime.snapshotFlow { bestNow }.first { it != null }
+        for (n in AUTO_PICK_SECONDS downTo 1) {
+            autoLeft = n
+            kotlinx.coroutines.delay(1_000)
+        }
+        autoLeft = null
+        bestNow?.let { go(it, sourcesNow) }
     }
     ModalBottomSheet(
         onDismissRequest = { remote.partyPick = null },
@@ -667,6 +696,17 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                         cast?.let { "Cast to ${it.name.ifBlank { it.host }}" } ?: "Watch party on $tvNames",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            item(key = "auto") {
+                PartySwitch(
+                    "Auto-pick the best source",
+                    "Sends the recommended source ${AUTO_PICK_SECONDS} seconds after the sources load. Cancel or tap any source to pick yourself.",
+                    autoPick,
+                ) {
+                    autoPick = it
+                    prefs.edit().putBoolean("autoPick", it).apply()
+                    if (it) autoStopped = false
                 }
             }
             // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
@@ -747,7 +787,8 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (cast != null) "Cast the best pick" else "Play the best pick",
+                                    autoLeft?.let { n -> (if (cast != null) "Casting" else "Playing") + " the best pick in $n…" }
+                                        ?: if (cast != null) "Cast the best pick" else "Play the best pick",
                                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
@@ -764,6 +805,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            if (autoLeft != null) TextButton(onClick = { autoStopped = true }) { Text("Cancel") }
                         }
                     }
                 }
@@ -1014,7 +1056,7 @@ private fun UpNextRow(remote: Remote, party: Party.View) {
                             val m = party.media ?: return@launch
                             val (s, e) = Party.nextEpisode() ?: return@launch
                             val cast = party.castingTo?.let { name -> remote.lastCast?.takeIf { it.name.ifBlank { it.host } == name } }
-                            remote.partyPick = PartyPick(m.item, s, e, null, castTo = cast)
+                            remote.partyPick = PartyPick(m.item, s, e, null, castTo = cast, manual = true)
                         }
                     }) { Text("Other source") }
                     TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
