@@ -112,10 +112,16 @@ class PartyLink(context: Context, override val host: String) : TvControl {
             val apk = File(app.applicationInfo.sourceDir)
             val stamp = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
             val remote = "/data/local/tmp/nuvio-remote-$stamp.apk"
-            val there = io(10_000) { d.shell("ls $remote 2>/dev/null").output.trim() }
-            if (there != remote) {
-                io(10_000) { d.shell("rm -f /data/local/tmp/nuvio-remote-*.apk") }
-                io(180_000) { d.push(apk, remote, 420 /* 0644 */, System.currentTimeMillis()) }
+            // One push at a time per TV (a party and the remote's time line each have a connection to it).
+            pushLock(host).withLock {
+                val there = io(10_000) { d.shell("ls $remote 2>/dev/null").output.trim() }
+                if (there != remote) {
+                    // Older versions' copies go; this one is written once.
+                    io(10_000) {
+                        d.shell("for f in /data/local/tmp/nuvio-remote-*.apk; do [ \"${'$'}f\" = $remote ] || rm -f \"${'$'}f\"; done")
+                    }
+                    io(180_000) { d.push(apk, remote, 420 /* 0644 */, System.currentTimeMillis()) }
+                }
             }
             val stream = io(10_000) {
                 d.openShell("CLASSPATH=$remote exec app_process /system/bin ${TvAgent::class.java.name}")
@@ -304,5 +310,8 @@ class PartyLink(context: Context, override val host: String) : TvControl {
     private companion object {
         const val KEY_PLAY = 126      // KEYCODE_MEDIA_PLAY: plays, never toggles
         const val KEY_PAUSE = 127     // KEYCODE_MEDIA_PAUSE
+
+        private val pushLocks = HashMap<String, Mutex>()
+        fun pushLock(host: String): Mutex = synchronized(pushLocks) { pushLocks.getOrPut(host.trim()) { Mutex() } }
     }
 }

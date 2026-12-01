@@ -43,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,11 +62,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.nuvioremote.party.DlnaLink
+import dev.nuvioremote.party.NowPlaying
+import dev.nuvioremote.party.PartyLink
 import dev.nuvioremote.party.Party
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -77,6 +82,8 @@ import kotlinx.coroutines.launch
  *
  * In a watch party, play/pause and seeking go to every TV in it; the D-pad, back, home and volume to the one picked
  * here (to pick a source in Nuvio, say).
+ *
+ * Under what's on, its time line: drag along it to skip to any time (the whole party's, in a party).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,6 +140,8 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                     }
                 }
             }
+
+            TimeLine(remote, party)
 
             AnimatedVisibility(visible = error != null) {
                 Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
@@ -211,6 +220,41 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
             }
         }
     }
+}
+
+/**
+ * Where the video is, to drag: in a party (or casting), the party's (every TV moves); otherwise what plays on the
+ * remote's TV, a box or a smart TV, read from its player while the remote is open. Nothing while nothing plays.
+ */
+@Composable
+private fun TimeLine(remote: Remote, party: Party.View) {
+    if (party.active) {
+        if (party.phase == Party.Phase.Playing) {
+            val now = rememberNow(running = !party.paused)
+            ScrubBar(party.positionAt(now), party.durationMs, onSeek = { Party.seekTo(it) })
+        }
+        return
+    }
+    val context = LocalContext.current
+    val tv = remote.smartTv
+    val box = remote.host.trim()
+    val key = tv?.let { "tv:${it.host}" } ?: box.takeIf { it.isNotEmpty() }?.let { "box:$it" } ?: return
+    DisposableEffect(key) {
+        NowPlaying.watch(key) { if (tv != null) DlnaLink(tv.host, tv.location) else PartyLink(context, box) }
+        onDispose { NowPlaying.unwatch() }
+    }
+    val s by NowPlaying.state.collectAsState()
+    val playing = s ?: return
+    val now = rememberNow(running = playing.playing)
+    ScrubBar(
+        playing.positionAt(now), playing.durationMs, onSeek = { NowPlaying.seekTo(it) },
+        enabled = playing.canSeek,
+        note = when {
+            !playing.canSeek -> if (tv != null) "This TV won't skip to a time" else "Skipping to a time needs Android TV 10+"
+            playing.buffering -> "Loading…"
+            else -> null
+        },
+    )
 }
 
 /** The ring: four arrows around a big gradient OK. */

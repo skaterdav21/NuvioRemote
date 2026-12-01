@@ -35,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -335,16 +334,9 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                 }
             }
             if (party.phase == Party.Phase.Playing) {
-                val fraction = if (party.durationMs > 0L) (party.positionMs.toFloat() / party.durationMs).coerceIn(0f, 1f) else 0f
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                    Row {
-                        Text(Sync.time(party.positionMs), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                        if (party.durationMs > 0L) {
-                            Text(Sync.time(party.durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                // Drag along it to move every TV to that time.
+                val now = rememberNow(running = !party.paused)
+                ScrubBar(party.positionAt(now), party.durationMs, onSeek = { Party.seekTo(it) })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { Party.seekBy(-RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastRewind, "Back 10 seconds") }
                     Box(

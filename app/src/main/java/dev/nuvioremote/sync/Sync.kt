@@ -195,6 +195,17 @@ object Sync {
     /** Where to start everyone: the furthest of the TVs that are ready (one may have resumed where you left off). */
     fun startAt(positions: List<Long>): Long = positions.filter { it >= 0L }.maxOrNull() ?: 0L
 
+    /** The time a spot on the time line stands for: [fraction] of the way through [durationMs]. */
+    fun atFraction(fraction: Float, durationMs: Long): Long =
+        if (durationMs <= 0L) 0L else (fraction.coerceIn(0f, 1f).toDouble() * durationMs).toLong()
+
+    /** Where [positionMs] is on a time line [durationMs] long, 0 to 1. */
+    fun fractionOf(positionMs: Long, durationMs: Long): Float =
+        if (durationMs <= 0L) 0f else (positionMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f)
+
+    /** How far a drag jumps: "+2:15", "−0:40". */
+    fun jump(deltaMs: Long): String = (if (deltaMs < 0L) "−" else "+") + time(abs(deltaMs))
+
     /** "0:42", "1:02:03". */
     fun time(ms: Long): String {
         val s = (ms.coerceAtLeast(0L) / 1000)

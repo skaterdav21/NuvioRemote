@@ -106,7 +106,9 @@ object Party {
         val phase: Phase = Phase.Off,
         val media: Media? = null,
         val paused: Boolean = true,
+        /** Where the party is, at [at] (SystemClock.elapsedRealtime): see [positionAt]. */
         val positionMs: Long = 0L,
+        val at: Long = 0L,
         val durationMs: Long = 0L,
         val tvs: List<TvView> = emptyList(),
         /** Some TVs are ready and others aren't: they could start without them. */
@@ -130,6 +132,12 @@ object Party {
         /** A series played from a source picked on the phone: next-episode handling applies. */
         val canQueueNext: Boolean get() = media?.let { it.item.series && !it.inNuvio } == true
         val on: Boolean get() = armed && members.size >= 2
+
+        /** Where the party is at [now], moving on between updates while it plays. */
+        fun positionAt(now: Long): Long {
+            val p = if (paused || phase != Phase.Playing) positionMs else positionMs + (now - at).coerceAtLeast(0L)
+            return if (durationMs > 0L) p.coerceAtMost(durationMs) else p
+        }
         val inSync: Int get() = tvs.count { it.tone == Tone.Good }
         /** "2 TVs in sync", "Starting…", "1 of 2 in sync". */
         val summary: String
@@ -320,11 +328,13 @@ object Party {
         }
     }
 
-    /** To a spot, on every TV (the notification's progress bar). */
+    /** To a spot, on every TV, at once (the time lines in the app, the notification's progress bar). */
     fun seekTo(positionMs: Long) {
         scope.launch {
-            val c = clock ?: return@launch
-            seekBy(positionMs - c.positionAt(now()) - pendingSeek)
+            if (clock == null) return@launch
+            seekJob?.cancel()
+            pendingSeek = 0L
+            moveAll(positionMs)
         }
     }
 
@@ -512,26 +522,33 @@ object Party {
                 val d = pendingSeek
                 pendingSeek = 0L
                 val c = clock ?: return@launch
-                val now = now()
-                val end = duration().takeIf { it > 0L } ?: Long.MAX_VALUE
-                val to = (c.positionAt(now) + d).coerceIn(0L, end)
-                clock = c.moveTo(to, now)
-                note("Moved to ${Sync.time(to)}")
-                coroutineScope {
-                    for (r in joined()) {
-                        val link = links[r.host] ?: continue
-                        val unNudge = prep(r, now)
-                        val target = if (c.paused) to else to + r.track.lead
-                        r.track.seekSent = SeekSent(target, now, c.paused)
-                        launch {
-                            if (unNudge) link.speed(r.pkg, 1f)
-                            link.seek(r.pkg, target)
-                        }
-                    }
-                }
-                publish()
+                moveAll(c.positionAt(now()) + d)
             }
         }
+    }
+
+    /** Moves the party's clock to [positionMs] and every TV with it (paused or playing, as it was). */
+    private suspend fun moveAll(positionMs: Long) {
+        val c = clock ?: return
+        val now = now()
+        val end = duration().takeIf { it > 0L } ?: Long.MAX_VALUE
+        val to = positionMs.coerceIn(0L, end)
+        clock = c.moveTo(to, now)
+        note("Moved to ${Sync.time(to)}")
+        publish()       // the time lines show the new spot right away
+        coroutineScope {
+            for (r in joined()) {
+                val link = links[r.host] ?: continue
+                val unNudge = prep(r, now)
+                val target = if (c.paused) to else to + r.track.lead
+                r.track.seekSent = SeekSent(target, now, c.paused)
+                launch {
+                    if (unNudge) link.speed(r.pkg, 1f)
+                    link.seek(r.pkg, target)
+                }
+            }
+        }
+        publish()
     }
 
     /** Put every TV back at the party's spot. */
@@ -1458,6 +1475,7 @@ object Party {
             media = media,
             paused = c?.paused ?: true,
             positionMs = ((c?.positionAt(now) ?: 0L) + pendingSeek).coerceAtLeast(0L),
+            at = now,
             durationMs = duration(),
             tvs = runs.values.map { TvView(it.host, it.member.name.ifBlank { it.host }, it.status, it.detail, it.tone, drift(it), it.player) },
             canStartNow = phase == Phase.Starting && runs.values.any { it.ready } && runs.values.any { it.error == null && !it.ready },

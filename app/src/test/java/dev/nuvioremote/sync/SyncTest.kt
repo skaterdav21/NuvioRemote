@@ -201,6 +201,18 @@ class SyncTest {
     }
 
     @Test
+    fun timeLine() {
+        assertEquals(1_800_000, Sync.atFraction(0.5f, 3_600_000))
+        assertEquals(3_600_000, Sync.atFraction(1.4f, 3_600_000))
+        assertEquals(0, Sync.atFraction(0.5f, 0))
+        assertEquals(0.25f, Sync.fractionOf(900_000, 3_600_000), 0.0001f)
+        assertEquals(1f, Sync.fractionOf(4_000_000, 3_600_000), 0.0001f)
+        assertEquals(0f, Sync.fractionOf(5_000, 0), 0.0001f)
+        assertEquals("+2:15", Sync.jump(135_000))
+        assertEquals("−0:40", Sync.jump(-40_000))
+    }
+
+    @Test
     fun times() {
         assertEquals("0:42", Sync.time(42_000))
         assertEquals("1:02:03", Sync.time(3_723_000))
