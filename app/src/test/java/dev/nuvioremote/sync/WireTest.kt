@@ -91,6 +91,20 @@ class WireTest {
     }
 
     @Test
+    fun nuvioWhicheverBuild() {
+        // The Play Store build is com.nuvio.app; the GitHub one com.nuvio.tv (preferred when both are there).
+        assertEquals("com.nuvio.app", Wire.nuvioIn(Wire.parsePackages("package:com.nuvio.app\npackage:org.videolan.vlc")))
+        assertEquals("com.nuvio.tv", Wire.nuvioIn(setOf("com.nuvio.app", "com.nuvio.tv")))
+        assertEquals("com.nuviodebug.com", Wire.nuvioIn(setOf("com.nuviodebug.com")))
+        assertEquals(null, Wire.nuvioIn(setOf("com.stremio.one")))
+        val dump = "x package=com.nuvio.appdebug\n  y\n  package=com.nuvio.app\n  state=PlaybackState {state=3}"
+        assertEquals(dump.indexOf("package=com.nuvio.appdebug"), Wire.nuvioSessionAt(dump))
+        val playStore = dump.replace("com.nuvio.appdebug", "com.other")
+        assertEquals(playStore.indexOf("package=com.nuvio.app\n"), Wire.nuvioSessionAt(playStore))
+        assertEquals(-1, Wire.nuvioSessionAt("package=com.nuvio.application\n"))
+    }
+
+    @Test
     fun shareableLinks() {
         assertTrue(Wire.isShareable("https://real-debrid.example/d/abc/file.mkv"))
         assertFalse(Wire.isShareable("http://127.0.0.1:11470/abc/0"))

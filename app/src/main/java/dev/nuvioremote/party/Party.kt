@@ -716,11 +716,11 @@ object Party {
             val installed = link.installed()
             val source = m.source
             if (source == null) {
-                if (TvLink.NUVIO !in installed) error("Nuvio isn't installed on this TV.")
+                val nuvio = Wire.nuvioIn(installed) ?: error("Nuvio isn't installed on this TV.")
                 r.player = "Nuvio"
                 r.pkg = "*"
                 val title = Title(m.item.id, m.item.name, m.item.series, m.season.coerceAtLeast(1), m.episode.coerceAtLeast(1))
-                checkStarted(link.shell(TvLink.command(title), 20_000).also { log(r.host, "nuvio: " + it.trim()) })
+                checkStarted(link.shell(TvLink.command(title, nuvio), 20_000).also { log(r.host, "$nuvio: " + it.trim()) })
             } else {
                 val url = source.url ?: error("That source has no link.")
                 val player = Wire.playerFor(installed, source.headers.isNotEmpty())

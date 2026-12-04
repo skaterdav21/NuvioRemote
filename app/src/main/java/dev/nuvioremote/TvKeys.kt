@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import dev.nuvioremote.sync.Wire
 
 /**
  * The remote's buttons: key presses on the TV (`input keyevent`), sent in order over one ADB connection that stays
@@ -83,7 +84,7 @@ object TvKeys {
         init(context)
         if (host.isBlank()) return null
         val out = runCatching { shell(host.trim(), "dumpsys media_session") }.getOrNull() ?: return null
-        val at = out.indexOf("package=${TvLink.NUVIO}")
+        val at = Wire.nuvioSessionAt(out)
         if (at < 0) return null
         val block = out.substring(at, minOf(out.length, at + 4000))
         // "state=PlaybackState {state=PLAYING(3), …" on newer Android, "state=PlaybackState {state=3, …" on older.

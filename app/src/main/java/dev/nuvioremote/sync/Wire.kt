@@ -130,6 +130,19 @@ object Wire {
         return Reading(best.pkg, Play.of(best.state), position, best.speed, 0L, best.title, at)
     }
 
+    /**
+     * Nuvio's package names: the GitHub build, the Play Store build, then their debug builds. Every one keeps the
+     * GitHub build's class names (its main screen is com.nuvio.tv.MainActivity in all of them).
+     */
+    val nuvioPackages = listOf("com.nuvio.tv", "com.nuvio.app", "com.nuviodebug.com", "com.nuvio.appdebug")
+
+    /** The Nuvio installed on a TV, from its packages (`pm list packages`), or null. */
+    fun nuvioIn(installed: Set<String>): String? = nuvioPackages.firstOrNull { it in installed }
+
+    /** Where Nuvio's session starts in `dumpsys media_session`, whichever build it is; -1 when there's none. */
+    fun nuvioSessionAt(dumpsys: String): Int =
+        Regex("package=(" + nuvioPackages.joinToString("|") { Regex.escape(it) } + ")(?![\\w.])").find(dumpsys)?.range?.first ?: -1
+
     /** `pm list packages`: the installed package names. */
     fun parsePackages(output: String): Set<String> =
         output.lines().map { it.trim() }.filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }.toSet()

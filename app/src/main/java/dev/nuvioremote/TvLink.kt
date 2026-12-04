@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
+import dev.nuvioremote.sync.Wire
 import java.io.File
 
 /**
@@ -18,7 +19,10 @@ import java.io.File
  * The phone has its own ADB key, made once: the first time, the TV asks "Allow USB debugging?" for it.
  */
 object TvLink {
+    /** Nuvio's GitHub build. The Play Store one is com.nuvio.app: see [Wire.nuvioPackages]. */
     const val NUVIO = "com.nuvio.tv"
+    /** Nuvio's main screen: the same class in every build. */
+    private const val MAIN = "com.nuvio.tv.MainActivity"
     internal const val PORT = 5555
 
     internal fun keyPair(context: Context): AdbKeyPair {
@@ -28,9 +32,9 @@ object TvLink {
         return AdbKeyPair.read(private, public)
     }
 
-    /** The shell command, with every value quoted for the TV's shell. */
-    fun command(t: Title): String = buildString {
-        append("am start -n $NUVIO/.MainActivity -f 0x14000000")
+    /** The shell command for the Nuvio installed as [pkg], with every value quoted for the TV's shell. */
+    fun command(t: Title, pkg: String = NUVIO): String = buildString {
+        append("am start -n $pkg/$MAIN -f 0x14000000")
         append(" --es contentId ").append(q(t.imdbId))
         append(" --es contentType ").append(if (t.series) "series" else "movie")
         append(" --es videoId ").append(q(t.videoId))
@@ -51,9 +55,10 @@ object TvLink {
         val work = CoroutineScope(Dispatchers.IO).async {
             Dadb.create(host.trim(), PORT, keyPair(context)).use { d ->
                 tv = d
-                val installed = d.shell("pm path $NUVIO").output.contains("package:")
-                if (!installed) error("Nuvio isn't installed on that TV.")
-                val r = d.shell(command(t))
+                // Whichever Nuvio it has (GitHub or Play Store build), in any profile.
+                val nuvio = Wire.nuvioIn(Wire.parsePackages(d.shell("pm list packages nuvio").output))
+                    ?: error("Nuvio isn't installed on that TV.")
+                val r = d.shell(command(t, nuvio))
                 val out = r.allOutput.trim()
                 if (r.exitCode != 0 || out.contains("Error")) error(out.ifEmpty { "The TV said no (exit ${r.exitCode})." })
                 out
