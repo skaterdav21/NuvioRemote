@@ -77,6 +77,8 @@ object Party {
         val alternates: List<Source> = emptyList(),
         /** Where to start (resuming from Continue watching); 0 from the beginning. */
         val startMs: Long = 0L,
+        /** A TV already playing it in Nuvio: it isn't started over, and the others join it where it is. */
+        val adopt: String? = null,
     ) {
         val inNuvio: Boolean get() = source == null
         val subtitle: String
@@ -203,6 +205,8 @@ object Party {
         /** The player's package; `*` (whichever plays) in Nuvio until it plays, as Nuvio may use an external player. */
         var pkg = "*"
         var player = ""
+        /** Was already playing it when the party started: kept playing, the others join it. */
+        var adopted = false
         var launchedAt = 0L
         var ready = false
         var error: String? = null
@@ -498,6 +502,20 @@ object Party {
         }
     }
 
+    /**
+     * A party from what [host] already plays in Nuvio ([item], [season] and [episode]): that TV goes on playing, and
+     * the party's other TVs open it in Nuvio (pick the same source on each) and join it at its spot.
+     */
+    fun startFrom(context: Context, host: String, name: String, item: Meta.Item, season: Int, episode: Int, episodeName: String?) {
+        init(context)
+        RemoteService.party(app)
+        scope.launch {
+            if (members.none { it.host == host }) setMembersNow(members + Member(host, name))
+            castTo = null
+            begin(Media(item, season, episode, episodeName, source = null, adopt = host))
+        }
+    }
+
     /** Go with the TVs that are ready; the others join when they play. */
     fun startNow() {
         scope.launch { startNow = true }
@@ -636,7 +654,7 @@ object Party {
             }
             // A held TV that plays on by itself (Just Player starts once the TV's display has switched to the
             // video's frame rate): hold it again.
-            open.filter { it.ready }.map { r ->
+            open.filter { it.ready && !it.adopted }.map { r ->
                 launch {
                     val link = links[r.host] ?: return@launch
                     val x = link.read(r.pkg) ?: return@launch
@@ -659,10 +677,22 @@ object Party {
             }
             delay(700)
         }
-        // Where each held TV is: start from the furthest (one may have resumed where you left off).
-        val spots = joined().map { r -> async { links[r.host]?.read(r.pkg)?.positionMs ?: -1L } }.awaitAll()
-        log(null, "lining up at ${Sync.startAt(spots)} ms (spots: $spots)")
-        lineUp(Sync.startAt(spots), play = true)
+        val ready = joined()
+        if (ready.isNotEmpty() && ready.all { it.adopted }) {
+            // Started from a TV that was already playing: the party's clock is that TV, untouched; the others join it.
+            val x = ready.firstNotNullOfOrNull { r -> links[r.host]?.read(r.pkg)?.takeIf { it.positionMs >= 0L } }
+            clock = if (x != null) Clock(x.play != Play.Playing, x.positionMs, x.at) else Clock(false, 0L, now())
+            for (r in ready) {
+                r.track.graceUntil = now() + Sync.GRACE_MS
+                r.track.forgetDrift()
+            }
+            log(null, "joining what ${ready.first().member.name.ifBlank { ready.first().host }} plays, at ${clock?.positionMs} ms")
+        } else {
+            // Where each held TV is: start from the furthest (one may have resumed where you left off).
+            val spots = joined().map { r -> async { links[r.host]?.read(r.pkg)?.positionMs ?: -1L } }.awaitAll()
+            log(null, "lining up at ${Sync.startAt(spots)} ms (spots: $spots)")
+            lineUp(Sync.startAt(spots), play = true)
+        }
         phase = Phase.Playing
         publish()
         keepTogether()
@@ -719,8 +749,26 @@ object Party {
                 val nuvio = Wire.nuvioIn(installed) ?: error("Nuvio isn't installed on this TV.")
                 r.player = "Nuvio"
                 r.pkg = "*"
-                val title = Title(m.item.id, m.item.name, m.item.series, m.season.coerceAtLeast(1), m.episode.coerceAtLeast(1))
-                checkStarted(link.shell(TvLink.command(title, nuvio), 20_000).also { log(r.host, "$nuvio: " + it.trim()) })
+                // Already playing it in Nuvio (or it's the TV the party starts from)? Don't start it over: it goes on,
+                // and the others join it.
+                val live = link.read("*")
+                val showing = live?.let { Wire.showing(it) }
+                val already = live != null && showing != null && live.positionMs >= 0L &&
+                    (live.play == Play.Playing || live.play == Play.Paused) &&
+                    (m.adopt == r.host || showing.sameAs(m.item.id, m.item.name, m.item.series, m.season, m.episode))
+                if (already && live != null) {
+                    r.pkg = live.pkg
+                    r.adopted = true
+                    r.ready = true
+                    r.track.joined = true
+                    r.track.key = Video.of(live)
+                    r.launchedAt = now() - 5_000L
+                    startNow = true
+                    log(r.host, "already playing ${showing?.name} ${showing?.season}x${showing?.episode} at ${live.positionMs} ms: joins as it is")
+                } else {
+                    val title = Title(m.item.id, m.item.name, m.item.series, m.season.coerceAtLeast(1), m.episode.coerceAtLeast(1))
+                    checkStarted(link.shell(TvLink.command(title, nuvio), 20_000).also { log(r.host, "$nuvio: " + it.trim()) })
+                }
             } else {
                 val url = source.url ?: error("That source has no link.")
                 val player = Wire.playerFor(installed, source.headers.isNotEmpty())

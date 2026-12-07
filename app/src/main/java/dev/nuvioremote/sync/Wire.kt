@@ -33,9 +33,31 @@ data class Reading(
     val at: Long = 0L,
     /** False when the player has no media session at all (closed, or Just Player after a source error). */
     val session: Boolean = true,
+    /** The session's second line: Nuvio's "S1:E2 – Episode name", or a movie's year. */
+    val subtitle: String = "",
+    /** The link of the artwork the session shows (Nuvio: the title's poster). */
+    val art: String = "",
 ) {
     /** In its last seconds: a pause here is the end of the video, not someone pressing pause. */
     val nearEnd: Boolean get() = durationMs > 0L && positionMs > durationMs - Sync.END_MS
+}
+
+/** What Nuvio says a TV is playing ([Wire.showing]). [season] and [episode] are 0 for a movie. */
+data class Showing(
+    val name: String,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val episodeName: String? = null,
+    val year: String? = null,
+    val imdbId: String? = null,
+) {
+    val series: Boolean get() = season > 0 && episode > 0
+
+    /** The same title (and episode) as [id] / [name]: by IMDb id when known, else by name. */
+    fun sameAs(id: String, name: String, series: Boolean, season: Int, episode: Int): Boolean {
+        val title = if (imdbId != null) imdbId == id else this.name.equals(name.trim(), ignoreCase = true)
+        return title && this.series == series && (!series || (this.season == season && this.episode == episode))
+    }
 }
 
 /** A video player on the TV that opens a link (a source picked on the phone). */
@@ -77,7 +99,9 @@ object Wire {
         val w = answer.trim().split(' ')
         if (w.size < 6 || w[0] != "st") return null
         val state = w[2].toIntOrNull() ?: return null
-        val title = w.getOrNull(6)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }.orEmpty()
+        fun word(i: Int) = w.getOrNull(i)?.takeIf { it != "-" }
+            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }.orEmpty()
+        val title = word(6)
         return Reading(
             pkg = w[1],
             play = Play.of(state),
@@ -86,6 +110,8 @@ object Wire {
             durationMs = w[5].toLongOrNull() ?: 0L,
             title = title,
             at = at,
+            subtitle = word(7),
+            art = word(8),
         )
     }
 
@@ -101,7 +127,7 @@ object Wire {
     fun parseDumpsys(output: String, pkg: String, at: Long = 0L): Reading? {
         val lines = output.lines()
         val now = lines.firstOrNull()?.trim()?.split(' ')?.firstOrNull()?.toDoubleOrNull()?.let { (it * 1000).toLong() }
-        data class Session(val pkg: String, var state: Int = -1, var position: Long = -1, var speed: Float = 0f, var updated: Long = 0, var title: String = "")
+        data class Session(val pkg: String, var state: Int = -1, var position: Long = -1, var speed: Float = 0f, var updated: Long = 0, var title: String = "", var subtitle: String = "")
         val found = mutableListOf<Session>()
         var current: Session? = null
         for (raw in lines) {
@@ -118,7 +144,9 @@ object Wire {
                 s.speed = Regex("""speed=(-?[\d.]+)""").find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
                 s.updated = Regex("""updated=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0
             } else if (line.startsWith("metadata:")) {
-                s.title = line.substringAfter("description=", "").substringBefore(", ").trim().takeIf { it != "null" }.orEmpty()
+                val parts = line.substringAfter("description=", "").split(", ")
+                s.title = parts.getOrNull(0)?.trim()?.takeIf { it != "null" }.orEmpty()
+                s.subtitle = parts.getOrNull(1)?.trim()?.takeIf { it != "null" }.orEmpty()
             }
         }
         val best = found.filter { it.state >= 0 }
@@ -127,7 +155,7 @@ object Wire {
         if (best.state == 3 && position >= 0 && now != null && best.updated > 0) {
             position += ((now - best.updated) * (if (best.speed > 0f) best.speed else 1f)).toLong()
         }
-        return Reading(best.pkg, Play.of(best.state), position, best.speed, 0L, best.title, at)
+        return Reading(best.pkg, Play.of(best.state), position, best.speed, 0L, best.title, at, subtitle = best.subtitle)
     }
 
     /**
@@ -138,6 +166,23 @@ object Wire {
 
     /** The Nuvio installed on a TV, from its packages (`pm list packages`), or null. */
     fun nuvioIn(installed: Set<String>): String? = nuvioPackages.firstOrNull { it in installed }
+
+    /**
+     * What Nuvio plays, from its session (null when it isn't Nuvio's, or says nothing): the show or movie's name, and
+     * for an episode its "S1:E2 – Name" line; the IMDb id when the poster's link has it (Cinemeta's posters do).
+     */
+    fun showing(r: Reading): Showing? {
+        if (r.pkg !in nuvioPackages || r.title.isBlank()) return null
+        val ep = Regex("S(\\d+)\\s*:\\s*E(\\d+)(?:\\s*[–—-]\\s*(.+))?").find(r.subtitle)
+        return Showing(
+            name = r.title.trim(),
+            season = ep?.groupValues?.get(1)?.toIntOrNull() ?: 0,
+            episode = ep?.groupValues?.get(2)?.toIntOrNull() ?: 0,
+            episodeName = ep?.groupValues?.get(3)?.trim()?.takeIf { it.isNotEmpty() },
+            year = if (ep == null) Regex("^\\d{4}").find(r.subtitle.trim())?.value else null,
+            imdbId = Regex("tt\\d{5,}").find(r.art)?.value,
+        )
+    }
 
     /** Where Nuvio's session starts in `dumpsys media_session`, whichever build it is; -1 when there's none. */
     fun nuvioSessionAt(dumpsys: String): Int =

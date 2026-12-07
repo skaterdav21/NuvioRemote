@@ -105,6 +105,32 @@ class WireTest {
     }
 
     @Test
+    fun whatNuvioIsPlaying() {
+        val r = Wire.parseState(
+            "st com.nuvio.app 3 60000 1.0 1560000 The+Flintstones S1%3AE2+%E2%80%93+Hot+Lips+Hannigan " +
+                "https%3A%2F%2Fimages.metahub.space%2Fposter%2Fmedium%2Ftt0053502%2Fimg",
+        )!!
+        assertEquals("S1:E2 – Hot Lips Hannigan", r.subtitle)
+        val s = Wire.showing(r)!!
+        assertEquals(Showing("The Flintstones", 1, 2, "Hot Lips Hannigan", null, "tt0053502"), s)
+        assertTrue(s.sameAs("tt0053502", "x", series = true, season = 1, episode = 2))
+        assertFalse(s.sameAs("tt0053502", "x", series = true, season = 1, episode = 3))
+        // A movie, no poster id: by name and year.
+        val movie = Wire.showing(Wire.parseState("st com.nuvio.tv 2 5000 0.0 0 Heat 1995 -")!!)!!
+        assertEquals(Showing("Heat", year = "1995"), movie)
+        assertTrue(movie.sameAs("tt0113277", "heat", series = false, season = 0, episode = 0))
+        // Not Nuvio, or nothing said.
+        assertEquals(null, Wire.showing(Wire.parseState("st org.videolan.vlc 3 0 1.0 0 Heat - -")!!))
+        assertEquals(null, Wire.showing(Wire.parseState("st com.nuvio.tv 3 0 1.0 0 - - -")!!))
+        // dumpsys gives the subtitle too.
+        val d = Wire.parseDumpsys(
+            "1.0 1.0\n package=com.nuvio.tv\n state=PlaybackState {state=2, position=5}\n metadata: size=3, description=Heat, 1995, null",
+            "*",
+        )!!
+        assertEquals("1995", d.subtitle)
+    }
+
+    @Test
     fun shareableLinks() {
         assertTrue(Wire.isShareable("https://real-debrid.example/d/abc/file.mkv"))
         assertFalse(Wire.isShareable("http://127.0.0.1:11470/abc/0"))

@@ -140,6 +140,17 @@ class MainActivity : ComponentActivity() {
         resumes++
     }
 
+    // What the TVs already play: looked at while the app is on screen.
+    override fun onStart() {
+        super.onStart()
+        dev.nuvioremote.party.Watching.start(this)
+    }
+
+    override fun onStop() {
+        dev.nuvioremote.party.Watching.stop()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
@@ -428,6 +439,18 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * A watch party from what a TV already plays in Nuvio: that TV goes on, the party's other TVs open the same
+     * episode in Nuvio and join it there. With no other TV picked for the party yet, the party sheet asks for them.
+     */
+    fun startFrom(on: dev.nuvioremote.party.Watching.OnTv) {
+        val item = on.item ?: return
+        partySheet = true
+        if (Party.view.value.members.none { it.host != on.host }) return
+        record(item, on.showing.season, on.showing.episode, null)
+        Party.startFrom(context, on.host, on.name, item, on.showing.season, on.showing.episode, on.showing.episodeName)
+    }
+
     /** Puts what was played first in Continue watching, with the episode after it. Returns the title with its art. */
     private fun record(item: Meta.Item, season: Int, episode: Int, page: Meta.Details?): Meta.Item {
         val full = page?.item?.let { p ->
@@ -511,6 +534,17 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         if (resumes > 1) remote.searchTvs()     // the first search starts below; afterwards, look again on each return
     }
     val party by Party.view.collectAsState()
+    // What the TVs already play in Nuvio: your TV and the party's boxes (TVs this phone was let in on).
+    val onTvs by dev.nuvioremote.party.Watching.state.collectAsState()
+    LaunchedEffect(remote.host, remote.tvName, remote.smartTv, party.members) {
+        val boxes = buildList {
+            if (remote.smartTv == null && remote.host.isNotBlank()) add(remote.host.trim() to remote.tvName.ifBlank { remote.host.trim() })
+            for (m in party.members) if (m.kind == Party.Kind.Box) add(m.host to m.name.ifBlank { m.host })
+        }
+        dev.nuvioremote.party.Watching.setBoxes(boxes)
+    }
+    // Not those already in the party: it shows them.
+    val playingNow = onTvs.filter { on -> !(party.active && party.tvs.any { it.host == on.host }) }
     val haptics = LocalHapticFeedback.current
     var page by remember { mutableStateOf<Page?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -581,7 +615,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             },
             label = "screen",
         ) { p ->
-            if (p == null) HomeScreen(remote, party, query, { query = it }, homeList, open = { page = Page(it) })
+            if (p == null) HomeScreen(remote, party, playingNow, query, { query = it }, homeList, open = { page = Page(it) })
             else DetailsScreen(remote, party, p, back = { page = null })
         }
 
@@ -624,6 +658,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
 private fun HomeScreen(
     remote: Remote,
     party: Party.View,
+    playingNow: List<dev.nuvioremote.party.Watching.OnTv>,
     query: String,
     onQuery: (String) -> Unit,
     list: LazyListState,
@@ -766,6 +801,10 @@ private fun HomeScreen(
                 }
 
                 else -> {
+                    // What a TV is already playing in Nuvio: the remote for it, or a party from it.
+                    items(playingNow, key = { "on:" + it.host }) { on ->
+                        PlayingNowCard(remote, on, party, open = { it.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    }
                     item {
                         val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
                             val m = rows["Popular movies"].orEmpty().filter { it.background != null }.take(4)

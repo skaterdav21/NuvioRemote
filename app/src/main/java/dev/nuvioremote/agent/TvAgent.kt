@@ -26,7 +26,8 @@ import java.net.URLEncoder
  * `<id> <answer>`. It starts by printing `ready <sdk> ok` (or `ready <sdk> err <why>`), and quits at the end of stdin
  * (the phone hung up) or on `quit`.
  *
- *     state <pkg>      st <pkg> <state> <positionMs> <speed> <durationMs> <title, URL-encoded>   (or: none)
+ *     state <pkg>      st <pkg> <state> <positionMs> <speed> <durationMs> <title> <subtitle> <art link>   (or: none)
+ *                      (the last three URL-encoded, "-" when there's none)
  *     play <pkg>       ok
  *     pause <pkg>      ok
  *     seek <pkg> <ms>  ok
@@ -126,8 +127,19 @@ object TvAgent {
         val title = m?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: m?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             ?: ""
-        return "st ${packageOf(c)} $st $position $speed $duration ${URLEncoder.encode(title, "UTF-8")}"
+        // What it plays, in more words: Nuvio puts "S1:E2 – Episode" (or the year) here, and its poster's link.
+        val subtitle = m?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: m?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: ""
+        val art = m?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+            ?: m?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: m?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            ?: ""
+        return "st ${packageOf(c)} $st $position $speed $duration ${word(title)} ${word(subtitle)} ${word(art)}"
     }
+
+    /** One word of the answer: URL-encoded, "-" for nothing. */
+    private fun word(s: String): String = if (s.isEmpty()) "-" else URLEncoder.encode(s, "UTF-8")
 
     /** The session of [pkg] that's playing, or else the one updated last. `*`: whichever is playing. */
     private fun find(pkg: String): Any? {

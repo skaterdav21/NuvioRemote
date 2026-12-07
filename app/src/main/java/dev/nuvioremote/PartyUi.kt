@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -144,6 +145,12 @@ fun PartySheet(remote: Remote, party: Party.View) {
                     )
                 }
                 if (party.active) TextButton(onClick = { Party.end() }) { Text("End", fontWeight = FontWeight.Bold) }
+            }
+
+            if (!party.active) {
+                // A TV already playing something in Nuvio: start the party from there.
+                val onTvs by dev.nuvioremote.party.Watching.state.collectAsState()
+                for (on in onTvs) PlayingNowCard(remote, on, party, open = null)
             }
 
             if (party.active) {
@@ -1059,6 +1066,92 @@ private fun UpNextRow(remote: Remote, party: Party.View) {
             Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Queue the next episode")
+        }
+    }
+}
+
+// MARK: Playing now
+
+/**
+ * A TV already playing something in Nuvio: what and where it is, with its remote, and a watch party from it (the
+ * party's other TVs open the same episode and join it at its spot; that TV isn't started over).
+ */
+@Composable
+fun PlayingNowCard(
+    remote: Remote,
+    on: dev.nuvioremote.party.Watching.OnTv,
+    party: Party.View,
+    open: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val s = on.showing
+    val now = rememberNow(running = on.playing)
+    val others = party.members.count { it.host != on.host }
+    Surface(
+        onClick = { open?.invoke() },
+        enabled = open != null && on.item != null,
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.fillMaxWidth().glowBorder(28.dp, active = false, idleAlpha = 0.8f),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val poster = on.item?.poster
+                Box(
+                    Modifier.width(52.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (poster != null) AsyncImage(poster, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    else Icon(AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        (if (on.playing) "PLAYING NOW ON " else "PAUSED ON ") + on.name.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        on.item?.name ?: s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (s.series) "S${s.season} E${s.episode}" + (s.episodeName?.let { " · $it" } ?: "")
+                        else listOfNotNull("Movie", s.year).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    val at = on.positionAt(now)
+                    Text(
+                        Sync.time(at) + if (on.durationMs > 0L) " / " + Sync.time(on.durationMs) else "",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    remote.pick(on.host, on.name, openPending = false)
+                    remote.remoteSheet = true
+                }) {
+                    Icon(AppIcons.Remote, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Remote")
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
+                    Icon(AppIcons.Party, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        when {
+                            on.item == null -> "Looking it up…"
+                            others == 0 -> "Watch party: pick TVs"
+                            else -> "Watch party here"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
     }
 }
