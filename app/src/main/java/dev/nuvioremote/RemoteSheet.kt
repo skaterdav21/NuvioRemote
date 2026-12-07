@@ -212,6 +212,28 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                     "Keeps these controls in your notifications and on the lock screen",
                     remote.notifyOn, remote::changeNotify,
                 )
+                // On, but Android blocks the app's notifications (declined when asked, or turned off): say so.
+                val context = LocalContext.current
+                val blocked = remote.notifyOn &&
+                    !context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+                if (blocked) {
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Notifications are turned off for Nuvio Remote, so the remote can't show there.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            androidx.compose.material3.TextButton(onClick = {
+                                context.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }) { Text("Turn on", fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                }
                 SwitchRow(
                     "Volume buttons control the TV",
                     "While the remote is showing and nothing plays on the phone",

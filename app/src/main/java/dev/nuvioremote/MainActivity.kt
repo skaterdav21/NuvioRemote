@@ -365,7 +365,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 
     /** The remote notification, for the last thing sent (when it's on and there's a TV). */
     fun showNotification(justSent: Boolean = false) {
-        if (!notifyOn || host.isBlank()) return
+        if (!notifyOn || !hasTv) return
         val e = recents.firstOrNull()
         val subtitle = when {
             e == null -> "Remote for $tvLabel"
@@ -591,8 +591,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
 
     // The remote notification: ask once for notifications (Android 13+), then keep it up while there's a TV.
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(remote.host.isNotBlank(), remote.notifyOn) {
-        if (remote.notifyOn && remote.host.isNotBlank()) {
+    LaunchedEffect(remote.hasTv, remote.notifyOn, resumes) {
+        if (remote.notifyOn && remote.hasTv) {
             val prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
             if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotify", false) &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

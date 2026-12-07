@@ -25,6 +25,8 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.view.View
+import android.widget.RemoteViews
 import dev.nuvioremote.party.Party
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -359,21 +361,57 @@ class RemoteService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setColor(0xFF9B6BFF.toInt())
+        // An ordinary notification with the buttons drawn in (not a media-style one: Android 13+ moves those out of
+        // the notification list into the media player and the Now Bar, where it couldn't be found). Folded: what's on,
+        // back, play/pause, ahead. Opened: the D-pad, back, home and volume too. The rest (next episode, TVs,
+        // remote) as buttons under it.
+        val playing = shownPlaying
+        val p = party
+        fun RemoteViews.common() {
+            setTextViewText(R.id.title, shownTitle)
+            setTextViewText(R.id.subtitle, listOfNotNull(shownLine.ifBlank { null }, shownWhere.ifBlank { null }).joinToString(" · "))
+            setImageViewResource(R.id.play, if (playing) R.drawable.ic_n_pause else R.drawable.ic_n_play)
+            setContentDescription(R.id.play, if (playing) "Pause" else "Play")
+            setImageViewResource(R.id.rewind, R.drawable.ic_n_replay10)
+            setImageViewResource(R.id.forward, if (p != null) R.drawable.ic_n_forward30 else R.drawable.ic_n_forward)
+            setOnClickPendingIntent(R.id.rewind, customIntent(A_BACK, 90))
+            setOnClickPendingIntent(R.id.play, customIntent(A_PLAY, 91))
+            setOnClickPendingIntent(R.id.forward, customIntent(A_AHEAD, 92))
+        }
+        val small = RemoteViews(packageName, R.layout.notif_remote_small).apply { common() }
+        val big = RemoteViews(packageName, R.layout.notif_remote_big).apply {
+            common()
+            shownArt?.let { setImageViewBitmap(R.id.art, it) }
+            setViewVisibility(R.id.art, if (shownArt != null) View.VISIBLE else View.GONE)
+            setOnClickPendingIntent(R.id.close, close)
+            listOf(
+                R.id.back to TvKeys.BACK, R.id.home to TvKeys.HOME,
+                R.id.up to TvKeys.UP, R.id.down to TvKeys.DOWN, R.id.left to TvKeys.LEFT, R.id.right to TvKeys.RIGHT,
+                R.id.ok to TvKeys.OK,
+                R.id.vol_down to TvKeys.VOLUME_DOWN, R.id.mute to TvKeys.MUTE, R.id.vol_up to TvKeys.VOLUME_UP,
+            ).forEach { (id, code) -> setOnClickPendingIntent(id, press(code)) }
+        }
         buttons().forEachIndexed { i, (id, label, icon) ->
+            if (id == A_BACK || id == A_PLAY || id == A_AHEAD) return@forEachIndexed     // drawn in, above
             val intent = when (id) {
                 A_TVS -> openQuick()
                 A_REMOTE -> openApp()
-                else -> PendingIntent.getService(
-                    this, 100 + i, Intent(this, RemoteService::class.java).setAction(ACTION_CUSTOM).putExtra(EXTRA_ACTION, id),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
+                else -> customIntent(id, 100 + i)
             }
             b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, intent).build())
         }
-        b.setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+        b.setStyle(Notification.DecoratedCustomViewStyle())
+        b.setCustomContentView(small)
+        b.setCustomBigContentView(big)
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
     }
+
+    /** One of the notification's own buttons ([buttons]): back, play/pause, ahead, next episode… */
+    private fun customIntent(id: String, request: Int): PendingIntent = PendingIntent.getService(
+        this, request, Intent(this, RemoteService::class.java).setAction(ACTION_CUSTOM).putExtra(EXTRA_ACTION, id),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     /** A notification button: one key press on the TV. */
     private fun press(code: Int): PendingIntent = PendingIntent.getService(
