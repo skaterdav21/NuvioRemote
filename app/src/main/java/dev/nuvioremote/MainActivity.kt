@@ -803,7 +803,7 @@ private fun HomeScreen(
                 else -> {
                     // What a TV is already playing in Nuvio: the remote for it, or a party from it.
                     items(playingNow, key = { "on:" + it.host }) { on ->
-                        PlayingNowCard(remote, on, party, open = { it.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                        PlayingNowCard(remote, on, party, open = { on.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     item {
                         val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
