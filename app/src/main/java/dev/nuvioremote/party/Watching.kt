@@ -50,6 +50,11 @@ object Watching {
     private val _state = MutableStateFlow<List<OnTv>>(emptyList())
     val state: StateFlow<List<OnTv>> = _state
 
+    /** Per box, what its media session says now (any app): the package and whether it's playing. Off boxes are left out. */
+    data class Active(val host: String, val name: String, val pkg: String, val playing: Boolean)
+    private val _active = MutableStateFlow<List<Active>>(emptyList())
+    val active: StateFlow<List<Active>> = _active
+
     private lateinit var app: Context
     private var boxes: List<Pair<String, String>> = emptyList()
     private val links = HashMap<String, PartyLink>()
@@ -91,6 +96,7 @@ object Watching {
     }
 
     private suspend fun look() {
+        val seen = java.util.Collections.synchronizedList(ArrayList<Active>())
         val found = boxes.map { (host, name) ->
             main.async {
                 val link = links.getOrPut(host) { PartyLink(app, host) }
@@ -101,12 +107,14 @@ object Watching {
                 } catch (e: Exception) {
                     null
                 } ?: return@async null
+                if (x.play == Play.Playing || x.play == Play.Paused) seen += Active(host, name, x.pkg, x.play == Play.Playing)
                 if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) return@async null
                 val s = Wire.showing(x) ?: return@async null
                 OnTv(host, name, s, title(s), x.play == Play.Playing, x.positionMs, x.durationMs, x.at)
             }
         }.awaitAll().filterNotNull()
         _state.value = found
+        _active.value = seen.toList()
     }
 
     /** The title Nuvio plays: by the IMDb id in its poster's link, else the best match by name. Remembered. */

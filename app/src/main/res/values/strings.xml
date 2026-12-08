@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nuvio Remote</string>
+    <string name="widget_description">Your TV\'s remote: play, pause, skip, arrows, OK, volume, and what\'s on.</string>
 </resources>

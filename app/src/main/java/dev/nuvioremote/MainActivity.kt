@@ -25,6 +25,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -76,6 +78,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -215,6 +218,13 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var tvs by mutableStateOf(emptyList<TvFinder.Tv>())
     var lookingForTvs by mutableStateOf(true)
     var tvSheet by mutableStateOf(false)
+    /** Switch the remote by itself to the box that's playing. */
+    var followActive by mutableStateOf(prefs.getBoolean("followActive", true))
+        private set
+    fun setFollow(on: Boolean) {
+        followActive = on
+        prefs.edit().putBoolean("followActive", on).apply()
+    }
     /** What this phone sent to the TV; with a Nuvio account, merged into the account's row ([recents]). */
     private var local by mutableStateOf(history.load())
     /** The Nuvio account: sign-in, profile, and its Continue Watching. */
@@ -550,12 +560,24 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val party by Party.view.collectAsState()
     // What the TVs already play in Nuvio: your TV and the party's boxes (TVs this phone was let in on).
     val onTvs by dev.nuvioremote.party.Watching.state.collectAsState()
-    LaunchedEffect(remote.host, remote.tvName, remote.smartTv, party.members) {
+    LaunchedEffect(remote.host, remote.tvName, remote.smartTv, party.members, remote.tvs, remote.followActive) {
         val boxes = buildList {
             if (remote.smartTv == null && remote.host.isNotBlank()) add(remote.host.trim() to remote.tvName.ifBlank { remote.host.trim() })
             for (m in party.members) if (m.kind == Party.Kind.Box) add(m.host to m.name.ifBlank { m.host })
+            // Following the TV that's playing: every box on the Wi-Fi that lets this phone in.
+            if (remote.followActive) for (t in remote.tvs) if (t.ready) add(t.host to t.name)
         }
         dev.nuvioremote.party.Watching.setBoxes(boxes)
+    }
+    // The remote follows the box that's playing: the Shield playing, the onn asleep, the remote goes to the Shield.
+    val active by dev.nuvioremote.party.Watching.active.collectAsState()
+    LaunchedEffect(active, remote.followActive) {
+        if (!remote.followActive || party.active) return@LaunchedEffect
+        val playing = active.filter { it.playing }
+        if (playing.isEmpty() || playing.any { it.host == remote.host.trim() }) return@LaunchedEffect
+        val best = playing.firstOrNull { dev.nuvioremote.sync.Wire.isNuvio(it.pkg) } ?: playing.first()
+        remote.pick(best.host, best.name.ifBlank { best.host }, openPending = false)
+        android.widget.Toast.makeText(context, "Remote on ${best.name.ifBlank { best.host }}: it's playing", android.widget.Toast.LENGTH_SHORT).show()
     }
     // Not those already in the party: it shows them.
     val playingNow = onTvs.filter { on -> !(party.active && party.tvs.any { it.host == on.host }) }
@@ -647,7 +669,18 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             when (last) {
                 "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = { remote.watch = null })
                 "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
+                "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null })
             }
+        }
+
+        // The app's sections, as a floating bar (off on a title's page).
+        AnimatedVisibility(
+            visible = page == null,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding(),
+        ) {
+            NavBar(remote.watch) { remote.watch = it }
         }
 
         // While a party runs (and nothing is being sent): what's on, and how the TVs are doing.
@@ -655,7 +688,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             visible = party.active && send == null,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp)
+                .padding(bottom = if (page == null) 76.dp else 0.dp),
         ) {
             PartyBar(party, onOpen = { remote.partySheet = true })
         }
@@ -664,7 +698,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             visible = send != null,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp)
+                .padding(bottom = if (page == null) 76.dp else 0.dp),
         ) {
             // Keep the last card while it slides away.
             var last by remember { mutableStateOf(send) }
@@ -851,7 +886,6 @@ private fun HomeScreen(
                     if (!remote.account.signedIn) {
                         item { SignInPrompt(onClick = { remote.accountSheet = true }) }
                     }
-                    item { WatchRow(remote) }
                     if (remote.recents.isNotEmpty()) {
                         item {
                             RowHeader("Continue watching") {
@@ -921,6 +955,45 @@ private fun HomeScreen(
                 }
             }
             item { Spacer(Modifier.navigationBarsPadding()); BottomRoom() }
+        }
+    }
+}
+
+/** The sections: Home, Live TV, YouTube and the TV's apps, in a floating glass bar. */
+@Composable
+private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
+    val tabs = listOf(
+        Triple(null as String?, "Home", Icons.Rounded.Home),
+        Triple("live", "Live TV", AppIcons.LiveTv),
+        Triple("tube", "YouTube", AppIcons.Tube),
+        Triple("apps", "Apps", AppIcons.Apps),
+    )
+    Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        shadowElevation = 12.dp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth()
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(32.dp)),
+    ) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((key, label, icon) in tabs) {
+                val on = current == key
+                Box(
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
+                        .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .clickable { onSelect(key) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(icon, label, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                            color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1511,6 +1584,20 @@ private fun TvSheet(remote: Remote) {
                 )
             }
             SmartTvList(remote)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { remote.setFollow(!remote.followActive) }.padding(vertical = 6.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Follow the TV that's playing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "The remote switches by itself to the box playing something (Nuvio, Nuvio Launcher, Notflix first) while the others sleep.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = remote.followActive, onCheckedChange = { remote.setFollow(it) })
+            }
             AnimatedVisibility(visible = manual || (!remote.lookingForTvs && remote.tvs.none { it.ready })) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(

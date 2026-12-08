@@ -34,6 +34,8 @@ import java.net.URLEncoder
  *     speed <pkg> <x>  ok (or: unsupported, before Android 10)
  *     list             list <pkg>,<pkg>,…
  *     ping             pong <elapsedRealtime>
+ *     app <pkg>        app <b|i|-> <system 0|1> <label> <version> <png, base64 or ->   (the app manager: its name, and
+ *                      its TV banner, else its icon, drawn here from its APK)
  *
  * `<pkg>` is `*` for whichever session is playing. The position in `st` is where the player is at the moment of the
  * answer (the session's last position, moved on by the time since it was set), so the phone only needs the round trip.
@@ -83,6 +85,7 @@ object TvAgent {
         when (w.getOrNull(0)) {
             "ping" -> return "pong ${SystemClock.elapsedRealtime()}"
             "list" -> return "list " + sessions().joinToString(",") { packageOf(it) }
+            "app" -> return app(w.getOrNull(1) ?: return "err no package")
             null -> return "err empty"
         }
         val c = find(w.getOrNull(1) ?: "*") ?: return "none"
@@ -156,6 +159,65 @@ object TvAgent {
         } ?: return 0L
         val live = s.state == PlaybackState.STATE_PLAYING || s.state == PlaybackState.STATE_BUFFERING
         return (if (live) 1L shl 60 else 0L) + s.lastPositionUpdateTime.coerceAtLeast(0L)
+    }
+
+    // MARK: Apps
+
+    private val packages: Any by lazy {
+        val binder = Class.forName("android.os.ServiceManager")
+            .getMethod("getService", String::class.java)
+            .invoke(null, "package") as IBinder? ?: error("no package service")
+        Class.forName("android.content.pm.IPackageManager\$Stub")
+            .getMethod("asInterface", IBinder::class.java)
+            .invoke(null, binder) ?: error("no package manager")
+    }
+
+    private fun app(pkg: String): String {
+        val m = packages.javaClass.methods.first { it.name == "getPackageInfo" && it.parameterTypes.size == 3 }
+        val args = m.parameterTypes.mapIndexed { i, t ->
+            when {
+                i == 0 -> pkg
+                t == Long::class.javaPrimitiveType -> 0L
+                else -> 0
+            }
+        }.toTypedArray()
+        val info = try {
+            m.invoke(packages, *args) as android.content.pm.PackageInfo?
+        } catch (e: InvocationTargetException) {
+            throw e.targetException
+        } ?: return "none"
+        val ai = info.applicationInfo ?: return "none"
+        val system = if (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) 1 else 0
+        val res = try {
+            val am = android.content.res.AssetManager::class.java.getDeclaredConstructor().newInstance()
+            android.content.res.AssetManager::class.java.getMethod("addAssetPath", String::class.java).invoke(am, ai.sourceDir)
+            val dm = android.util.DisplayMetrics().apply { setToDefaults(); densityDpi = 320; density = 2f; scaledDensity = 2f }
+            android.content.res.Resources(am, dm, android.content.res.Configuration().apply { setToDefaults() })
+        } catch (_: Throwable) {
+            null
+        }
+        val label = ai.nonLocalizedLabel?.toString()
+            ?: res?.let { r -> if (ai.labelRes != 0) runCatching { r.getText(ai.labelRes).toString() }.getOrNull() else null }
+            ?: pkg
+        var kind = "-"
+        var png = "-"
+        if (res != null) {
+            val banner = if (ai.banner != 0) ai.banner else 0
+            val id = if (banner != 0) banner else ai.icon
+            val d = if (id != 0) runCatching { res.getDrawableForDensity(id, 320, null) }.getOrNull() else null
+            if (d != null) {
+                kind = if (banner != 0) "b" else "i"
+                val (w, h) = if (banner != 0) 240 to 135 else 128 to 128
+                val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                d.setBounds(0, 0, w, h)
+                d.draw(canvas)
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                png = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+            }
+        }
+        return "app $kind $system ${word(label)} ${word(info.versionName.orEmpty())} $png"
     }
 
     // MARK: Sessions

@@ -165,6 +165,8 @@ object Wire {
     val nuvioPackages = listOf(
         // Nuvio Launcher (Br0ck25's Nuvio One: OneTube, Live TV): when a TV has it, it's the one in use (it's Home).
         "com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test",
+        // Notflix (DaoeZ's Netflix-look Nuvio TV): same app inside, own package.
+        "com.notflix.tv",
         "com.nuvio.tv", "com.nuvio.app", "com.nuviodebug.com", "com.nuvio.appdebug",
     )
 
@@ -172,14 +174,24 @@ object Wire {
     val launcherPackages = listOf("com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test")
 
     /** The Nuvio installed on a TV, from its packages (`pm list packages`), or null. */
-    fun nuvioIn(installed: Set<String>): String? = nuvioPackages.firstOrNull { it in installed }
+    fun nuvioIn(installed: Set<String>): String? =
+        nuvioPackages.firstOrNull { it in installed } ?: installed.sorted().firstOrNull(::looksNuvio)
+
+    /** A Nuvio fork not in [nuvioPackages] (they keep "nuvio" or "notflix" in the name). */
+    fun looksNuvio(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return (p.contains("nuvio") || p.contains("notflix")) && !p.contains("remote") && !p.contains("updater") && !p.contains("setup")
+    }
+
+    /** Whether [pkg] is Nuvio or one of its forks. */
+    fun isNuvio(pkg: String): Boolean = pkg in nuvioPackages || looksNuvio(pkg)
 
     /**
      * What Nuvio plays, from its session (null when it isn't Nuvio's, or says nothing): the show or movie's name, and
      * for an episode its "S1:E2 – Name" line; the IMDb id when the poster's link has it (Cinemeta's posters do).
      */
     fun showing(r: Reading): Showing? {
-        if (r.pkg !in nuvioPackages || r.title.isBlank()) return null
+        if (!isNuvio(r.pkg) || r.title.isBlank()) return null
         val ep = Regex("S(\\d+)\\s*:\\s*E(\\d+)(?:\\s*[–—-]\\s*(.+))?").find(r.subtitle)
         return Showing(
             name = r.title.trim(),

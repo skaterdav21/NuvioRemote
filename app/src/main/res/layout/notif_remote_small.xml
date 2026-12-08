@@ -1,55 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The notification, folded: what's on the TV, with rewind, play/pause and fast forward. -->
+<!-- The notification, folded: the remote's main row across the whole width (what's on is in the header), so it
+     works without opening it. Opened adds the arrows, OK and volume. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
-    android:orientation="horizontal">
-
-    <LinearLayout
+    android:orientation="horizontal"
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
+    <FrameLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:layout_marginEnd="8dp"
-        android:orientation="vertical">
-
-        <TextView
-            android:id="@+id/title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />
-
-        <TextView
-            android:id="@+id/subtitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textAppearance="@android:style/TextAppearance.Material.Notification" />
-    </LinearLayout>
-
-    <ImageButton
-        android:id="@+id/rewind"
-        style="@style/NBtn"
-        android:contentDescription="Rewind"
-        android:src="@drawable/ic_n_rewind" />
-
-    <ImageButton
-        android:id="@+id/play"
-        style="@style/NBtn.Play"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:layout_marginStart="6dp"
-        android:layout_marginEnd="6dp"
-        android:padding="11dp"
-        android:contentDescription="Play or pause"
-        android:src="@drawable/ic_n_play" />
-
-    <ImageButton
-        android:id="@+id/forward"
-        style="@style/NBtn"
-        android:contentDescription="Fast forward"
-        android:src="@drawable/ic_n_forward" />
+        android:layout_weight="1">
+        <ImageButton
+            android:id="@+id/back"
+            style="@style/NBtn"
+            android:contentDescription="Back"
+            android:src="@drawable/ic_n_back" />
+    </FrameLayout>
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1">
+        <ImageButton
+            android:id="@+id/rewind"
+            style="@style/NBtn"
+            android:contentDescription="Rewind"
+            android:src="@drawable/ic_n_rewind" />
+    </FrameLayout>
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1">
+        <ImageButton
+            android:id="@+id/play"
+            style="@style/NBtn.Play"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:padding="11dp"
+            android:contentDescription="Play or pause"
+            android:src="@drawable/ic_n_play" />
+    </FrameLayout>
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1">
+        <ImageButton
+            android:id="@+id/forward"
+            style="@style/NBtn"
+            android:contentDescription="Fast forward"
+            android:src="@drawable/ic_n_forward" />
+    </FrameLayout>
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1">
+        <ImageButton
+            android:id="@+id/home"
+            style="@style/NBtn"
+            android:contentDescription="Home"
+            android:src="@drawable/ic_n_home" />
+    </FrameLayout>
 </LinearLayout>

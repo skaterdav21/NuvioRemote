@@ -190,6 +190,9 @@ class PartyLink(context: Context, override val host: String) : TvControl {
         for (id in pending.keys.toList()) pending.remove(id)?.completeExceptionally(IOException("The helper stopped."))
     }
 
+    /** The app manager: an app's name, version and picture, from the helper (see TvAgent's `app`). */
+    suspend fun appInfo(pkg: String): String? = ask("app $pkg", 8_000)
+
     /** A question to the helper; null if it isn't running or doesn't answer in time (twice: it's restarted). */
     private suspend fun ask(command: String, timeoutMs: Long = 3_000): String? {
         val s = helper ?: return null

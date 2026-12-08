@@ -325,6 +325,7 @@ class RemoteService : Service() {
         }
         session.setPlaybackState(state.build())
         getSystemService(NotificationManager::class.java).notify(ID, notification())
+        RemoteWidget.show(this, shownTitle, listOfNotNull(shownLine.ifBlank { null }, shownWhere.ifBlank { null }).joinToString(" · "), shownPlaying, shownArt)
     }
 
     private fun goForeground() {
@@ -352,8 +353,11 @@ class RemoteService : Service() {
             .setSmallIcon(R.drawable.ic_stat_remote)
             .setContentTitle(shownTitle)
             .setContentText(shownLine)
-            .setSubText(shownWhere)
-            .setLargeIcon(shownArt)
+            // The header carries what's on and where (the folded view is all buttons). No large icon: the decorated
+            // view keeps a column free for it, which squeezed the buttons to one side; the art is drawn in instead.
+            .setSubText(listOfNotNull(shownTitle.ifBlank { null }, shownWhere.ifBlank { null }).joinToString(" · "))
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setPriority(Notification.PRIORITY_MAX)
             .setContentIntent(openQuick())
             .setDeleteIntent(dismissed)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -378,7 +382,17 @@ class RemoteService : Service() {
             setOnClickPendingIntent(R.id.play, customIntent(A_PLAY, 91))
             setOnClickPendingIntent(R.id.forward, customIntent(A_AHEAD, 92))
         }
-        val small = RemoteViews(packageName, R.layout.notif_remote_small).apply { common() }
+        val small = RemoteViews(packageName, R.layout.notif_remote_small).apply {
+            setImageViewResource(R.id.play, if (playing) R.drawable.ic_n_pause else R.drawable.ic_n_play)
+            setContentDescription(R.id.play, if (playing) "Pause" else "Play")
+            setImageViewResource(R.id.rewind, R.drawable.ic_n_replay10)
+            setImageViewResource(R.id.forward, if (p != null) R.drawable.ic_n_forward30 else R.drawable.ic_n_forward)
+            setOnClickPendingIntent(R.id.rewind, customIntent(A_BACK, 90))
+            setOnClickPendingIntent(R.id.play, customIntent(A_PLAY, 91))
+            setOnClickPendingIntent(R.id.forward, customIntent(A_AHEAD, 92))
+            setOnClickPendingIntent(R.id.back, press(TvKeys.BACK))
+            setOnClickPendingIntent(R.id.home, press(TvKeys.HOME))
+        }
         val big = RemoteViews(packageName, R.layout.notif_remote_big).apply {
             common()
             shownArt?.let { setImageViewBitmap(R.id.art, it) }
@@ -520,5 +534,13 @@ class RemoteService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, RemoteService::class.java))
         }
+
+        /** For the widget and tiles: one key press on your TV, through the service (party-aware). */
+        fun keyIntent(context: Context, code: Int): Intent =
+            Intent(context, RemoteService::class.java).setAction(ACTION_KEY).putExtra(EXTRA_KEY, code)
+
+        /** For the widget: back 10 s or ahead (30 s in a party), as the notification's own buttons. */
+        fun skipIntent(context: Context, ahead: Boolean): Intent =
+            Intent(context, RemoteService::class.java).setAction(ACTION_CUSTOM).putExtra(EXTRA_ACTION, if (ahead) A_AHEAD else A_BACK)
     }
 }
