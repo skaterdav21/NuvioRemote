@@ -24,6 +24,9 @@ import org.json.JSONObject
  */
 class AccountSync(context: Context, private val scope: CoroutineScope) {
     private val account = NuvioAccount(context)
+
+    /** Nuvio Launcher's synced Live TV setup (see [NuvioAccount.liveTvSetup]). */
+    suspend fun liveTvSetup() = account.liveTvSetup()
     private val prefs = context.getSharedPreferences("account_row", Context.MODE_PRIVATE)
 
     var email by mutableStateOf(account.session?.email)

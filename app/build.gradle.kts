@@ -16,7 +16,7 @@ android {
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "3.16"
+        versionName = "3.17"
     }
 
     // CI writes ci-debug.keystore at the repo root so every build is signed with the same key.
@@ -41,6 +41,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipe's extractor uses java.nio.file and newer java.time below Android 13.
+        isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures {
         compose = true
@@ -67,6 +69,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // Talks ADB to the TV over Wi-Fi, from the phone (the same "am start" you'd run from a computer).
     implementation("dev.mobile:dadb:1.2.10")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 
     testImplementation("junit:junit:4.13.2")
     // org.json is part of Android; plain JVM tests need the real one.

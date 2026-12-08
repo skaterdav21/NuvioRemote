@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
         openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
+        sharedTube(intent)
         setContent {
             AppTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -168,6 +169,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         sharedTitle(intent)?.let { shared = it }
+        sharedTube(intent)
         if (intent.getBooleanExtra(EXTRA_REMOTE, false)) openRemote = true
     }
 
@@ -175,6 +177,15 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_REMOTE = "remote"
         /** Set by the quick panel's Move: play the last thing on the (new) TV when the app comes up. */
         @Volatile var playLastOnOpen = false
+        /** A shared YouTube link, for the YouTube screen. */
+        var pendingTube by mutableStateOf<String?>(null)
+    }
+
+    /** A YouTube link shared to the app opens it in YouTube, ready to play on a TV. */
+    private fun sharedTube(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        dev.nuvioremote.watch.Tube.idIn(text)?.let { pendingTube = "https://youtu.be/$it" }
     }
 
     /** Chrome shares the page's URL as the text and its title as the subject; the IMDb app, both in the text. */
@@ -223,6 +234,9 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     /** Choosing a TV to cast this title to (then its source, in the sources sheet). */
     var castFor by mutableStateOf<PartyPick?>(null)
     var addonsSheet by mutableStateOf(false)
+    /** "live" or "tube": the Live TV or YouTube screen over Home. */
+    var watch by mutableStateOf<String?>(null)
+    var tubeQuery by mutableStateOf("")
     var addons by mutableStateOf(addonStore.load())
 
     /**
@@ -619,6 +633,23 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             else DetailsScreen(remote, party, p, back = { page = null })
         }
 
+        // Live TV and YouTube, over Home, under the party bar.
+        LaunchedEffect(MainActivity.pendingTube) {
+            MainActivity.pendingTube?.let {
+                remote.tubeQuery = it
+                remote.watch = "tube"
+                MainActivity.pendingTube = null
+            }
+        }
+        AnimatedVisibility(visible = remote.watch != null, enter = fadeIn() + slideInVertically { it / 8 }, exit = fadeOut()) {
+            var last by remember { mutableStateOf(remote.watch) }
+            if (remote.watch != null) last = remote.watch
+            when (last) {
+                "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = { remote.watch = null })
+                "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
+            }
+        }
+
         // While a party runs (and nothing is being sent): what's on, and how the TVs are doing.
         AnimatedVisibility(
             visible = party.active && send == null,
@@ -820,6 +851,7 @@ private fun HomeScreen(
                     if (!remote.account.signedIn) {
                         item { SignInPrompt(onClick = { remote.accountSheet = true }) }
                     }
+                    item { WatchRow(remote) }
                     if (remote.recents.isNotEmpty()) {
                         item {
                             RowHeader("Continue watching") {
@@ -889,6 +921,29 @@ private fun HomeScreen(
                 }
             }
             item { Spacer(Modifier.navigationBarsPadding()); BottomRoom() }
+        }
+    }
+}
+
+/** Live TV and YouTube: browse on the phone, play on any TV. */
+@Composable
+private fun WatchRow(remote: Remote) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for ((key, label, icon) in listOf(Triple("live", "Live TV", AppIcons.LiveTv), Triple("tube", "YouTube", AppIcons.Tube))) {
+            Surface(
+                onClick = { remote.watch = key },
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, Modifier.size(20.dp), tint = Color.White)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }

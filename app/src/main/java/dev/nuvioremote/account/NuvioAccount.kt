@@ -125,6 +125,37 @@ class NuvioAccount(context: Context) {
         }
     }
 
+    /**
+     * The Live TV setup Nuvio Launcher (Nuvio One) saves for this account with its Setup Sync: playlists, Xtream
+     * logins, favorites. It's kept by the launcher's own small service, which checks the Nuvio sign-in. Null when
+     * nothing is saved for the account (Setup Sync off on the TV).
+     */
+    suspend fun liveTvSetup(): JSONObject? {
+        suspend fun once(token: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+            val c = URL("$LIVETV_SYNC/v1/setup").openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 10_000
+                c.readTimeout = 30_000
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("apikey", ANON_KEY)
+                c.setRequestProperty("Authorization", "Bearer $token")
+                val code = c.responseCode
+                val stream = if (code in 200..299) c.inputStream else c.errorStream
+                code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+            } finally {
+                c.disconnect()
+            }
+        }
+        var (code, text) = once(token())
+        if (code == 401) once(token(forceRefresh = true)).let { code = it.first; text = it.second }
+        return when (code) {
+            200 -> JSONObject(text).optJSONObject("data")
+            404 -> null
+            401 -> throw SignedOut("Sign in to Nuvio again.")
+            else -> throw HttpError(code, "Nuvio Launcher's sync answered $code.")
+        }
+    }
+
     /** A database function, as the signed-in user. An expired token is refreshed and the call tried once more. */
     private suspend fun rpc(name: String, params: JSONObject): Any? {
         val url = "$REST/rpc/$name"
@@ -238,6 +269,8 @@ class NuvioAccount(context: Context) {
         private const val SERVER = "https://api.nuvio.tv"
         private const val AUTH = "$SERVER/auth/v1"
         private const val REST = "$SERVER/rest/v1"
+        /** Nuvio One's Live TV Setup Sync service (BuildConfig.LIVETV_SYNC_URL in Nuvio Launcher). */
+        private const val LIVETV_SYNC = "https://nuvioone-sync.nuviotv-sync.workers.dev"
 
         /** Nuvio's public client key (the "anon" key every Nuvio app ships; it only identifies the app). */
         private const val ANON_KEY =

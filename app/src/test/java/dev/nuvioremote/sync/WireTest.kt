@@ -97,6 +97,8 @@ class WireTest {
         assertEquals("com.nuvio.tv", Wire.nuvioIn(setOf("com.nuvio.app", "com.nuvio.tv")))
         assertEquals("com.nuviodebug.com", Wire.nuvioIn(setOf("com.nuviodebug.com")))
         assertEquals(null, Wire.nuvioIn(setOf("com.stremio.one")))
+        assertEquals("com.nuvio.tv.launcher", Wire.nuvioIn(setOf("com.nuvio.tv", "com.nuvio.tv.launcher")))
+        assertEquals(4, Wire.nuvioSessionAt("x\n  package=com.nuvio.tv.launcher\n"))
         val dump = "x package=com.nuvio.appdebug\n  y\n  package=com.nuvio.app\n  state=PlaybackState {state=3}"
         assertEquals(dump.indexOf("package=com.nuvio.appdebug"), Wire.nuvioSessionAt(dump))
         val playStore = dump.replace("com.nuvio.appdebug", "com.other")
