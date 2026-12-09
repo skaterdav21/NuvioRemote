@@ -375,6 +375,15 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         TvKeys.press(context, host, code)
     }
 
+    /** Searches [words] in Nuvio on the TV. With no TV picked, the TV sheet instead. */
+    fun searchOnTv(words: String) {
+        if (host.isBlank() || smartTv != null) {
+            if (smartTv == null) tvSheet = true
+            return
+        }
+        TvKeys.search(context, host, words)
+    }
+
     fun changeNotify(on: Boolean) {
         notifyOn = on
         prefs.edit().putBoolean(RemoteService.PREF_NOTIFY, on).apply()

@@ -163,6 +163,8 @@ object Wire {
      * GitHub build's class names (its main screen is com.nuvio.tv.MainActivity in all of them).
      */
     val nuvioPackages = listOf(
+        // Notflix Launcher (Nuvio Launcher + Notflix's look, skaterdav21): when a TV has it, it's Home and in use.
+        "com.nuvio.tv.notflixlauncher", "com.nuvio.tv.notflixlauncher.test",
         // Nuvio Launcher (Br0ck25's Nuvio One: OneTube, Live TV): when a TV has it, it's the one in use (it's Home).
         "com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test",
         // Notflix (DaoeZ's Netflix-look Nuvio TV): same app inside, own package.
@@ -171,7 +173,10 @@ object Wire {
     )
 
     /** Nuvio Launcher's packages: its Live TV opens a channel from a nuvio://livetv link. */
-    val launcherPackages = listOf("com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test")
+    val launcherPackages = listOf(
+        "com.nuvio.tv.notflixlauncher", "com.nuvio.tv.notflixlauncher.test",
+        "com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test",
+    )
 
     /** The Nuvio installed on a TV, from its packages (`pm list packages`), or null. */
     fun nuvioIn(installed: Set<String>): String? =

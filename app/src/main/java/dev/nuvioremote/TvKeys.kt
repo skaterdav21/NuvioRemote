@@ -92,6 +92,28 @@ object TvKeys {
         return s.startsWith("PLAYING") || s == "3" || s.startsWith("BUFFERING") || s == "6"
     }
 
+    /**
+     * Search in Nuvio on the TV (Notflix Launcher, Nuvio Launcher, Notflix or Nuvio, whichever it has): opens its
+     * Search page with [words]. Returns at once; a failure shows like a failed key press.
+     */
+    fun search(context: Context, host: String, words: String) {
+        init(context)
+        val text = words.trim()
+        if (host.isBlank() || text.isEmpty()) return
+        scope.launch {
+            try {
+                val tv = host.trim()
+                val nuvio = Wire.nuvioIn(Wire.parsePackages(shell(tv, "pm list packages nuvio")))
+                    ?: throw IllegalStateException("Nuvio isn't installed on that TV.")
+                val out = shell(tv, TvLink.searchCommand(nuvio, text))
+                if (out.contains("Error")) throw IllegalStateException(out.trim())
+                _error.value = null
+            } catch (e: Exception) {
+                _error.value = e.message ?: "Can't reach the TV."
+            }
+        }
+    }
+
     /** Runs [command] on the TV over the kept connection; reconnects once if it went stale. */
     private suspend fun shell(host: String, command: String): String = lock.withLock {
         try {

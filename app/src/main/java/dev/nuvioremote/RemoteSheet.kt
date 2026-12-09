@@ -30,7 +30,19 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -172,6 +184,8 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                 }
             }
 
+            VoiceSearchRow(remote)
+
             DPad(remote)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -305,6 +319,46 @@ private fun DPad(remote: Remote) {
         RemoteKey({ remote.press(TvKeys.OK) }, Modifier.align(Alignment.Center).size(104.dp), fill = GlowBrush) {
             Text("OK", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
         }
+    }
+}
+
+/**
+ * Search on the TV: speak (the phone's own speech recognition) or type, and Nuvio on the TV opens Search with it.
+ */
+@Composable
+private fun VoiceSearchRow(remote: Remote) {
+    var typing by remember { mutableStateOf(false) }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (result.resultCode == Activity.RESULT_OK && !words.isNullOrBlank()) remote.searchOnTv(words)
+    }
+    val speak = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a movie, show or actor")
+        // No speech recognition on this phone: type instead.
+        if (runCatching { speech.launch(intent) }.isFailure) typing = true
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        PillKey("Voice search", AppIcons.Mic, { speak() }, Modifier.weight(1f))
+        PillKey("Type", Icons.Rounded.Search, { typing = true }, Modifier.weight(1f))
+    }
+    if (typing) {
+        var text by remember { mutableStateOf("") }
+        val send = { remote.searchOnTv(text); typing = false }
+        AlertDialog(
+            onDismissRequest = { typing = false },
+            title = { Text("Search on the TV") },
+            text = {
+                OutlinedTextField(
+                    text, { text = it }, singleLine = true, placeholder = { Text("Movie, show or actor") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { send() }),
+                )
+            },
+            confirmButton = { TextButton(onClick = { send() }, enabled = text.isNotBlank()) { Text("Search") } },
+            dismissButton = { TextButton(onClick = { typing = false }) { Text("Cancel") } },
+        )
     }
 }
 

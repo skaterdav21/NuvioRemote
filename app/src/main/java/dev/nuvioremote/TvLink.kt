@@ -43,6 +43,10 @@ object TvLink {
         if (t.series) append(" --ei season ${t.season} --ei episode ${t.episode}")
     }
 
+    /** Opens Search in the Nuvio installed as [pkg] with [words] searched (Notflix Launcher runs it at once). */
+    fun searchCommand(pkg: String, words: String): String =
+        "am start -n $pkg/$MAIN -f 0x14000000 -a android.intent.action.SEARCH --es query ${q(words)}"
+
     private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     /**
