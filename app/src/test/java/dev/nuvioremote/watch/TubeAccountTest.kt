@@ -12,18 +12,20 @@ class TubeAccountTest {
         overlays.put(JSONObject().put("thumbnailOverlayTimeStatusRenderer", JSONObject().put("text", JSONObject().put("simpleText", "12:34"))))
         val cmd = if (videoId != null) JSONObject().put("watchEndpoint", JSONObject().put("videoId", videoId))
         else JSONObject().put("browseEndpoint", JSONObject().put("browseId", playlist))
-        return JSONObject().put(
-            "tileRenderer",
-            JSONObject()
-                .put("onSelectCommand", cmd)
-                .put("header", JSONObject().put("tileHeaderRenderer", JSONObject()
-                    .put("thumbnail", JSONObject().put("thumbnails", JSONArray().put(JSONObject().put("url", "https://i/x.jpg").put("width", 480))))
-                    .put("thumbnailOverlays", overlays)))
-                .put("metadata", JSONObject().put("tileMetadataRenderer", JSONObject()
-                    .put("title", JSONObject().put("simpleText", title))
-                    .put("lines", JSONArray().put(JSONObject().put("lineRenderer", JSONObject().put("items", JSONArray()
-                        .put(JSONObject().put("lineItemRenderer", JSONObject().put("text", JSONObject().put("runs", JSONArray().put(JSONObject().put("text", "Some Channel"))))))))))))),
+        val thumbs = JSONArray().put(JSONObject().put("url", "https://i/x.jpg").put("width", 480))
+        val header = JSONObject().put(
+            "tileHeaderRenderer",
+            JSONObject().put("thumbnail", JSONObject().put("thumbnails", thumbs)).put("thumbnailOverlays", overlays),
         )
+        val runs = JSONArray().put(JSONObject().put("text", "Some Channel"))
+        val lineItem = JSONObject().put("lineItemRenderer", JSONObject().put("text", JSONObject().put("runs", runs)))
+        val line = JSONObject().put("lineRenderer", JSONObject().put("items", JSONArray().put(lineItem)))
+        val meta = JSONObject().put(
+            "tileMetadataRenderer",
+            JSONObject().put("title", JSONObject().put("simpleText", title)).put("lines", JSONArray().put(line)),
+        )
+        val t = JSONObject().put("onSelectCommand", cmd).put("header", header).put("metadata", meta)
+        return JSONObject().put("tileRenderer", t)
     }
 
     @Test
