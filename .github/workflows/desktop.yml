@@ -34,7 +34,15 @@ jobs:
 
   macos:
     needs: release
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel     # Intel Macs (like a 2019 MacBook Pro)
+            arch: x86_64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +54,7 @@ jobs:
           path: nd
       - name: Fetch the macOS player runtime
         working-directory: nd
-        run: git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/arm64/**" --exclude=""
+        run: git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${{ matrix.arch }}/**" --exclude=""
       - name: Add the receiver
         run: |
           cp -R remote/desktop/src/. nd/composeApp/src/
@@ -57,13 +65,13 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build the DMG (Apple silicon)
+      - name: Build the DMG
         working-directory: nd
         env:
           NUVIO_MACOS_NOTARY_KEYCHAIN_PROFILE: ''
           NUVIO_MACOS_SIGNING_IDENTITY: ''
         run: |
-          ./gradlew :composeApp:packageReleaseDmg -Pnuvio.macos.arch=arm64 \
+          ./gradlew :composeApp:packageReleaseDmg -Pnuvio.macos.arch=${{ matrix.arch }} \
             -Pcompose.desktop.packaging.checkJdkVendor=false --no-configuration-cache --no-daemon --stacktrace
       - name: Publish
         env:
@@ -71,8 +79,9 @@ jobs:
         run: |
           dmg=$(find nd/composeApp/build -name '*.dmg' | head -1)
           test -n "$dmg"
-          cp "$dmg" Nuvio-Desktop-Remote-macOS-arm64.dmg
-          gh release upload desktop-latest Nuvio-Desktop-Remote-macOS-arm64.dmg --clobber -R "${GITHUB_REPOSITORY}"
+          name="Nuvio-Desktop-Remote-macOS-${{ matrix.arch }}.dmg"
+          cp "$dmg" "$name"
+          gh release upload desktop-latest "$name" --clobber -R "${GITHUB_REPOSITORY}"
 
   windows:
     needs: release
