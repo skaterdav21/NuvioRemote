@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -96,6 +98,7 @@ object Look {
     val brush: Brush get() = Brush.linearGradient(glowColors.take(3))
 
     /** Notflix's body face (Inter), at each weight the app uses. */
+    @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
     val Inter = FontFamily(
         listOf(400, 500, 600, 700, 800, 900).map { w ->
             Font(R.font.inter_variable, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
@@ -139,7 +142,7 @@ fun LookPicker(context: Context) {
                             .clickable { Look.set(context, accent = a) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (on) Icon(androidx.compose.material.icons.Icons.Rounded.Check, a.label, Modifier.size(20.dp), tint = Color.White)
+                        if (on) Icon(Icons.Rounded.Check, a.label, Modifier.size(20.dp), tint = Color.White)
                     }
                 }
             }
