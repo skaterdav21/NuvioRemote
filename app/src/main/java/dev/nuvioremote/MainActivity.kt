@@ -159,6 +159,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Look.init(this)
         openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
+        intent?.getStringExtra(EXTRA_SECTION)?.let { if (it == "remote") openRemote = true else pendingSection = it }
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
         sharedTube(intent)
@@ -176,10 +177,27 @@ class MainActivity : ComponentActivity() {
         sharedTitle(intent)?.let { shared = it }
         sharedTube(intent)
         if (intent.getBooleanExtra(EXTRA_REMOTE, false)) openRemote = true
+        intent.getStringExtra(EXTRA_SECTION)?.let { if (it == "remote") openRemote = true else pendingSection = it }
+    }
+
+    /** While the remote is open, the phone's volume buttons turn the TV's volume (like a real remote). */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        val keys = remoteKeys
+        if (keys != null && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && keys(code)) return true
+            if (event.action == android.view.KeyEvent.ACTION_UP) return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     companion object {
         const val EXTRA_REMOTE = "remote"
+        /** App shortcuts: "live", "tube" or "apps" opens that section. */
+        const val EXTRA_SECTION = "section"
+        var pendingSection by mutableStateOf<String?>(null)
+        /** Set while the remote is open: sends a key to the TV, true when taken. */
+        @Volatile var remoteKeys: ((Int) -> Boolean)? = null
         /** Set by the quick panel's Move: play the last thing on the (new) TV when the app comes up. */
         @Volatile var playLastOnOpen = false
         /** A shared YouTube link, for the YouTube screen. */
@@ -716,6 +734,12 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         }
 
         // Live TV and YouTube, over Home, under the party bar.
+        LaunchedEffect(MainActivity.pendingSection) {
+            MainActivity.pendingSection?.let {
+                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps") }
+                MainActivity.pendingSection = null
+            }
+        }
         LaunchedEffect(MainActivity.pendingTube) {
             MainActivity.pendingTube?.let {
                 remote.tubeQuery = it

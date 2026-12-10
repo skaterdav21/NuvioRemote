@@ -2,4 +2,12 @@
 <resources>
     <string name="app_name">Nuvio Remote</string>
     <string name="widget_description">Your TV\'s remote: play, pause, skip, arrows, OK, volume, and what\'s on.</string>
+    <string name="sc_remote">Remote</string>
+    <string name="sc_remote_long">Remote</string>
+    <string name="sc_live">Live TV</string>
+    <string name="sc_live_long">Live TV</string>
+    <string name="sc_tube">YouTube</string>
+    <string name="sc_tube_long">YouTube</string>
+    <string name="sc_apps">Apps</string>
+    <string name="sc_apps_long">TV apps</string>
 </resources>

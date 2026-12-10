@@ -107,6 +107,12 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
     val error by TvKeys.error.collectAsState()
     // Opening the remote brings its notification back, even after it was swiped away.
     androidx.compose.runtime.LaunchedEffect(Unit) { remote.showNotification(force = true) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        MainActivity.remoteKeys = { code ->
+            if (remote.host.isNotBlank() && remote.smartTv == null) { remote.press(code); true } else false
+        }
+        onDispose { MainActivity.remoteKeys = null }
+    }
     ModalBottomSheet(
         onDismissRequest = { remote.remoteSheet = false },
         sheetState = state,

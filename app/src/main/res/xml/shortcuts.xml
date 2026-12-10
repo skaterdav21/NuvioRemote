@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon: straight to the remote, Live TV, YouTube or the TV's apps. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="remote" android:enabled="true" android:icon="@drawable/ic_stat_remote"
+        android:shortcutShortLabel="@string/sc_remote" android:shortcutLongLabel="@string/sc_remote_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.dave.nuvioremote"
+            android:targetClass="dev.nuvioremote.MainActivity">
+            <extra android:name="section" android:value="remote" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="live" android:enabled="true" android:icon="@drawable/ic_n_tv"
+        android:shortcutShortLabel="@string/sc_live" android:shortcutLongLabel="@string/sc_live_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.dave.nuvioremote"
+            android:targetClass="dev.nuvioremote.MainActivity">
+            <extra android:name="section" android:value="live" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="tube" android:enabled="true" android:icon="@drawable/ic_n_play"
+        android:shortcutShortLabel="@string/sc_tube" android:shortcutLongLabel="@string/sc_tube_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.dave.nuvioremote"
+            android:targetClass="dev.nuvioremote.MainActivity">
+            <extra android:name="section" android:value="tube" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="apps" android:enabled="true" android:icon="@drawable/ic_n_home"
+        android:shortcutShortLabel="@string/sc_apps" android:shortcutLongLabel="@string/sc_apps_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.dave.nuvioremote"
+            android:targetClass="dev.nuvioremote.MainActivity">
+            <extra android:name="section" android:value="apps" />
+        </intent>
+    </shortcut>
+</shortcuts>
