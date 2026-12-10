@@ -16,7 +16,7 @@ permissions:
 
 env:
   UPSTREAM: NuvioMedia/NuvioDesktop
-  UPSTREAM_REF: 3bc13a5279f2f37d9cb918e9a6b5ba0ff4e2ba44
+  UPSTREAM_REF: 0.1.42-alpha
   NUVIO_SUPABASE_URL: https://api.nuvio.tv
   NUVIO_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI
 
