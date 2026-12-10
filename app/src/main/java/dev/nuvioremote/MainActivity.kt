@@ -609,6 +609,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val remote = remember { Remote(context, scope) }
     LaunchedEffect(resumes) {
         remote.reloadTv()       // the quick panel may have picked another TV
+        launch { dev.nuvioremote.watch.Computers.search(context) }
         if (MainActivity.playLastOnOpen) {
             MainActivity.playLastOnOpen = false
             remote.playLast()
@@ -935,6 +936,8 @@ private fun HomeScreen(
                     items(playingNow, key = { "on:" + it.host }) { on ->
                         PlayingNowCard(remote, on, party, open = { on.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
+                    // Nuvio Desktop on a Mac or PC (with the remote's receiver): its remote and Watch Together.
+                    item(key = "computers") { dev.nuvioremote.watch.ComputersCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     item {
                         val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
                             val m = rows["Popular movies"].orEmpty().filter { it.background != null }.take(4)
@@ -1481,6 +1484,25 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(AppIcons.Tv, "Show its page on the TV", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                // On a computer with Nuvio Desktop: its page there.
+                dev.nuvioremote.watch.Computers.found.firstOrNull()?.let { pc ->
+                    val ctx = LocalContext.current
+                    val sc = rememberCoroutineScope()
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                val type = if (item.series) "series" else "movie"
+                                sc.launch {
+                                    val ok = runCatching { dev.nuvioremote.watch.Computers.open(pc, "nuvio://meta?type=$type&id=${android.net.Uri.encode(item.id)}") }.isSuccess
+                                    android.widget.Toast.makeText(ctx, if (ok) "Opened on ${pc.name}" else "Couldn't reach ${pc.name}", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(AppIcons.Apps, "Show its page on ${pc.name}", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
