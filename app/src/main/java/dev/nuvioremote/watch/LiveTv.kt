@@ -198,10 +198,14 @@ object LiveTv {
     private val vod = Regex("""/(movie|movies|series|vod)/""", RegexOption.IGNORE_CASE)
 
     /** An M3U playlist: #EXTINF lines with their attributes, #EXTVLCOPT headers, then the link. */
-    private fun m3u(pl: Playlist): List<Channel> {
+    private fun m3u(pl: Playlist): List<Channel> =
+        open(pl.url, pl.userAgent).bufferedReader().useLines { parseM3u(it, pl) }
+
+    /** Reads an M3U's lines into channels, keyed like Nuvio Launcher (see [LiveTv]); film and series links skipped. */
+    internal fun parseM3u(lines: Sequence<String>, pl: Playlist): List<Channel> {
         val out = ArrayList<Channel>()
         val used = HashSet<String>()
-        open(pl.url, pl.userAgent).bufferedReader().useLines { lines ->
+        run {
             var info: Map<String, String>? = null
             var name = ""
             val headers = HashMap<String, String>()

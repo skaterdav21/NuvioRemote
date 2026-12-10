@@ -33,6 +33,8 @@ object Computers {
         private set
 
     private lateinit var app: Context
+    /** When the whole Wi-Fi was last swept (elapsedRealtime); known computers are checked every time. */
+    private var lastSweep = 0L
 
     fun init(context: Context) {
         if (::app.isInitialized) return
@@ -51,11 +53,17 @@ object Computers {
         searching = true
         try {
             val base = wifiBase() ?: return found.toList()
-            val gate = Semaphore(48)
-            val hits = coroutineScope {
-                (1..254).map { i ->
-                    async(Dispatchers.IO) { gate.withPermit { probe("$base.$i") } }
-                }.awaitAll().filterNotNull()
+            val now = android.os.SystemClock.elapsedRealtime()
+            // The ones known answer quickly; the whole network is swept at most every 10 minutes (it's 254 calls).
+            val known = coroutineScope { found.toList().map { c -> async(Dispatchers.IO) { probe(c.host) } }.awaitAll().filterNotNull() }
+            val hits = if (known.isNotEmpty() && now - lastSweep < 10 * 60_000L) known else {
+                lastSweep = now
+                val gate = Semaphore(48)
+                coroutineScope {
+                    (1..254).map { i ->
+                        async(Dispatchers.IO) { gate.withPermit { probe("$base.$i") } }
+                    }.awaitAll().filterNotNull()
+                }
             }
             withContext(Dispatchers.Main) {
                 found.clear()

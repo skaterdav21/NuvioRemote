@@ -224,7 +224,7 @@ object TubeAccount {
         return cur
     }
 
-    private fun shelves(root: JSONObject): List<Shelf> {
+    internal fun shelves(root: JSONObject): List<Shelf> {
         val out = ArrayList<Shelf>()
         fun walk(o: Any?, inShelf: Boolean) {
             when (o) {
