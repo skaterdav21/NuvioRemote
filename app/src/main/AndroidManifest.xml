@@ -78,6 +78,16 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/files" />
         </provider>
+        <!-- Device controls (Samsung's Device control button): each box's power and play/pause. -->
+        <service
+            android:name=".TvControls"
+            android:exported="true"
+            android:label="Nuvio Remote"
+            android:permission="android.permission.BIND_CONTROLS">
+            <intent-filter>
+                <action android:name="android.service.controls.ControlsProviderService" />
+            </intent-filter>
+        </service>
         <!-- The sleep timer: puts the TV box to sleep when it's up. -->
         <receiver android:name=".SleepReceiver" android:exported="false" />
         <!-- The remote widget: home screen, and the lock screen where Android allows widgets there. -->

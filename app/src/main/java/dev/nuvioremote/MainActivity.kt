@@ -335,6 +335,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         else announced.filter { it.host != a.host } + a
         tvs = found.sortedBy { !it.ready }
         Party.seen(tvs)
+        TvControls.remember(context, tvs.filter { it.ready }.map { it.host to it.name })
         val same = tvs.firstOrNull { it.ready && it.name == tvName && tvName.isNotBlank() }
         when {
             same != null -> host = same.host
