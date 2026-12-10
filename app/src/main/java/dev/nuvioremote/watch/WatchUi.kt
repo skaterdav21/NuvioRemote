@@ -516,6 +516,9 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
     var shelf by rememberSaveable { mutableStateOf<String?>(null) }
     val chosen = shelf?.takeIf { it in labels } ?: labels.first()
     var rows by remember { mutableStateOf<List<TubeAccount.Shelf>?>(null) }
+    /** The next part of the page shown (history, a playlist, a feed), when there's more. */
+    var moreToken by remember { mutableStateOf<String?>(null) }
+    var loadingMore by remember { mutableStateOf(false) }
     /** A playlist opened from Playlists: its id and title. */
     var list by remember { mutableStateOf<Pair<String, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -534,14 +537,15 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
         if (q.isNotEmpty()) delay(450)
         busy = true
         problem = null
+        moreToken = null
         rows = runCatching {
             val open = list
+            val browse = open?.first ?: TubeAccount.pages.firstOrNull { it.second == chosen }?.first
             when {
                 q.isNotEmpty() -> listOf(TubeAccount.Shelf("", Tube.search(q), emptyList()))
-                open != null -> TubeAccount.page(open.first)
-                chosen == CONTINUE -> listOf(TubeAccount.Shelf("", TubeAccount.continueWatching(), emptyList()))
-                else -> TubeAccount.pages.firstOrNull { it.second == chosen }?.let { TubeAccount.page(it.first) }
-                    ?: listOf(TubeAccount.Shelf("", Tube.shelfOrSearch(chosen), emptyList()))
+                chosen == CONTINUE && open == null -> listOf(TubeAccount.Shelf("", TubeAccount.continueWatching(), emptyList()))
+                browse != null -> TubeAccount.pageWithMore(browse).let { (shelves, token) -> moreToken = token; shelves }
+                else -> listOf(TubeAccount.Shelf("", Tube.shelfOrSearch(chosen), emptyList()))
             }
         }.map { shelves -> shelves.map { sh -> sh.copy(videos = sh.videos.distinctBy { it.id }, playlists = sh.playlists.distinctBy { it.id }) } }
             .onFailure { problem = "YouTube didn't answer: ${it.message ?: it.javaClass.simpleName}" }.getOrNull() ?: rows
@@ -613,6 +617,31 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
                                 }
                             }
                             items(sh.videos, key = { "v$si" + it.id }) { v -> VideoCard(v) { picking = v } }
+                        }
+                        moreToken?.let { token ->
+                            item(key = "more") {
+                                TextButton(
+                                    enabled = !loadingMore,
+                                    onClick = {
+                                        loadingMore = true
+                                        scope.launch {
+                                            runCatching { TubeAccount.more(token) }.onSuccess { (more, next) ->
+                                                // Added to the last row, without repeats (keys must stay unique).
+                                                val cur = rows.orEmpty()
+                                                val seenV = cur.flatMap { it.videos }.map { it.id }.toSet()
+                                                val seenP = cur.flatMap { it.playlists }.map { it.id }.toSet()
+                                                val v = more.flatMap { it.videos }.filter { it.id !in seenV }.distinctBy { it.id }
+                                                val p = more.flatMap { it.playlists }.filter { it.id !in seenP }.distinctBy { it.id }
+                                                rows = if (cur.isEmpty()) listOf(TubeAccount.Shelf("", v, p))
+                                                else cur.dropLast(1) + cur.last().let { it.copy(videos = it.videos + v, playlists = it.playlists + p) }
+                                                moreToken = next.takeIf { it != token && (v.isNotEmpty() || p.isNotEmpty()) }
+                                            }.onFailure { problem = "Couldn't load more: ${it.message}" }
+                                            loadingMore = false
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(if (loadingMore) "Loading…" else "Load more") }
+                            }
                         }
                     }
                 }

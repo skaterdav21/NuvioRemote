@@ -163,10 +163,33 @@ object TubeAccount {
     // MARK: Pages
 
     /** A library page (see [pages]) or a playlist ("VL…"), as rows. */
-    suspend fun page(browseId: String): List<Shelf> = withContext(Dispatchers.IO) {
+    suspend fun page(browseId: String): List<Shelf> = pageWithMore(browseId).first
+
+    /** A page and the token for its next part (long histories, playlists and feeds come in parts). */
+    suspend fun pageWithMore(browseId: String): Pair<List<Shelf>, String?> = withContext(Dispatchers.IO) {
         if (name == null) runCatching { loadName() }
         val o = innertube("browse", JSONObject().put("browseId", browseId))
-        shelves(o)
+        shelves(o) to next(o)
+    }
+
+    /** The next part of a page, from [pageWithMore]'s token. */
+    suspend fun more(token: String): Pair<List<Shelf>, String?> = withContext(Dispatchers.IO) {
+        val o = innertube("browse", JSONObject().put("continuation", token))
+        shelves(o) to next(o)
+    }
+
+    /** The continuation token in a TV page: nextContinuationData, or a continuation command's token. */
+    internal fun next(o: Any?): String? {
+        when (o) {
+            is JSONObject -> {
+                o.optJSONObject("nextContinuationData")
+                    ?.optString("continuation")?.takeIf { it.isNotBlank() }?.let { return it }
+                o.optJSONObject("continuationCommand")?.optString("token")?.takeIf { it.isNotBlank() }?.let { return it }
+                for (k in o.keys()) next(o.get(k))?.let { return it }
+            }
+            is JSONArray -> for (i in 0 until o.length()) next(o.get(i))?.let { return it }
+        }
+        return null
     }
 
     /** "Continue watching": started, unfinished videos from your history. */
