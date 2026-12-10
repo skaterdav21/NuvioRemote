@@ -73,6 +73,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -188,8 +191,20 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
 
             VoiceSearchRow(remote)
             NuvioLinksRow(remote)
+            ExtrasRow(remote)
 
-            DPad(remote)
+            // Buttons or a touchpad (swipe to move, tap for OK), as you like it.
+            val ctx = LocalContext.current
+            var pad by remember { mutableStateOf(ctx.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE).getBoolean("touchpad", false)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((on, label) in listOf(false to "Buttons", true to "Touchpad")) {
+                    FilterChip(
+                        selected = pad == on, shape = CircleShape, label = { Text(label) },
+                        onClick = { pad = on; ctx.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE).edit().putBoolean("touchpad", on).apply() },
+                    )
+                }
+            }
+            if (pad) Touchpad(remote) else DPad(remote)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 PillKey("Back", Icons.AutoMirrored.Rounded.ArrowBack, { remote.press(TvKeys.BACK) }, Modifier.weight(1f))
@@ -329,6 +344,150 @@ private fun DPad(remote: Remote) {
         RemoteKey({ remote.press(TvKeys.OK) }, Modifier.align(Alignment.Center).size(104.dp), fill = GlowBrush) {
             Text("OK", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
         }
+    }
+}
+
+/** Swipe to move (one step per swipe distance, held drags keep going), tap for OK, long-press for Back. */
+@Composable
+private fun Touchpad(remote: Remote) {
+    val haptics = LocalHapticFeedback.current
+    val step = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+    Box(
+        Modifier.size(268.dp).clip(RoundedCornerShape(40.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .glowBorder(40.dp, active = false, idleAlpha = 0.45f)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { haptics.performHapticFeedback(HapticFeedbackType.ContextClick); remote.press(TvKeys.OK) },
+                    onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); remote.press(TvKeys.BACK) },
+                )
+            }
+            .pointerInput(Unit) {
+                var dx = 0f
+                var dy = 0f
+                detectDragGestures(onDragStart = { dx = 0f; dy = 0f }) { change, drag ->
+                    change.consume()
+                    dx += drag.x
+                    dy += drag.y
+                    while (kotlin.math.abs(dx) >= step || kotlin.math.abs(dy) >= step) {
+                        if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                            remote.press(if (dx > 0) TvKeys.RIGHT else TvKeys.LEFT)
+                            dx -= if (dx > 0) step else -step
+                        } else {
+                            remote.press(if (dy > 0) TvKeys.DOWN else TvKeys.UP)
+                            dy -= if (dy > 0) step else -step
+                        }
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "Swipe to move\nTap for OK · hold for Back",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+/** Typing on the TV, a sleep timer, and a picture of the TV's screen. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ExtrasRow(remote: Remote) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var dialog by remember { mutableStateOf<String?>(null) }   // "keyboard", "sleep", "shot"
+    var shot by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var shotBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var sleepAt by remember { mutableStateOf(SleepTimer.endsAt(context)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        PillKey("Keyboard", AppIcons.Keyboard, { dialog = "keyboard" }, Modifier.weight(1f))
+        PillKey(sleepAt?.let { "Sleep " + ((it - System.currentTimeMillis()) / 60_000 + 1) + "m" } ?: "Sleep", AppIcons.Moon, { dialog = "sleep" }, Modifier.weight(1f))
+        PillKey("Screen", AppIcons.Screen, {
+            dialog = "shot"
+            shot = null
+            scope.launch {
+                val bytes = TvKeys.screenshot(context, remote.host)
+                shotBytes = bytes
+                shot = bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                if (bytes == null) { dialog = null; android.widget.Toast.makeText(context, "Couldn't take a picture of the TV's screen.", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }, Modifier.weight(1f))
+    }
+    when (dialog) {
+        "keyboard" -> {
+            var text by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("Type on the TV") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Goes into whatever field is selected on the TV.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedTextField(
+                            text, { text = it }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { TvKeys.type(context, remote.host, text); text = "" }),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { remote.press(android.view.KeyEvent.KEYCODE_DEL) }) { Text("Delete") }
+                            TextButton(onClick = { remote.press(android.view.KeyEvent.KEYCODE_ENTER) }) { Text("Enter") }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { TvKeys.type(context, remote.host, text); text = "" }, enabled = text.isNotEmpty()) { Text("Send") } },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text("Done") } },
+            )
+        }
+        "sleep" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("Sleep timer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        sleepAt?.let { "The TV sleeps in about ${(it - System.currentTimeMillis()) / 60_000 + 1} minutes." }
+                            ?: "Pauses and puts your TV box to sleep after:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (m in listOf(15, 30, 45, 60, 90, 120)) {
+                            FilterChip(selected = false, shape = CircleShape, label = { Text(if (m < 60) "$m min" else "${m / 60}${if (m % 60 != 0) ".5" else ""} h") }, onClick = {
+                                SleepTimer.set(context, remote.host, m)
+                                sleepAt = SleepTimer.endsAt(context)
+                                dialog = null
+                            })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (sleepAt != null) TextButton(onClick = { SleepTimer.cancel(context); sleepAt = null; dialog = null }) { Text("Turn off timer") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Close") } },
+        )
+        "shot" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("The TV's screen") },
+            text = {
+                val img = shot
+                if (img == null) Text("Taking a picture…")
+                else androidx.compose.foundation.Image(img, "The TV's screen", Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)))
+            },
+            confirmButton = {
+                TextButton(enabled = shotBytes != null, onClick = {
+                    shotBytes?.let { bytes ->
+                        val f = java.io.File(context.cacheDir, "tv-screen.png").apply { writeBytes(bytes) }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", f)
+                        context.startActivity(
+                            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the TV's screen")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }) { Text("Share") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Close") } },
+        )
     }
 }
 

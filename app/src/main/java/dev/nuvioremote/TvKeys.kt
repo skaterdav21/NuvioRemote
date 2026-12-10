@@ -138,6 +138,37 @@ object TvKeys {
         }
     }
 
+    /**
+     * Types [text] into what has focus on the TV (a search box, a sign-in field), as its keyboard would. `input text`
+     * takes no spaces or shell characters as-is: spaces become %s and the rest is quoted.
+     */
+    fun type(context: Context, host: String, text: String) {
+        init(context)
+        if (host.isBlank() || text.isEmpty()) return
+        scope.launch {
+            try {
+                for (chunk in text.chunked(40)) {
+                    val arg = chunk.replace("%", "\\%").replace(" ", "%s")
+                    shell(host.trim(), "input text " + "'" + arg.replace("'", "'\\''") + "'")
+                }
+                _error.value = null
+            } catch (e: Exception) {
+                _error.value = e.message ?: "Can't reach the TV."
+            }
+        }
+    }
+
+    /** What's on the TV's screen now, as a PNG (null when it can't be taken, e.g. a DRM-protected player). */
+    suspend fun screenshot(context: Context, host: String): ByteArray? {
+        init(context)
+        if (host.isBlank()) return null
+        return runCatching {
+            val b64 = shell(host.trim(), "screencap -p | base64 -w 0 2>/dev/null || screencap -p | base64")
+                .filter { !it.isWhitespace() }
+            android.util.Base64.decode(b64, android.util.Base64.DEFAULT).takeIf { it.size > 1000 }
+        }.getOrNull()
+    }
+
     /** Runs [command] on the TV over the kept connection; reconnects once if it went stale. */
     private suspend fun shell(host: String, command: String): String = lock.withLock {
         try {
