@@ -36,6 +36,8 @@ object Tube {
         val live: Boolean,
         val views: Long,
         val ago: String?,
+        /** How much of it you watched (your YouTube history), 0 to 1. */
+        val progress: Float = 0f,
     )
 
     data class Shelf(val id: String, val label: String)

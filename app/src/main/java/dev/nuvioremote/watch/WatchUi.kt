@@ -466,30 +466,53 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
 
 // MARK: YouTube
 
+private const val CONTINUE = "Continue"
+
+/**
+ * YouTube: with your account, Continue watching (your history's unfinished videos), Home, History, Watch later,
+ * Playlists (opened right here), Subscriptions and Liked; without it, search and YouTube's public shelves.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
-    BackHandler(onBack = back)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { TubeAccount.init(context) }
+    val signedIn = TubeAccount.signedIn
     var query by rememberSaveable(initial) { mutableStateOf(initial) }
-    var shelf by rememberSaveable { mutableStateOf(Tube.shelves.first().label) }
-    var videos by remember { mutableStateOf<List<Tube.Video>?>(null) }
+    val labels = (if (signedIn) listOf(CONTINUE) + TubeAccount.pages.map { it.second } else emptyList()) + Tube.shelves.map { it.label }
+    var shelf by rememberSaveable { mutableStateOf<String?>(null) }
+    val chosen = shelf?.takeIf { it in labels } ?: labels.first()
+    var rows by remember { mutableStateOf<List<TubeAccount.Shelf>?>(null) }
+    /** A playlist opened from Playlists: its id and title. */
+    var list by remember { mutableStateOf<Pair<String, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
     var picking by remember { mutableStateOf<Tube.Video?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    var signingIn by remember { mutableStateOf(false) }
+    var accountMenu by remember { mutableStateOf(false) }
     val pasted = Tube.idIn(query)
+    BackHandler { if (list != null) list = null else if (query.isNotEmpty()) query = "" else back() }
 
-    LaunchedEffect(query, shelf, reload) {
+    LaunchedEffect(query, chosen, list, reload, signedIn) {
         val q = query.trim()
         if (pasted != null) return@LaunchedEffect
         if (q.isNotEmpty()) delay(450)
         busy = true
         problem = null
-        videos = runCatching {
-            if (q.isNotEmpty()) Tube.search(q) else Tube.shelfOrSearch(shelf)
-        }.onFailure { problem = "YouTube didn't answer: ${it.message ?: it.javaClass.simpleName}" }.getOrNull() ?: videos
+        rows = runCatching {
+            val open = list
+            when {
+                q.isNotEmpty() -> listOf(TubeAccount.Shelf("", Tube.search(q), emptyList()))
+                open != null -> TubeAccount.page(open.first)
+                chosen == CONTINUE -> listOf(TubeAccount.Shelf("", TubeAccount.continueWatching(), emptyList()))
+                else -> TubeAccount.pages.firstOrNull { it.second == chosen }?.let { TubeAccount.page(it.first) }
+                    ?: listOf(TubeAccount.Shelf("", Tube.shelfOrSearch(chosen), emptyList()))
+            }
+        }.map { shelves -> shelves.map { sh -> sh.copy(videos = sh.videos.distinctBy { it.id }, playlists = sh.playlists.distinctBy { it.id }) } }
+            .onFailure { problem = "YouTube didn't answer: ${it.message ?: it.javaClass.simpleName}" }.getOrNull() ?: rows
         busy = false
     }
     LaunchedEffect(note) { if (note != null) { delay(4_000); note = null } }
@@ -497,26 +520,76 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                TopBar("YouTube", back, busy, onRefresh = { reload++ })
-                Field(query, { query = it }, "Search YouTube or paste a link")
-                if (query.isBlank()) Chips(Tube.shelves.map { it.label }, shelf) { shelf = it }
+                Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (list != null) list = null else back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                    Text(list?.second ?: "YouTube", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (busy) LoadingIndicator(Modifier.size(28.dp))
+                    Box {
+                        if (signedIn) {
+                            TextButton(onClick = { accountMenu = true }) { Text(TubeAccount.name ?: "Account", maxLines = 1) }
+                            androidx.compose.material3.DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Reload") }, onClick = { accountMenu = false; reload++ })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Sign out of YouTube") }, onClick = { accountMenu = false; TubeAccount.signOut(); shelf = null })
+                            }
+                        } else TextButton(onClick = { signingIn = true }) { Text("Sign in", fontWeight = FontWeight.Bold) }
+                    }
+                }
+                if (list == null) {
+                    Field(query, { query = it }, "Search YouTube or paste a link")
+                    if (query.isBlank()) Chips(labels, chosen) { shelf = it }
+                }
                 LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (!signedIn && list == null && query.isBlank()) item {
+                        Surface(onClick = { signingIn = true }, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(AppIcons.Tube, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Sign in to YouTube", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Your history, Continue watching, Watch later, playlists and subscriptions here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                                }
+                            }
+                        }
+                    }
                     if (pasted != null) item {
                         val v = Tube.Video(pasted, "https://www.youtube.com/watch?v=$pasted", "YouTube video $pasted", "", "https://i.ytimg.com/vi/$pasted/hqdefault.jpg", 0, false, -1, null)
                         VideoCard(v) { picking = v }
                     }
                     problem?.let { p -> item { Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) } }
                     if (pasted == null) {
-                        val list = videos
-                        if (list == null && busy) item { Empty("Loading…") }
-                        else if (list != null && list.isEmpty()) item { Empty("Nothing here.") }
-                        items(list.orEmpty(), key = { it.id }) { v -> VideoCard(v) { picking = v } }
+                        val all = rows
+                        if (all == null && busy) item { Empty("Loading…") }
+                        else if (all != null && all.all { it.videos.isEmpty() && it.playlists.isEmpty() }) item {
+                            Empty(if (chosen == CONTINUE && query.isBlank() && list == null) "Nothing half-watched in your history." else "Nothing here.")
+                        }
+                        all.orEmpty().forEachIndexed { si, sh ->
+                            if (sh.title.isNotBlank() && (sh.videos.isNotEmpty() || sh.playlists.isNotEmpty())) item(key = "t$si") {
+                                Text(sh.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                            }
+                            if (sh.playlists.isNotEmpty()) items(sh.playlists, key = { "p$si" + it.id }) { pl ->
+                                Surface(onClick = { list = pl.id to pl.title }, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
+                                            if (pl.thumb != null) AsyncImage(pl.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(pl.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            if (pl.line.isNotBlank()) Text(pl.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                            items(sh.videos, key = { "v$si" + it.id }) { v -> VideoCard(v) { picking = v } }
+                        }
                     }
                 }
             }
-            Note(note, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
+            Note(note, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp, start = 16.dp, end = 16.dp))
         }
     }
+
+    if (signingIn) TubeSignIn { signingIn = false; reload++ }
 
     picking?.let { v ->
         SendToSheet(
@@ -533,8 +606,58 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
     }
 }
 
+/** Signing in like a TV: a code to enter at youtube.com/activate (opened here, the code copied), then it's done. */
+@Composable
+private fun TubeSignIn(done: () -> Unit) {
+    val context = LocalContext.current
+    var code by remember { mutableStateOf<TubeAccount.Code?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        try {
+            val c = TubeAccount.startSignIn()
+            code = c
+            while (System.currentTimeMillis() < c.expiresAt) {
+                delay(c.intervalMs)
+                if (TubeAccount.poll(c)) return@LaunchedEffect done()
+            }
+            problem = "The code expired. Try again."
+        } catch (e: Exception) {
+            problem = "Couldn't sign in: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = done,
+        title = { Text("Sign in to YouTube") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val c = code
+                when {
+                    problem != null -> Text(problem!!, color = MaterialTheme.colorScheme.error)
+                    c == null -> Text("Getting a code…")
+                    else -> {
+                        Text("Open ${c.url.removePrefix("https://").removePrefix("www.")}, sign in with your Google account and enter:", style = MaterialTheme.typography.bodyMedium)
+                        Text(c.userCode, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text("This page waits and finishes by itself.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val c = code
+            if (c != null && problem == null) TextButton(onClick = {
+                val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                clip?.setPrimaryClip(android.content.ClipData.newPlainText("YouTube code", c.userCode))
+                runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(c.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }) { Text("Copy code and open") }
+        },
+        dismissButton = { TextButton(onClick = done) { Text("Close") } },
+    )
+}
+
 /** The shelf by its label (search when the label isn't a shelf). */
-private suspend fun Tube.shelfOrSearch(label: String): List<Tube.Video> =
+suspend fun Tube.shelfOrSearch(label: String): List<Tube.Video> =
     shelves.firstOrNull { it.label == label }?.let { shelf(it.id) } ?: search(label)
 
 @Composable
@@ -550,6 +673,12 @@ private fun VideoCard(v: Tube.Video, onClick: () -> Unit) {
                         color = if (v.live) Color(0xFFE53935) else Color.Black.copy(alpha = 0.75f),
                         modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
                     ) { Text(badge, color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) }
+                }
+                if (v.progress > 0f) {
+                    // How far you got, like YouTube's red line.
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.3f))) {
+                        Box(Modifier.fillMaxWidth(v.progress.coerceIn(0f, 1f)).height(4.dp).background(MaterialTheme.colorScheme.primary))
+                    }
                 }
             }
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
