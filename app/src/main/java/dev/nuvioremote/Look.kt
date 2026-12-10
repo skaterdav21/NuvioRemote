@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Notflix Launcher's theme colours, the same six, so the phone matches the TV. */
 enum class Accent(val label: String, val argb: Long) {
@@ -77,6 +78,16 @@ object Look {
     }
 
     val notflix: Boolean get() = style == Style.NOTFLIX
+
+    /** Poster and hero corners: Netflix-tight in Notflix, soft in Glow. */
+    val posterCorner get() = if (notflix) 6.dp else 18.dp
+    val heroCorner get() = if (notflix) 10.dp else 24.dp
+
+    /** Section headers: Bebas Neue, wide-spaced and larger in Notflix. */
+    val headerStyle: androidx.compose.ui.text.TextStyle
+        @Composable get() = if (notflix) MaterialTheme.typography.titleLarge.copy(
+            fontFamily = Bebas, fontSize = 26.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Normal,
+        ) else MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
 
     /** The main colour: the accent in Notflix, violet in Glow. */
     val primary: Color get() = if (notflix) accent.color else Color(0xFF9B6BFF)

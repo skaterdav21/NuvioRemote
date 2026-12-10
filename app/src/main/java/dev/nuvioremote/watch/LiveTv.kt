@@ -48,7 +48,12 @@ object LiveTv {
         val number: Int?,
         val url: String,
         val headers: Map<String, String>,
+        /** Xtream only: where its now/next comes from (get_short_epg). */
+        val epg: String? = null,
     )
+
+    /** A programme in the guide. */
+    data class Programme(val title: String, val startMs: Long, val endMs: Long)
 
     data class Lineup(
         val playlists: List<Playlist>,
@@ -190,8 +195,30 @@ object LiveTv {
                 number = f["num"]?.toIntOrNull(),
                 url = url,
                 headers = headers,
+                epg = f["stream_id"]?.let { "$api&action=get_short_epg&stream_id=$it&limit=2" },
             )
         }
+    }
+
+    /** What's on now and next (Xtream channels; empty when the provider has no guide for it). */
+    suspend fun nowNext(c: Channel): List<Programme> = withContext(Dispatchers.IO) {
+        val url = c.epg ?: return@withContext emptyList()
+        runCatching { parseShortEpg(JSONObject(text(url, c.headers["User-Agent"].orEmpty()))) }.getOrDefault(emptyList())
+    }
+
+    /** Xtream's get_short_epg: titles are usually base64, times in seconds. */
+    internal fun parseShortEpg(o: JSONObject): List<Programme> {
+        val arr = o.optJSONArray("epg_listings") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val e = arr.optJSONObject(i) ?: return@mapNotNull null
+            val raw = e.optString("title")
+            val title = runCatching {
+                String(java.util.Base64.getDecoder().decode(raw), Charsets.UTF_8).takeIf { t -> t.isNotBlank() && t.all { !it.isISOControl() } }
+            }.getOrNull() ?: raw
+            val start = e.optString("start_timestamp").toLongOrNull() ?: return@mapNotNull null
+            val end = (e.optString("stop_timestamp").ifBlank { e.optString("end_timestamp") }).toLongOrNull() ?: return@mapNotNull null
+            Programme(title, start * 1000, end * 1000)
+        }.sortedBy { it.startMs }
     }
 
     private val attr = Regex("""([\w-]+)="([^"]*)"""")
@@ -291,7 +318,7 @@ object LiveTv {
                 for (c in l.channels) a.put(
                     JSONObject().put("k", c.key).put("p", c.playlist).put("n", c.name).put("g", c.group)
                         .put("l", c.logo ?: "").put("c", c.number ?: -1).put("u", c.url)
-                        .put("h", JSONObject(c.headers as Map<*, *>)),
+                        .put("h", JSONObject(c.headers as Map<*, *>)).put("e", c.epg ?: ""),
                 )
             })
         file(context).writeText(o.toString())
@@ -308,6 +335,7 @@ object LiveTv {
                     c.getString("k"), c.optString("p"), c.optString("n"), c.optString("g"),
                     c.optString("l").ifBlank { null }, c.optInt("c", -1).takeIf { it >= 0 }, c.optString("u"),
                     h?.keys()?.asSequence()?.associateWith { h.optString(it) }.orEmpty(),
+                    c.optString("e").ifBlank { null },
                 )
             }
             val fav = o.optJSONArray("favorites")?.let { f -> (0 until f.length()).map { f.optString(it) } }.orEmpty()

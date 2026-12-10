@@ -52,4 +52,18 @@ class LiveTvTest {
         assertTrue(p[1].stalker)
         assertEquals(listOf("a||One", "a||Two"), LiveTv.favorites(data))
     }
+
+    @Test
+    fun shortEpgDecodesBase64Titles() {
+        val b64 = java.util.Base64.getEncoder().encodeToString("Evening News".toByteArray())
+        val o = JSONObject().put(
+            "epg_listings",
+            JSONArray()
+                .put(JSONObject().put("title", "TGF0ZSBTaG93").put("start_timestamp", "2000").put("stop_timestamp", "3000"))
+                .put(JSONObject().put("title", b64).put("start_timestamp", "1000").put("stop_timestamp", "2000")),
+        )
+        val p = LiveTv.parseShortEpg(o)
+        assertEquals(listOf("Evening News", "Late Show"), p.map { it.title })
+        assertEquals(1_000_000L, p[0].startMs)
+    }
 }

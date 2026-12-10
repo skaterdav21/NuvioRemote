@@ -1218,7 +1218,7 @@ private fun HeroPager(items: List<Meta.Item>, open: (Meta.Item) -> Unit, play: (
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(Look.heroCorner))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .clickable { open(item) },
             ) {

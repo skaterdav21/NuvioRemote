@@ -1,6 +1,8 @@
 package com.nuvio.app.remote
 
 import com.nuvio.app.core.deeplink.handleAppUrl
+import com.nuvio.app.core.ui.AppPresenceState
+import com.nuvio.app.core.ui.PresenceSnapshot
 import com.nuvio.app.features.player.PlayerCommand
 import com.nuvio.app.features.player.PlayerControllerBridge
 import com.sun.net.httpserver.HttpExchange
@@ -16,6 +18,7 @@ import java.util.concurrent.Executors
  * like it drives Nuvio on a TV box.
  *
  *   GET  /nuvio-remote        who this is (the phone's search sweeps the network for it)
+ *   GET  /state               what Nuvio shows: the player's title, episode, poster, playing, position and length
  *   POST /open    nuvio://…   a title's page (nuvio://meta?type=movie&id=tt…), a Watch Together code
  *                             (nuvio://party/CODE), an addon (stremio://host/manifest.json)
  *   POST /command <name>      play_pause, seek_back, seek_forward, volume_up, volume_down, back, subtitles,
@@ -50,6 +53,7 @@ object RemoteReceiver {
         val body = ex.requestBody.use { it.readBytes() }.toString(Charsets.UTF_8).trim()
         when (ex.requestURI.path) {
             "/nuvio-remote" -> reply(ex, 200, info(), "application/json")
+            "/state" -> reply(ex, 200, state(), "application/json")
             "/open" -> {
                 val url = body.ifEmpty { ex.requestURI.query?.substringAfter("url=").orEmpty() }
                 if (!url.startsWith("nuvio://", true) && !url.startsWith("stremio://", true)) return reply(ex, 400, "not a nuvio link")
@@ -78,6 +82,15 @@ object RemoteReceiver {
         }
     }
 
+    private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    private fun state(): String = when (val p = AppPresenceState.current.value) {
+        is PresenceSnapshot.Player -> "{\"screen\":\"player\",\"title\":${q(p.title)},\"episode\":${q(p.episodeLabel.orEmpty())}," +
+            "\"poster\":${q(p.posterUrl.orEmpty())},\"playing\":${p.isPlaying},\"positionMs\":${p.positionMs},\"durationMs\":${p.durationMs}}"
+        is PresenceSnapshot.Details -> "{\"screen\":\"details\",\"title\":${q(p.title)}}"
+        else -> "{\"screen\":\"browse\"}"
+    }
+
     private fun info(): String {
         val os = System.getProperty("os.name", "").lowercase()
         val kind = when {
@@ -87,7 +100,6 @@ object RemoteReceiver {
         }
         val name = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()
             ?.removeSuffix(".local")?.takeIf { it.isNotBlank() } ?: "Nuvio Desktop"
-        fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         return "{\"app\":\"Nuvio Desktop\",\"name\":${q(name)},\"os\":${q(kind)},\"receiver\":1}"
     }
 

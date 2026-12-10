@@ -258,12 +258,12 @@ fun PlayDot(onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 44.dp
 /** A poster, its name and year. Before the art loads (or without art), the name sits on a dark tile. */
 @Composable
 fun PosterCard(item: Meta.Item, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+    Column(modifier.clip(RoundedCornerShape(Look.posterCorner)).clickable(onClick = onClick)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(Look.posterCorner))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
@@ -311,7 +311,7 @@ fun Skeleton(modifier: Modifier, radius: Dp = 18.dp) {
 @Composable
 fun RowHeader(text: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 20.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(text, style = Look.headerStyle, modifier = Modifier.weight(1f))
         action()
     }
 }

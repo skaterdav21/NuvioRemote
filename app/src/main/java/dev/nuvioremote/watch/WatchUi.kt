@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.nuvioremote.AppIcons
 import dev.nuvioremote.Remote
@@ -120,7 +121,7 @@ fun SendToSheet(
                     Text("Play on…", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle.isNotBlank()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (DlnaFinder.searching || remote.lookingForTvs) LoadingIndicator(Modifier.size(28.dp))
@@ -190,7 +191,12 @@ fun SendToSheet(
 private fun TopBar(title: String, back: () -> Unit, busy: Boolean, onRefresh: (() -> Unit)?) {
     Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(
+            if (dev.nuvioremote.Look.notflix) title.uppercase() else title,
+            style = if (dev.nuvioremote.Look.notflix) MaterialTheme.typography.headlineMedium.copy(fontFamily = dev.nuvioremote.Look.Bebas, letterSpacing = 1.sp)
+            else MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.weight(1f),
+        )
         if (busy) LoadingIndicator(Modifier.size(28.dp))
         else if (onRefresh != null) IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, "Reload") }
     }
@@ -472,8 +478,21 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
     }
 
     picking?.let { c ->
+        // Now and next from the provider's guide, when it has one.
+        var guide by remember(c.key) { mutableStateOf<String?>(null) }
+        LaunchedEffect(c.key) {
+            val p = LiveTv.nowNext(c)
+            val now = System.currentTimeMillis()
+            val fmt = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+            val cur = p.firstOrNull { now in it.startMs until it.endMs }
+            val next = p.firstOrNull { it.startMs >= (cur?.endMs ?: now) }
+            guide = listOfNotNull(
+                cur?.let { "Now: ${it.title} (until ${fmt.format(java.util.Date(it.endMs))})" },
+                next?.let { "Next: ${it.title} at ${fmt.format(java.util.Date(it.startMs))}" },
+            ).joinToString(" · ").ifBlank { null }
+        }
         SendToSheet(
-            remote, c.name, listOf(c.group, c.playlist).distinct().joinToString(" · "),
+            remote, c.name, guide ?: listOf(c.group, c.playlist).distinct().joinToString(" · "),
             "On a box with Nuvio Launcher or Notflix Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player, passed along by the phone when needed.",
             onDismiss = { picking = null },
             onEvery = { tvs ->

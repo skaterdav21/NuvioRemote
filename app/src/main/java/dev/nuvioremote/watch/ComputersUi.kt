@@ -51,16 +51,34 @@ fun ComputersCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (c in list) {
+        for (c in list) androidx.compose.runtime.key(c.host) {
             Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(40.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
                         Icon(AppIcons.Tv, null, Modifier.size(20.dp), tint = Color.White)
                     }
                     Spacer(Modifier.width(12.dp))
+                    // What it shows, checked every 10 seconds while Home is on screen.
+                    var st by remember(c.host) { mutableStateOf<Computers.State?>(null) }
+                    androidx.compose.runtime.LaunchedEffect(c.host) {
+                        while (true) {
+                            st = Computers.state(c)
+                            kotlinx.coroutines.delay(10_000)
+                        }
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text("Nuvio on ${c.os.ifBlank { "your computer" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val s0 = st
+                        Text(
+                            when {
+                                s0?.screen == "player" && s0.title.isNotBlank() ->
+                                    (if (s0.playing) "Playing " else "Paused: ") + listOf(s0.title, s0.episode).filter { it.isNotBlank() }.joinToString(" · ")
+                                s0?.screen == "details" && s0.title.isNotBlank() -> "Looking at ${s0.title}"
+                                else -> "Nuvio on ${c.os.ifBlank { "your computer" }}"
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
                     }
                     TextButton(onClick = { partyFor = c }) { Text("Party") }
                     TextButton(onClick = { remoteFor = c }) { Text("Remote", fontWeight = FontWeight.Bold) }

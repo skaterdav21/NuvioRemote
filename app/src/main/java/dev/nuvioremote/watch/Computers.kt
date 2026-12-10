@@ -126,6 +126,28 @@ object Computers {
         post(c, "/open", uri)
     }
 
+    /** What Nuvio on the computer shows: the player's title and episode, or a title's page. */
+    data class State(val screen: String, val title: String, val episode: String, val playing: Boolean)
+
+    suspend fun state(c: Computer): State? = withContext(Dispatchers.IO) {
+        val conn = runCatching { URL("http://${c.host}:${c.port}/state").openConnection() as HttpURLConnection }.getOrNull() ?: return@withContext null
+        try {
+            conn.connectTimeout = 2_000
+            conn.readTimeout = 3_000
+            if (conn.responseCode != 200) return@withContext null
+            parseState(conn.inputStream.bufferedReader().use { it.readText() })
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun parseState(text: String): State? = runCatching {
+        val o = JSONObject(text)
+        State(o.optString("screen"), o.optString("title"), o.optString("episode"), o.optBoolean("playing"))
+    }.getOrNull()
+
     /** One of the player's commands; false when no player is open there. */
     suspend fun command(c: Computer, name: String): Boolean = post(c, "/command", name).trim() == "ok"
 }
