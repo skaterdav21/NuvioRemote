@@ -2,5 +2,5 @@
 <!-- The remote widget's card: deep night with the app's glow in the corner. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <corners android:radius="28dp" />
-    <gradient android:angle="315" android:startColor="#FF1A1433" android:centerColor="#FF121022" android:endColor="#FF0B0A14" />
+    <gradient android:angle="315" android:startColor="#FF1E1E24" android:centerColor="#FF141418" android:endColor="#FF0B0B0D" />
 </shape>

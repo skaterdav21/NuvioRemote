@@ -44,6 +44,10 @@ object TvLink {
     }
 
     /** Opens Search in the Nuvio installed as [pkg] with [words] searched (Notflix Launcher runs it at once). */
+    /** Opens a nuvio:// (or stremio://) link in [pkg]: a title's page, a watch party code, Live TV, an addon. */
+    fun linkCommand(pkg: String, uri: String): String =
+        "am start -a android.intent.action.VIEW -d ${q(uri)} -f 0x14000000 $pkg"
+
     fun searchCommand(pkg: String, words: String): String =
         "am start -n $pkg/$MAIN -f 0x14000000 -a android.intent.action.SEARCH --es query ${q(words)}"
 

@@ -102,6 +102,8 @@ import kotlinx.coroutines.launch
 fun RemoteSheet(remote: Remote, party: Party.View) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val error by TvKeys.error.collectAsState()
+    // Opening the remote brings its notification back, even after it was swiped away.
+    androidx.compose.runtime.LaunchedEffect(Unit) { remote.showNotification(force = true) }
     ModalBottomSheet(
         onDismissRequest = { remote.remoteSheet = false },
         sheetState = state,
@@ -185,6 +187,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
             }
 
             VoiceSearchRow(remote)
+            NuvioLinksRow(remote)
 
             DPad(remote)
 
@@ -248,10 +251,17 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                         }
                     }
                 }
-                SwitchRow(
-                    "Volume buttons control the TV",
-                    "While the remote is showing and nothing plays on the phone",
-                    remote.volumeKeys, remote::changeVolumeKeys, enabled = remote.notifyOn,
+                ChoiceRow(
+                    "Phone volume buttons",
+                    "Which volume they turn while the remote is in your notifications",
+                    listOf(RemoteService.VOLUME_PLAYING to "TV while it plays", RemoteService.VOLUME_ALWAYS to "Always TV", RemoteService.VOLUME_OFF to "Phone"),
+                    remote.volumeMode, remote::changeVolumeMode, enabled = remote.notifyOn,
+                )
+                ChoiceRow(
+                    "Close the remote when idle",
+                    "After this long with the TV not playing and no button pressed",
+                    listOf(15 to "15 min", 30 to "30 min", 60 to "1 hour", 0 to "Never"),
+                    remote.idleMinutes, remote::changeIdle, enabled = remote.notifyOn,
                 )
             }
         }
@@ -319,6 +329,55 @@ private fun DPad(remote: Remote) {
         RemoteKey({ remote.press(TvKeys.OK) }, Modifier.align(Alignment.Center).size(104.dp), fill = GlowBrush) {
             Text("OK", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
         }
+    }
+}
+
+/**
+ * Notflix Launcher / Nuvio on the TV, by link: its Live TV, joining a Watch Together party by its code, and adding
+ * an addon from a link on the phone.
+ */
+@Composable
+private fun NuvioLinksRow(remote: Remote) {
+    var ask by remember { mutableStateOf<String?>(null) }     // "party" or "addon"
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        PillKey("Live TV", AppIcons.LiveTv, { remote.openOnTv("nuvio://livetv", "Opening Live TV…") }, Modifier.weight(1f))
+        PillKey("Join party", AppIcons.Party, { ask = "party" }, Modifier.weight(1f))
+        PillKey("Add addon", AppIcons.Link, { ask = "addon" }, Modifier.weight(1f))
+    }
+    ask?.let { what ->
+        var text by remember { mutableStateOf("") }
+        val party = what == "party"
+        val code = text.uppercase().filter { it in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }
+        val ok = if (party) code.length == 6 else text.trim().let { it.contains('.') && !it.contains(' ') }
+        val send = {
+            if (party) remote.openOnTv("nuvio://party/$code", "Joining party $code…")
+            else {
+                val rest = text.trim().substringAfter("://")
+                remote.openOnTv("stremio://$rest", "Sending the addon to the TV…")
+            }
+            ask = null
+        }
+        AlertDialog(
+            onDismissRequest = { ask = null },
+            title = { Text(if (party) "Join a Watch Together party" else "Add an addon on the TV") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (party) "The 6-letter code shown on the TV hosting the party. Your TV joins it in Nuvio."
+                        else "The addon's manifest link (…/manifest.json). Nuvio on the TV asks to install it.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        text, { text = it }, singleLine = true,
+                        placeholder = { Text(if (party) "ABC234" else "https://…/manifest.json") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { if (ok) send() }),
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = send, enabled = ok) { Text(if (party) "Join" else "Send") } },
+            dismissButton = { TextButton(onClick = { ask = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -422,6 +481,27 @@ private fun RemoteKey(
         contentAlignment = Alignment.Center,
         content = content,
     )
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun <T> ChoiceRow(title: String, subtitle: String, options: List<Pair<T, String>>, value: T, onChange: (T) -> Unit, enabled: Boolean = true) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for ((v, label) in options) {
+                androidx.compose.material3.FilterChip(
+                    selected = v == value, enabled = enabled, onClick = { onChange(v) },
+                    label = { Text(label) }, shape = CircleShape,
+                )
+            }
+        }
+    }
 }
 
 @Composable

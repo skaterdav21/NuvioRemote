@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -222,13 +223,38 @@ private fun Empty(text: String, action: String? = null, onAction: () -> Unit = {
 
 // MARK: Live TV
 
-private const val FAVORITES = "★ Favorites"
-private const val ALL = "All"
+private const val FAVORITES = "Favorites"
+private const val RECENT = "Recent"
+private const val ALL = "All channels"
 
-@OptIn(ExperimentalFoundationApi::class)
+private enum class Sort(val label: String) { PROVIDER("Provider order"), NAME("Name A–Z"), NUMBER("Channel number") }
+
+/** This phone's Live TV extras: favorites added here, and the channels played lately (newest first). */
+private object LiveLocal {
+    private fun p(c: Context) = c.getSharedPreferences("livetv", Context.MODE_PRIVATE)
+    fun favorites(c: Context): Set<String> = p(c).getStringSet("fav", emptySet()).orEmpty()
+    fun toggle(c: Context, key: String): Set<String> {
+        val now = favorites(c).toMutableSet().apply { if (!add(key)) remove(key) }
+        p(c).edit().putStringSet("fav", now).apply()
+        return now
+    }
+    fun recent(c: Context): List<String> = p(c).getString("recent", "").orEmpty().split('\n').filter { it.isNotBlank() }
+    fun played(c: Context, key: String): List<String> {
+        val now = (listOf(key) + recent(c).filter { it != key }).take(25)
+        p(c).edit().putString("recent", now.joinToString("\n")).apply()
+        return now
+    }
+    fun sort(c: Context): Sort = Sort.entries.firstOrNull { it.name == p(c).getString("sort", null) } ?: Sort.PROVIDER
+    fun setSort(c: Context, s: Sort) = p(c).edit().putString("sort", s.name).apply()
+}
+
+/**
+ * Live TV: Favorites, Recent and All at the top, every group in a browsable list with its count (searchable), a
+ * sort, and search over every channel. Star a channel to keep it in Favorites (with the TV's own favorites).
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LiveTvScreen(remote: Remote, back: () -> Unit) {
-    BackHandler(onBack = back)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var lineup by remember { mutableStateOf<LiveTv.Lineup?>(null) }
@@ -236,9 +262,15 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
+    /** null: the overview (shortcuts and groups); else Favorites, Recent, All, or a group's name. */
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf<LiveTv.Channel?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    var localFav by remember { mutableStateOf(LiveLocal.favorites(context)) }
+    var recent by remember { mutableStateOf(LiveLocal.recent(context)) }
+    var sort by remember { mutableStateOf(LiveLocal.sort(context)) }
+    var sortMenu by remember { mutableStateOf(false) }
+    BackHandler { if (group != null || query.isNotEmpty()) { group = null; query = "" } else back() }
 
     LaunchedEffect(Unit) { if (lineup == null) lineup = LiveTv.cached(context) }
     LaunchedEffect(reload, remote.account.signedIn) {
@@ -247,7 +279,7 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
         problem = null
         try {
             val data = remote.account.liveTvSetup()
-            if (data == null) problem = "No Live TV setup saved for your Nuvio account yet. In Nuvio Launcher on the TV, turn on Setup Sync in the Live TV settings, then reload."
+            if (data == null) problem = "No Live TV setup saved for your Nuvio account yet. In Nuvio Launcher or Notflix Launcher on the TV, turn on Setup Sync in the Live TV settings, then reload."
             else lineup = LiveTv.load(context, data).also { if (it.playlists.isEmpty()) problem = "Your saved setup has no playlists." }
         } catch (e: NuvioAccount.SignedOut) {
             problem = e.message
@@ -259,47 +291,132 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
     LaunchedEffect(note) { if (note != null) { delay(4_000); note = null } }
 
     val l = lineup
-    val favs = remember(l) { l?.favorites?.toSet().orEmpty() }
-    val groups = remember(l) {
-        listOfNotNull(FAVORITES.takeIf { l?.channels?.any { it.key in favs } == true }, ALL) +
-            l?.channels?.map { it.group }?.distinct().orEmpty()
+    val all = l?.channels.orEmpty()
+    val byKey = remember(l) { all.associateBy { it.key } }
+    val favs = remember(l, localFav) { (l?.favorites.orEmpty() + localFav).distinct().filter { it in byKey } }
+    val groups = remember(l) { all.groupingBy { it.group }.eachCount().toList() }
+    fun sorted(list: List<LiveTv.Channel>) = when (sort) {
+        Sort.PROVIDER -> list
+        Sort.NAME -> list.sortedBy { it.name.lowercase() }
+        Sort.NUMBER -> list.sortedWith(compareBy<LiveTv.Channel> { it.number ?: Int.MAX_VALUE }.thenBy { it.name.lowercase() })
     }
-    val chosen = group ?: if (FAVORITES in groups) FAVORITES else ALL
-    val shown = remember(l, chosen, query) {
-        val all = l?.channels.orEmpty()
-        val q = query.trim()
+    val q = query.trim()
+    val shown: List<LiveTv.Channel>? = remember(l, group, q, sort, favs, recent) {
         when {
-            q.isNotEmpty() -> all.filter { it.name.contains(q, true) || it.group.contains(q, true) }
-            chosen == FAVORITES -> favs.mapNotNull { k -> all.firstOrNull { it.key == k } }
-            chosen == ALL -> all
-            else -> all.filter { it.group == chosen }
+            q.isNotEmpty() -> {
+                // A number finds that channel number first; words match names, then groups.
+                val n = q.toIntOrNull()
+                val hits = all.filter { it.name.contains(q, true) || it.group.contains(q, true) || (n != null && it.number == n) }
+                hits.sortedBy { if (n != null && it.number == n) 0 else if (it.name.startsWith(q, true)) 1 else if (it.name.contains(q, true)) 2 else 3 }
+            }
+            group == FAVORITES -> favs.mapNotNull { byKey[it] }
+            group == RECENT -> recent.mapNotNull { byKey[it] }
+            group == ALL -> sorted(all)
+            group != null -> sorted(all.filter { it.group == group })
+            else -> null
         }
     }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                TopBar("Live TV", back, busy, onRefresh = { reload++ })
+                TopBar(if (group != null && q.isEmpty()) group!! else "Live TV", { if (group != null) group = null else back() }, busy, onRefresh = { reload++ })
                 if (!remote.account.signedIn) {
                     Empty("Live TV comes from Nuvio Launcher's setup on your Nuvio account. Sign in with the same account as the TV.", "Sign in") { remote.accountSheet = true }
                     return@Column
                 }
-                Field(query, { query = it }, "Search channels")
-                if (groups.size > 1) Chips(groups, chosen) { group = it }
+                Field(query, { query = it }, "Search channels, groups or a number")
+                if (shown != null && q.isEmpty()) {
+                    Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${shown.size} channels", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        if (group != FAVORITES && group != RECENT) Box {
+                            TextButton(onClick = { sortMenu = true }) { Text(sort.label) }
+                            androidx.compose.material3.DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                for (s in Sort.entries) androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(s.label) },
+                                    onClick = { sort = s; LiveLocal.setSort(context, s); sortMenu = false },
+                                )
+                            }
+                        }
+                    }
+                }
                 LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     problem?.let { p -> item { Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) } }
-                    l?.problems?.takeIf { it.isNotEmpty() }?.let { ps ->
+                    l?.problems?.takeIf { it.isNotEmpty() && shown == null }?.let { ps ->
                         item { Text(ps.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
                     }
                     if (l == null && busy) item { Empty("Loading your channels…") }
-                    else if (l != null && shown.isEmpty()) item { Empty(if (query.isBlank()) "No channels here." else "No channel matches “${query.trim()}”.") }
-                    items(shown, key = { it.key }) { c ->
+                    if (shown == null && l != null) {
+                        // The overview: shortcuts, then every group.
+                        item {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((label, count, icon) in listOf(
+                                    Triple(FAVORITES, favs.size, AppIcons.Star),
+                                    Triple(RECENT, recent.count { it in byKey }, AppIcons.Sync),
+                                    Triple(ALL, all.size, AppIcons.LiveTv),
+                                )) {
+                                    Surface(onClick = { group = label }, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
+                                        Column(Modifier.padding(12.dp)) {
+                                            Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Recent channels inline, for one-tap zapping back.
+                        val lately = recent.mapNotNull { byKey[it] }.take(8)
+                        if (lately.isNotEmpty()) item {
+                            Column {
+                                Text("Watched lately", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(4.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(lately, key = { "r" + it.key }) { c ->
+                                        Surface(onClick = { picking = c }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                            Column(Modifier.width(112.dp).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Box(Modifier.size(width = 96.dp, height = 54.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+                                                    if (c.logo != null) AsyncImage(c.logo, null, Modifier.padding(6.dp).fillMaxSize(), contentScale = ContentScale.Fit)
+                                                    else Icon(AppIcons.LiveTv, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Text(c.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item { Text("Groups", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)) }
+                        items(groups, key = { "g" + it.first }) { (name, count) ->
+                            Surface(onClick = { group = name }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("$count", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    if (shown != null && shown.isEmpty()) item {
+                        Empty(
+                            when {
+                                q.isNotEmpty() -> "No channel matches “$q”."
+                                group == FAVORITES -> "No favorites yet. Tap the star on a channel to add it."
+                                group == RECENT -> "Channels you play show here."
+                                else -> "No channels here."
+                            },
+                        )
+                    }
+                    if (shown != null) items(shown, key = { it.key }) { c ->
+                        val fav = c.key in favs
                         Surface(
+                            onClick = { picking = c },
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onClick = { picking = c }),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(width = 64.dp, height = 40.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
                                     if (c.logo != null) AsyncImage(c.logo, null, Modifier.padding(4.dp).fillMaxSize(), contentScale = ContentScale.Fit)
                                     else Icon(AppIcons.LiveTv, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -315,23 +432,30 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (c.key in favs) Icon(AppIcons.Star, "Favorite", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                IconButton(onClick = { localFav = LiveLocal.toggle(context, c.key) }) {
+                                    Icon(
+                                        AppIcons.Star, if (fav) "Remove from favorites" else "Add to favorites",
+                                        Modifier.size(20.dp),
+                                        tint = if (fav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-            Note(note, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
+            Note(note, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp, start = 16.dp, end = 16.dp))
         }
     }
 
     picking?.let { c ->
         SendToSheet(
             remote, c.name, listOf(c.group, c.playlist).distinct().joinToString(" · "),
-            "On a box with Nuvio Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player, passed along by the phone when needed.",
+            "On a box with Nuvio Launcher or Notflix Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player, passed along by the phone when needed.",
             onDismiss = { picking = null },
         ) { tv ->
             picking = null
+            recent = LiveLocal.played(context, c.key)
             note = "Sending to ${tv.name.ifBlank { tv.host }}…"
             scope.launch {
                 note = runCatching { Beam.channel(context, c, tv) }.getOrElse { "Couldn't play it: ${it.message}" }

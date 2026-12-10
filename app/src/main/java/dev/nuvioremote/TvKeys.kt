@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import dev.nuvioremote.sync.Wire
 
@@ -103,7 +104,7 @@ object TvKeys {
         scope.launch {
             try {
                 val tv = host.trim()
-                val nuvio = Wire.nuvioIn(Wire.parsePackages(shell(tv, "pm list packages nuvio")))
+                val nuvio = Wire.nuvioIn(Wire.parsePackages(shell(tv, "pm list packages")))
                     ?: throw IllegalStateException("Nuvio isn't installed on that TV.")
                 val out = shell(tv, TvLink.searchCommand(nuvio, text))
                 if (out.contains("Error")) throw IllegalStateException(out.trim())
@@ -111,6 +112,29 @@ object TvKeys {
             } catch (e: Exception) {
                 _error.value = e.message ?: "Can't reach the TV."
             }
+        }
+    }
+
+    /**
+     * Opens a nuvio:// link in Nuvio on the TV (Notflix Launcher first): nuvio://meta?type=movie&id=tt…,
+     * nuvio://party/CODE (Watch Together), nuvio://livetv, or an addon (stremio://host/manifest.json). [onDone] gets
+     * null when it opened, else why not.
+     */
+    fun openLink(context: Context, host: String, uri: String, onDone: (String?) -> Unit = {}) {
+        init(context)
+        if (host.isBlank()) return onDone("Pick your TV first.")
+        scope.launch {
+            val why = try {
+                val tv = host.trim()
+                val nuvio = Wire.nuvioIn(Wire.parsePackages(shell(tv, "pm list packages")))
+                    ?: throw IllegalStateException("Nuvio isn't installed on that TV.")
+                val out = shell(tv, TvLink.linkCommand(nuvio, uri))
+                if (out.contains("Error")) throw IllegalStateException(out.trim())
+                null
+            } catch (e: Exception) {
+                e.message ?: "Can't reach the TV."
+            }
+            withContext(Dispatchers.Main) { onDone(why) }
         }
     }
 

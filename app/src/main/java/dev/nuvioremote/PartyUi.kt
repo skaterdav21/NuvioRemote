@@ -91,6 +91,8 @@ data class PartyPick(
     val details: Meta.Details?,
     /** Casting to this one TV instead of a party. */
     val castTo: Party.Member? = null,
+    /** Where to start (moving what plays from one TV to another); 0 = Continue watching's spot, or the start. */
+    val startMs: Long = 0L,
     /** Opened to pick by hand ("Other source"): never auto-picked. */
     val manual: Boolean = false,
 )
@@ -1087,6 +1089,14 @@ fun PlayingNowCard(
     val s = on.showing
     val now = rememberNow(running = on.playing)
     val others = party.members.count { it.host != on.host }
+    var moving by remember { mutableStateOf(false) }
+    if (moving && on.item != null) {
+        dev.nuvioremote.watch.SendToSheet(
+            remote, on.item.name, "Continue on another TV from ${Sync.time(on.positionAt(now))}",
+            "It pauses on ${on.name} and carries on there from the same spot: in Nuvio on a box, or in a smart TV's own player once you pick a source.",
+            onDismiss = { moving = false },
+        ) { tv -> moving = false; remote.moveWatch(on, tv) }
+    }
     Surface(
         onClick = { open?.invoke() },
         enabled = open != null && on.item != null,
@@ -1137,6 +1147,11 @@ fun PlayingNowCard(
                     Icon(AppIcons.Remote, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Remote")
+                }
+                TextButton(onClick = { moving = true }, enabled = on.item != null) {
+                    Icon(AppIcons.Cast, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Move")
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {

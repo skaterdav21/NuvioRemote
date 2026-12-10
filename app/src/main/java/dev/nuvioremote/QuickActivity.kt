@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
 class QuickActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Look.init(this)
         Party.init(this)
         Power.init(this)
         TvKeys.init(this)

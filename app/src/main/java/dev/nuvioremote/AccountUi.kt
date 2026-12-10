@@ -1,5 +1,7 @@
 package dev.nuvioremote
 
+import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -106,11 +108,14 @@ fun AccountSheet(account: AccountSync, onDismiss: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp).imePadding(),
+            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 20.dp).padding(bottom = 28.dp).imePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Nuvio account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             if (account.signedIn) SignedIn(account) else SignInForm(account)
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            LookPicker(androidx.compose.ui.platform.LocalContext.current)
         }
     }
 }

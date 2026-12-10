@@ -117,6 +117,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.nuvioremote.addons.Addon
 import dev.nuvioremote.addons.AddonStore
@@ -156,6 +157,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Look.init(this)
         openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
@@ -235,7 +237,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var send by mutableStateOf<Send?>(null)
     var remoteSheet by mutableStateOf(false)
     var notifyOn by mutableStateOf(prefs.getBoolean(RemoteService.PREF_NOTIFY, true))
-    var volumeKeys by mutableStateOf(prefs.getBoolean(RemoteService.PREF_VOLUME_KEYS, true))
+    var volumeMode by mutableStateOf(RemoteService.volumeMode(prefs))
+    var idleMinutes by mutableStateOf(prefs.getInt(RemoteService.PREF_IDLE_MIN, 30))
     private var pending: (() -> Unit)? = null
 
     // The watch party's sheets, and the addons its sources come from.
@@ -376,6 +379,48 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     /** Searches [words] in Nuvio on the TV. With no TV picked, the TV sheet instead. */
+    /**
+     * Continue on another TV: pauses what [from] plays, then the same title and episode on [to]. A box opens it in
+     * Nuvio (which resumes from your account's spot, saved when it paused); a smart TV casts it from the same spot
+     * once a source is picked. [to] becomes your TV.
+     */
+    fun moveWatch(from: dev.nuvioremote.party.Watching.OnTv, to: Party.Member) {
+        val item = from.item ?: return
+        val s = from.showing
+        val at = (from.positionAt(android.os.SystemClock.elapsedRealtime()) - 3_000).coerceAtLeast(0)
+        TvKeys.press(context, from.host, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
+        val season = if (s.series) s.season.coerceAtLeast(1) else 1
+        val episode = if (s.series) s.episode.coerceAtLeast(1) else 1
+        if (to.kind == Party.Kind.Tv) {
+            partyPick = PartyPick(item, season, episode, null, castTo = to, startMs = at)
+            return
+        }
+        if (smartTv != null) {
+            smartTv = null
+            prefs.edit().remove("smartTv.host").remove("smartTv.name").remove("smartTv.location").apply()
+        }
+        pick(to.host, to.name, openPending = false)
+        scope.launch {
+            delay(2_500)    // Nuvio saves the spot to the account as it pauses
+            play(item, season, episode)
+        }
+    }
+
+    /** Opens [item]'s page in Nuvio on your TV (nuvio://meta). */
+    fun showOnTv(item: Meta.Item) {
+        val type = if (item.series) "series" else "movie"
+        openOnTv("nuvio://meta?type=$type&id=${android.net.Uri.encode(item.id)}", "Opening ${item.name} on ${tvLabel}…")
+    }
+
+    /** A nuvio:// link on your TV, with a short note how it went. */
+    fun openOnTv(uri: String, doing: String) {
+        if (host.isBlank()) { tvSheet = true; return }
+        android.widget.Toast.makeText(context, doing, android.widget.Toast.LENGTH_SHORT).show()
+        TvKeys.openLink(context, host, uri) { why ->
+            if (why != null) android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     fun searchOnTv(words: String) {
         if (host.isBlank() || smartTv != null) {
             if (smartTv == null) tvSheet = true
@@ -390,14 +435,19 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         if (on) showNotification() else RemoteService.stop(context)
     }
 
-    fun changeVolumeKeys(on: Boolean) {
-        volumeKeys = on
-        prefs.edit().putBoolean(RemoteService.PREF_VOLUME_KEYS, on).apply()
+    fun changeVolumeMode(mode: String) {
+        volumeMode = mode
+        prefs.edit().putString(RemoteService.PREF_VOLUME_MODE, mode).apply()
         if (notifyOn && host.isNotBlank()) RemoteService.settingsChanged(context)
     }
 
+    fun changeIdle(minutes: Int) {
+        idleMinutes = minutes
+        prefs.edit().putInt(RemoteService.PREF_IDLE_MIN, minutes).apply()
+    }
+
     /** The remote notification, for the last thing sent (when it's on and there's a TV). */
-    fun showNotification(justSent: Boolean = false) {
+    fun showNotification(justSent: Boolean = false, force: Boolean = false) {
         if (!notifyOn || !hasTv) return
         val e = recents.firstOrNull()
         val subtitle = when {
@@ -405,7 +455,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             e.item.series -> "S${e.season} E${e.episode}" + (e.episodeName?.let { " · $it" } ?: "")
             else -> listOfNotNull("Movie", e.item.year).joinToString(" · ")
         }
-        RemoteService.show(context, e?.item?.name ?: "Nuvio Remote", subtitle, tvLabel, e?.item?.background ?: e?.item?.poster, justSent)
+        RemoteService.show(context, e?.item?.name ?: "Nuvio Remote", subtitle, tvLabel, e?.item?.background ?: e?.item?.poster, justSent, force)
     }
 
     fun forget(id: String) {
@@ -453,7 +503,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         val resume = recents.firstOrNull {
             it.item.id == pick.item.id && it.resuming && (!pick.item.series || (it.season == pick.season && it.episode == pick.episode))
         }
-        val startMs = resume?.positionMs?.minus(5_000)?.coerceAtLeast(0) ?: 0L
+        val startMs = pick.startMs.takeIf { it > 0 } ?: resume?.positionMs?.minus(5_000)?.coerceAtLeast(0) ?: 0L
         scope.launch {
             val page = pick.details ?: Meta.details(pick.item.id, pick.item.series)
             val full = record(pick.item, pick.season, pick.episode, page)
@@ -772,11 +822,16 @@ private fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                buildAnnotatedString {
+                if (Look.notflix) buildAnnotatedString {
+                    // Notflix's wordmark: Bebas Neue, the theme colour.
+                    withStyle(SpanStyle(color = Look.accent.color)) { append("NUVIO") }
+                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" REMOTE") }
+                } else buildAnnotatedString {
                     withStyle(SpanStyle(brush = GlowBrush, fontWeight = FontWeight.Black)) { append("nuvio") }
                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)) { append(" remote") }
                 },
-                style = MaterialTheme.typography.headlineSmall,
+                style = if (Look.notflix) MaterialTheme.typography.headlineMedium.copy(fontFamily = Look.Bebas, letterSpacing = 1.sp)
+                else MaterialTheme.typography.headlineSmall,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -1416,6 +1471,17 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(AppIcons.Cast, "Cast to a TV", tint = MaterialTheme.colorScheme.primary)
+                }
+                // Show on TV: opens this title's page in Nuvio on your TV (to browse it there, trailers, sources).
+                if (remote.smartTv == null && remote.host.isNotBlank()) {
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { remote.showOnTv(item) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(AppIcons.Tv, "Show its page on the TV", tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }

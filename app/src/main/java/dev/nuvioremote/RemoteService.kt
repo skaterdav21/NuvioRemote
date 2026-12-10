@@ -46,10 +46,12 @@ import java.net.URL
  * which tucked it away in the Now Bar). Folded it shows what's on the TV with rewind, play/pause and fast forward;
  * opened it adds back, home, the arrows and OK, and volume. Every button is a key press on the TV.
  *
- * A media session stays behind the scenes for the phone's volume keys ("volume buttons" on): they turn the TV's
- * volume while nothing is playing on the phone itself.
+ * A media session stays behind the scenes for the phone's volume keys: by default they turn the TV's volume only
+ * while the TV plays (or a party runs); otherwise they're the phone's again. "Always" and "Off" in the remote.
  *
- * A foreground service so it stays while the app is closed. Close it from its ✕, by swiping it away, or in the remote.
+ * A foreground service so it stays while the app is closed, but not all day: it closes itself after a while with
+ * the TV not playing and no button pressed (30 minutes by default). Swiped away or closed from its ✕, it stays away
+ * until you send something to the TV or open the remote again.
  *
  * During a watch party it also keeps the party running with the phone in a pocket (a partial wake lock and a Wi-Fi
  * lock, only while the party lasts), shows the party in the notification, and its play/pause, rewind and fast forward
@@ -68,6 +70,10 @@ class RemoteService : Service() {
     private var art: Bitmap? = null
     private var playing = false
     private var syncJob: Job? = null
+    /** When a button was last used or the TV was last seen playing (elapsedRealtime). */
+    private var lastUse = android.os.SystemClock.elapsedRealtime()
+    /** Whether the volume keys go to the TV right now. */
+    private var volumeToTv: Boolean? = null
 
     /** The party, while one runs: it takes over the notification's title, line and play button. */
     private var party: Party.View? = null
@@ -89,6 +95,7 @@ class RemoteService : Service() {
     override fun onCreate() {
         super.onCreate()
         TvKeys.init(this)
+        Look.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.deleteNotificationChannel(OLD_CHANNEL)      // v2.1's: silent, so it sank to the bottom
         // Default importance keeps it with your other notifications, not folded into "Silent"; no sound or buzz.
@@ -104,10 +111,10 @@ class RemoteService : Service() {
         session = MediaSession(this, "NuvioRemote").apply {
             setCallback(callback)
             setSessionActivity(openQuick())
-            isActive = true
         }
         applyVolumeKeys()
         Party.init(this)
+        scope.launch { idleWatch() }
         scope.launch {
             // What the notification shows of the party: re-drawn only when that changes.
             Party.view
@@ -149,17 +156,20 @@ class RemoteService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                // Closed by hand: it stays away until something is sent or the remote is opened.
+                prefs.edit().putBoolean(PREF_DISMISSED, true).apply()
                 // Show it first: a start via startForegroundService must always reach startForeground.
                 goForeground()
                 if (party != null) Party.end()
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_KEY -> key(intent.getIntExtra(EXTRA_KEY, 0))
-            ACTION_CUSTOM -> intent.getStringExtra(EXTRA_ACTION)?.let { if (it == A_PLAY) key(TvKeys.PLAY_PAUSE) else custom(it) }
-            ACTION_SETTINGS -> applyVolumeKeys()
+            ACTION_KEY -> { used(); key(intent.getIntExtra(EXTRA_KEY, 0)) }
+            ACTION_CUSTOM -> { used(); intent.getStringExtra(EXTRA_ACTION)?.let { if (it == A_PLAY) key(TvKeys.PLAY_PAUSE) else custom(it) } }
+            ACTION_SETTINGS -> { volumeToTv = null; applyVolumeKeys() }
             ACTION_PARTY -> {}      // a party started: just be in the foreground
             else -> intent?.getStringExtra(EXTRA_TITLE)?.let { t ->
+                used()
                 title = t
                 subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty()
                 tv = intent.getStringExtra(EXTRA_TV).orEmpty()
@@ -186,6 +196,35 @@ class RemoteService : Service() {
         session.isActive = false
         session.release()
         super.onDestroy()
+    }
+
+    private fun used() {
+        lastUse = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Every minute outside a party: asks the TV whether it plays (so the play button and the volume keys follow it),
+     * and closes the remote once it has been idle for the chosen time.
+     */
+    private suspend fun idleWatch() {
+        while (true) {
+            delay(60_000)
+            if (party != null) {
+                used()
+                continue
+            }
+            val now = TvKeys.nuvioPlaying(this@RemoteService, host)
+            if (now != null && now != playing) {
+                playing = now
+                refresh()
+            }
+            if (playing) used()
+            val idle = prefs.getInt(PREF_IDLE_MIN, 30)
+            if (idle > 0 && android.os.SystemClock.elapsedRealtime() - lastUse > idle * 60_000L) {
+                stopSelf()
+                return
+            }
+        }
     }
 
     private val callback = object : MediaSession.Callback() {
@@ -262,9 +301,18 @@ class RemoteService : Service() {
         }
     }
 
-    /** The phone's volume keys to the TV (a "remote" playback), or back to the phone. */
+    /**
+     * The phone's volume keys to the TV (a "remote" playback), or back to the phone: "always", "playing" (only while
+     * the TV plays or a party runs, the default) or "off".
+     */
     private fun applyVolumeKeys() {
-        if (prefs.getBoolean(PREF_VOLUME_KEYS, true)) {
+        val mode = volumeMode(prefs)
+        val toTv = mode == VOLUME_ALWAYS || (mode == VOLUME_PLAYING && (party != null || playing))
+        if (toTv == volumeToTv) return
+        volumeToTv = toTv
+        // Inactive while the keys are the phone's: then no app's leftover session catches them either.
+        session.isActive = toTv
+        if (toTv) {
             session.setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
                 override fun onAdjustVolume(direction: Int) {
                     when (direction) {
@@ -294,6 +342,7 @@ class RemoteService : Service() {
 
     private fun refresh() {
         if (!::session.isInitialized) return
+        applyVolumeKeys()
         val p = party
         session.setMetadata(
             MediaMetadata.Builder()
@@ -364,7 +413,7 @@ class RemoteService : Service() {
             .setOngoing(party != null)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setColor(0xFF9B6BFF.toInt())
+            .setColor(Look.primaryArgb)
         // An ordinary notification with the buttons drawn in (not a media-style one: Android 13+ moves those out of
         // the notification list into the media player and the Now Bar, where it couldn't be found). Folded: what's on,
         // back, play/pause, ahead. Opened: the D-pad, back, home and volume too. The rest (next episode, TVs,
@@ -383,6 +432,7 @@ class RemoteService : Service() {
             setOnClickPendingIntent(R.id.forward, customIntent(A_AHEAD, 92))
         }
         val small = RemoteViews(packageName, R.layout.notif_remote_small).apply {
+            with(RemoteWidget) { accent(R.id.play) }
             setImageViewResource(R.id.play, if (playing) R.drawable.ic_n_pause else R.drawable.ic_n_play)
             setContentDescription(R.id.play, if (playing) "Pause" else "Play")
             setImageViewResource(R.id.rewind, R.drawable.ic_n_replay10)
@@ -395,6 +445,7 @@ class RemoteService : Service() {
         }
         val big = RemoteViews(packageName, R.layout.notif_remote_big).apply {
             common()
+            with(RemoteWidget) { accent(R.id.play) }
             shownArt?.let { setImageViewBitmap(R.id.art, it) }
             setViewVisibility(R.id.art, if (shownArt != null) View.VISIBLE else View.GONE)
             setOnClickPendingIntent(R.id.close, close)
@@ -505,9 +556,30 @@ class RemoteService : Service() {
         private const val EXTRA_JUST_SENT = "justSent"
         const val PREF_NOTIFY = "notify"
         const val PREF_VOLUME_KEYS = "volumeKeys"
+        /** "always", "playing" or "off" (see [applyVolumeKeys]); the old on/off switch maps to always/off. */
+        const val PREF_VOLUME_MODE = "volumeMode"
+        const val VOLUME_ALWAYS = "always"
+        const val VOLUME_PLAYING = "playing"
+        const val VOLUME_OFF = "off"
+        /** Minutes idle before the remote closes itself; 0 = never. */
+        const val PREF_IDLE_MIN = "idleMinutes"
+        private const val PREF_DISMISSED = "notifyDismissed"
+
+        fun volumeMode(prefs: android.content.SharedPreferences): String =
+            prefs.getString(PREF_VOLUME_MODE, null) ?: if (prefs.getBoolean(PREF_VOLUME_KEYS, true)) VOLUME_PLAYING else VOLUME_OFF
+
+        /** The remote was closed by hand and shouldn't come back by itself. */
+        fun dismissed(context: Context) =
+            context.getSharedPreferences("remote", Context.MODE_PRIVATE).getBoolean(PREF_DISMISSED, false)
 
         /** Shows (or updates) the remote for what's on the TV. Call while the app is on screen. */
-        fun show(context: Context, title: String, subtitle: String, tv: String, art: String?, justSent: Boolean = false) {
+        fun show(context: Context, title: String, subtitle: String, tv: String, art: String?, justSent: Boolean = false, force: Boolean = false) {
+            val prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
+            // Closed by hand: only something sent to the TV, or opening the remote, brings it back.
+            if (prefs.getBoolean(PREF_DISMISSED, false)) {
+                if (!justSent && !force) return
+                prefs.edit().putBoolean(PREF_DISMISSED, false).apply()
+            }
             runCatching {
                 context.startForegroundService(
                     Intent(context, RemoteService::class.java)
@@ -519,6 +591,7 @@ class RemoteService : Service() {
 
         /** A watch party started: keep running (in the foreground) while it lasts. Call while the app is on screen. */
         fun party(context: Context) {
+            context.getSharedPreferences("remote", Context.MODE_PRIVATE).edit().putBoolean(PREF_DISMISSED, false).apply()
             runCatching {
                 context.startForegroundService(Intent(context, RemoteService::class.java).setAction(ACTION_PARTY))
             }

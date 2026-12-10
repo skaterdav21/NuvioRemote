@@ -71,15 +71,16 @@ import coil3.compose.AsyncImage
 
 // MARK: Theme
 
-/** Blue, violet, rose: the accent, repeated so a moving gradient loops seamlessly. */
-val GlowColors = listOf(Color(0xFF5B8CFF), Color(0xFF9B6BFF), Color(0xFFFF6FAE), Color(0xFF5B8CFF))
-val GlowBrush = Brush.linearGradient(GlowColors.take(3))
-val Ink = Color(0xFF09090F)
+/** The accent's shades (see [Look]), repeated so a moving gradient loops seamlessly. */
+val GlowColors: List<Color> get() = Look.glowColors
+val GlowBrush: Brush get() = Look.brush
+val Ink: Color get() = Look.background
 
 /** Always dark, like a cinema: posters and backdrops look their best on near-black. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
+    if (Look.notflix) return NotflixTheme(content)
     val colors = darkColorScheme(
         primary = Color(0xFFB9A2FF),
         onPrimary = Color(0xFF1C0F3D),
@@ -106,6 +107,62 @@ fun AppTheme(content: @Composable () -> Unit) {
         onErrorContainer = Color(0xFFFFDADA),
     )
     MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
+}
+
+/**
+ * Notflix Launcher's look: near-black (#0B0B0D), its cards (#18181D), off-white text, the chosen theme colour, and
+ * Inter throughout with Bebas Neue for display text.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun NotflixTheme(content: @Composable () -> Unit) {
+    val a = Look.accent.color
+    val bg = Look.background
+    val surface = Look.surface
+    val variant = Look.surfaceVariant
+    val text = Color(0xFFF4F4F5)
+    val colors = darkColorScheme(
+        primary = androidx.compose.ui.graphics.lerp(a, Color.White, 0.12f),
+        onPrimary = Color.White,
+        primaryContainer = androidx.compose.ui.graphics.lerp(surface, a, 0.42f),
+        onPrimaryContainer = Color.White,
+        secondary = Color(0xFFC4C4CC),
+        onSecondary = Color(0xFF0B0B0D),
+        secondaryContainer = variant,
+        onSecondaryContainer = text,
+        tertiary = androidx.compose.ui.graphics.lerp(a, Color.White, 0.35f),
+        background = bg,
+        onBackground = text,
+        surface = bg,
+        onSurface = text,
+        surfaceVariant = variant,
+        onSurfaceVariant = Color(0xFFC4C4CC),
+        surfaceContainerLowest = androidx.compose.ui.graphics.lerp(bg, Color.Black, 0.4f),
+        surfaceContainerLow = androidx.compose.ui.graphics.lerp(bg, surface, 0.45f),
+        surfaceContainer = surface,
+        surfaceContainerHigh = androidx.compose.ui.graphics.lerp(surface, variant, 0.5f),
+        surfaceContainerHighest = variant,
+        inverseSurface = text,
+        inverseOnSurface = bg,
+        outline = Color(0xFF5A5A66),
+        outlineVariant = Color(0xFF2E2E36),
+        error = Color(0xFFFF6B6B),
+        errorContainer = Color(0xFF4A1418),
+        onErrorContainer = Color(0xFFFFDADA),
+    )
+    val base = androidx.compose.material3.Typography()
+    val inter = Look.Inter
+    fun androidx.compose.ui.text.TextStyle.i() = copy(fontFamily = inter)
+    val type = androidx.compose.material3.Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = Look.Bebas),
+        displayMedium = base.displayMedium.copy(fontFamily = Look.Bebas),
+        displaySmall = base.displaySmall.copy(fontFamily = Look.Bebas),
+        headlineLarge = base.headlineLarge.i(), headlineMedium = base.headlineMedium.i(), headlineSmall = base.headlineSmall.i(),
+        titleLarge = base.titleLarge.i(), titleMedium = base.titleMedium.i(), titleSmall = base.titleSmall.i(),
+        bodyLarge = base.bodyLarge.i(), bodyMedium = base.bodyMedium.i(), bodySmall = base.bodySmall.i(),
+        labelLarge = base.labelLarge.i(), labelMedium = base.labelMedium.i(), labelSmall = base.labelSmall.i(),
+    )
+    MaterialExpressiveTheme(colorScheme = colors, typography = type, motionScheme = MotionScheme.expressive(), content = content)
 }
 
 // MARK: Glow
