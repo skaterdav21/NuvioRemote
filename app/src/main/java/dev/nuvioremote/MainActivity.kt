@@ -360,7 +360,11 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** When a TV was last picked by hand (elapsedRealtime): following the playing TV waits a while after it. */
+    var pickedByHandAt = 0L
+
     fun pick(host: String, name: String, openPending: Boolean = true) {
+        if (openPending) pickedByHandAt = android.os.SystemClock.elapsedRealtime()
         if (openPending && smartTv != null) {
             // A box picked by hand: it's "your TV" again.
             smartTv = null
@@ -651,6 +655,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val active by dev.nuvioremote.party.Watching.active.collectAsState()
     LaunchedEffect(active, remote.followActive) {
         if (!remote.followActive || party.active) return@LaunchedEffect
+        // Picked by hand a moment ago: that choice wins for 10 minutes.
+        if (android.os.SystemClock.elapsedRealtime() - remote.pickedByHandAt < 10 * 60_000L) return@LaunchedEffect
         val playing = active.filter { it.playing }
         if (playing.isEmpty() || playing.any { it.host == remote.host.trim() }) return@LaunchedEffect
         val best = playing.firstOrNull { dev.nuvioremote.sync.Wire.isNuvio(it.pkg) } ?: playing.first()

@@ -98,7 +98,11 @@ private fun rememberTarget(context: Context, m: Party.Member) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SendToSheet(remote: Remote, title: String, subtitle: String, note: String, onDismiss: () -> Unit, onPick: (Party.Member) -> Unit) {
+fun SendToSheet(
+    remote: Remote, title: String, subtitle: String, note: String, onDismiss: () -> Unit,
+    onEvery: ((List<Party.Member>) -> Unit)? = null,
+    onPick: (Party.Member) -> Unit,
+) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -128,6 +132,25 @@ fun SendToSheet(remote: Remote, title: String, subtitle: String, note: String, o
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
+            }
+            // Everywhere at once: every TV seen on the Wi-Fi now (same channel or video in every room).
+            val seenRows = rows.filter { it.host in seen }
+            if (onEvery != null && seenRows.size > 1) {
+                Surface(
+                    onClick = { onEvery(seenRows) },
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.Party, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Every TV (${seenRows.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(seenRows.joinToString(", ") { it.name.ifBlank { it.host } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
             for (m in rows) {
                 Surface(
@@ -453,6 +476,15 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
             remote, c.name, listOf(c.group, c.playlist).distinct().joinToString(" · "),
             "On a box with Nuvio Launcher or Notflix Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player, passed along by the phone when needed.",
             onDismiss = { picking = null },
+            onEvery = { tvs ->
+                picking = null
+                recent = LiveLocal.played(context, c.key)
+                note = "Sending to ${tvs.size} TVs…"
+                scope.launch {
+                    val done = tvs.count { tv -> runCatching { Beam.channel(context, c, tv) }.isSuccess }
+                    note = "${c.name} on $done of ${tvs.size} TVs"
+                }
+            },
         ) { tv ->
             picking = null
             recent = LiveLocal.played(context, c.key)
@@ -596,6 +628,14 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
             remote, v.title, v.channel,
             "Boxes open it in SmartTube or YouTube, smart TVs in their own YouTube app. Without either, it plays in the TV's player (YouTube gives up to 720p that way).",
             onDismiss = { picking = null },
+            onEvery = { tvs ->
+                picking = null
+                note = "Sending to ${tvs.size} TVs…"
+                scope.launch {
+                    val done = tvs.count { tv -> runCatching { Beam.video(context, v, tv) }.isSuccess }
+                    note = "Playing on $done of ${tvs.size} TVs"
+                }
+            },
         ) { tv ->
             picking = null
             note = "Sending to ${tv.name.ifBlank { tv.host }}…"
