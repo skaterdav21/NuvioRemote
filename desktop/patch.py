@@ -29,3 +29,29 @@ if "RemotePlayer.update(" not in u:
     u = u.replace(anchor, hook + anchor, 1)
     ui.write_text(u)
 print("patched", ui)
+
+# This build's number (the workflow's run), for RemoteUpdater.
+import os
+num = int(os.environ.get("GITHUB_RUN_NUMBER", "0") or 0)
+bf = root / "composeApp/src/desktopMain/kotlin/com/nuvio/app/remote/RemoteBuild.kt"
+bf.write_text("package com.nuvio.app.remote\n\nobject RemoteBuild {\n    const val NUMBER = %d\n}\n" % num)
+print("build", num)
+
+# The official updater would install official builds (no receiver): off. RemoteUpdater updates from desktop-latest.
+up = root / "composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt"
+t = up.read_text()
+anchor = "        get() = currentOs != DesktopUpdaterOs.UNKNOWN && linuxInstallMethod != LinuxInstallMethod.FLATPAK\n"
+if anchor in t:
+    up.write_text(t.replace(anchor, "        get() = false\n", 1))
+else:
+    assert "get() = false" in t, "AppUpdaterPlatform.desktop.kt changed upstream: update desktop/patch.py"
+print("patched", up)
+
+# The update banner over the window.
+s = main.read_text()
+anchor = "                        MiddleClickAutoscroll { App() }\n"
+assert anchor in s, "Main.kt window content changed upstream: update desktop/patch.py"
+if "RemoteUpdateBanner()" not in s:
+    s = s.replace(anchor, anchor + "                        com.nuvio.app.remote.RemoteUpdateBanner()\n", 1)
+    main.write_text(s)
+print("patched banner", main)

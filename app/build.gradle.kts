@@ -16,7 +16,7 @@ android {
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "3.31"
+        versionName = "3.32"
         // The commit this build is from: the in-app updater lists what changed since.
         resValue("string", "build_commit", System.getenv("GITHUB_SHA") ?: "")
     }

@@ -21,6 +21,7 @@ import java.util.concurrent.Executors
  *   GET  /state               what Nuvio shows: the player's title, episode, poster, playing, position and length
  *   POST /open    nuvio://…   a title's page (nuvio://meta?type=movie&id=tt…), a Watch Together code
  *                             (nuvio://party/CODE), an addon (stremio://host/manifest.json)
+ *   POST /update              installs the waiting update (see RemoteUpdater): Nuvio quits and reopens
  *   POST /command <name>      play_pause, seek_back, seek_forward, volume_up, volume_down, back, subtitles,
  *                             audio, episodes, sources, chrome: the player's own keyboard commands
  *
@@ -40,6 +41,7 @@ object RemoteReceiver {
                 s.createContext("/") { ex -> runCatching { handle(ex) }.onFailure { runCatching { reply(ex, 500, "error") } } }
                 s.start()
                 server = s
+                RemoteUpdater.start()
                 return@Thread
             }
         }, "nuvio-remote-start").apply { isDaemon = true }.start()
@@ -54,6 +56,12 @@ object RemoteReceiver {
         when (ex.requestURI.path) {
             "/nuvio-remote" -> reply(ex, 200, info(), "application/json")
             "/state" -> reply(ex, 200, state(), "application/json")
+            "/update" -> {
+                if (RemoteUpdater.waiting == 0) runCatching { RemoteUpdater.check() }
+                if (RemoteUpdater.waiting == 0) return reply(ex, 200, "up to date")
+                RemoteUpdater.install()
+                reply(ex, 200, "ok")
+            }
             "/open" -> {
                 val url = body.ifEmpty { ex.requestURI.query?.substringAfter("url=").orEmpty() }
                 if (!url.startsWith("nuvio://", true) && !url.startsWith("stremio://", true)) return reply(ex, 400, "not a nuvio link")
@@ -112,7 +120,7 @@ object RemoteReceiver {
         }
         val name = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()
             ?.removeSuffix(".local")?.takeIf { it.isNotBlank() } ?: "Nuvio Desktop"
-        return "{\"app\":\"Nuvio Desktop\",\"name\":${q(name)},\"os\":${q(kind)},\"receiver\":1}"
+        return "{\"app\":\"Nuvio Desktop\",\"name\":${q(name)},\"os\":${q(kind)},\"receiver\":1,\"build\":${RemoteBuild.NUMBER},\"update\":${RemoteUpdater.waiting}}"
     }
 
     /** Brings Nuvio's window forward, so what the phone opened is seen. */

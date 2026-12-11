@@ -78,6 +78,20 @@ fun ComputersCard(remote: dev.nuvioremote.Remote, modifier: Modifier = Modifier)
                     val playing = st?.takeIf { it.screen == "player" && it.title.isNotBlank() }
                     if (playing != null) TextButton(onClick = { moveFor = c to playing }) { Text("Move") }
                     else TextButton(onClick = { partyFor = c }) { Text("Party") }
+                    if (c.update > c.build && c.build > 0) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val scope = androidx.compose.runtime.rememberCoroutineScope()
+                        TextButton(onClick = {
+                            scope.launch {
+                                val ok = runCatching { Computers.update(c) }.getOrDefault(false)
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    if (ok) "Updating Nuvio on ${c.name}. It reopens in a minute." else "${c.name} is already up to date.",
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }) { Text("Update", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
+                    }
                     TextButton(onClick = { remoteFor = c }) { Text("Remote", fontWeight = FontWeight.Bold) }
                 }
             }

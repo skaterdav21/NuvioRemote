@@ -82,6 +82,9 @@ jobs:
           name="Nuvio-Desktop-Remote-macOS-${{ matrix.arch }}.dmg"
           cp "$dmg" "$name"
           gh release upload desktop-latest "$name" --clobber -R "${GITHUB_REPOSITORY}"
+          # The build number beside it, last: installs check this file to offer the update.
+          echo "${GITHUB_RUN_NUMBER}" > "version-macOS-${{ matrix.arch }}.txt"
+          gh release upload desktop-latest "version-macOS-${{ matrix.arch }}.txt" --clobber -R "${GITHUB_REPOSITORY}"
 
   windows:
     needs: release
@@ -131,3 +134,5 @@ jobs:
           test -n "$msi"
           cp "$msi" Nuvio-Desktop-Remote-Windows-x64.msi
           gh release upload desktop-latest Nuvio-Desktop-Remote-Windows-x64.msi --clobber -R "${GITHUB_REPOSITORY}"
+          echo "${GITHUB_RUN_NUMBER}" > version-Windows-x64.txt
+          gh release upload desktop-latest version-Windows-x64.txt --clobber -R "${GITHUB_REPOSITORY}"

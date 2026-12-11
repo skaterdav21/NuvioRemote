@@ -25,7 +25,15 @@ import java.net.URL
  * Watch Together code, add an addon, and the player's controls).
  */
 object Computers {
-    data class Computer(val host: String, val port: Int, val name: String, val os: String)
+    data class Computer(
+        val host: String,
+        val port: Int,
+        val name: String,
+        val os: String,
+        /** Its Nuvio Desktop build, and a newer one it found waiting (0: none, or an older receiver). */
+        val build: Int = 0,
+        val update: Int = 0,
+    )
 
     const val PORT = 7171
     val found = mutableStateListOf<Computer>()
@@ -94,7 +102,7 @@ object Computers {
                 if (c.responseCode != 200) continue
                 val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                 if (o.optInt("receiver") < 1) continue
-                return Computer(host, port, o.optString("name").ifBlank { host }, o.optString("os"))
+                return Computer(host, port, o.optString("name").ifBlank { host }, o.optString("os"), o.optInt("build"), o.optInt("update"))
             } catch (_: Exception) {
             } finally {
                 c.disconnect()
@@ -205,4 +213,7 @@ object Computers {
 
     /** One of the player's commands; false when no player is open there. */
     suspend fun command(c: Computer, name: String): Boolean = post(c, "/command", name).trim() == "ok"
+
+    /** Has the computer install its waiting update (Nuvio quits, updates and reopens). True when it started. */
+    suspend fun update(c: Computer): Boolean = post(c, "/update", "").trim() == "ok"
 }
