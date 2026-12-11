@@ -632,6 +632,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     val remote = remember { Remote(context, scope) }
     LaunchedEffect(resumes) {
         remote.reloadTv()       // the quick panel may have picked another TV
+        launch { Updater.check(context) }
         launch { dev.nuvioremote.watch.Computers.search(context) }
         if (MainActivity.playLastOnOpen) {
             MainActivity.playLastOnOpen = false
@@ -739,6 +740,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             if (p == null) HomeScreen(remote, party, playingNow, query, { query = it }, homeList, open = { page = Page(it) })
             else DetailsScreen(remote, party, p, back = { page = null })
         }
+
+        UpdatePopup()
 
         // Live TV and YouTube, over Home, under the party bar.
         LaunchedEffect(MainActivity.pendingSection) {

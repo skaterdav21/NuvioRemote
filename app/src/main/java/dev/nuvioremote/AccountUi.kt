@@ -116,6 +116,8 @@ fun AccountSheet(account: AccountSync, onDismiss: () -> Unit) {
             if (account.signedIn) SignedIn(account) else SignInForm(account)
             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             LookPicker(androidx.compose.ui.platform.LocalContext.current)
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            UpdateRow()
         }
     }
 }
