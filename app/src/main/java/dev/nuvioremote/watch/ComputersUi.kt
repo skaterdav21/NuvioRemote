@@ -43,11 +43,12 @@ import kotlinx.coroutines.launch
 
 /** Nuvio Desktop computers on the Wi-Fi: each with its remote and Watch Together. */
 @Composable
-fun ComputersCard(modifier: Modifier = Modifier) {
+fun ComputersCard(remote: dev.nuvioremote.Remote, modifier: Modifier = Modifier) {
     val list = Computers.found
     if (list.isEmpty()) return
     var remoteFor by remember { mutableStateOf<Computers.Computer?>(null) }
     var partyFor by remember { mutableStateOf<Computers.Computer?>(null) }
+    var moveFor by remember { mutableStateOf<Pair<Computers.Computer, Computers.State>?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -58,14 +59,8 @@ fun ComputersCard(modifier: Modifier = Modifier) {
                         Icon(AppIcons.Tv, null, Modifier.size(20.dp), tint = Color.White)
                     }
                     Spacer(Modifier.width(12.dp))
-                    // What it shows, checked every 10 seconds while Home is on screen.
-                    var st by remember(c.host) { mutableStateOf<Computers.State?>(null) }
-                    androidx.compose.runtime.LaunchedEffect(c.host) {
-                        while (true) {
-                            st = Computers.state(c)
-                            kotlinx.coroutines.delay(10_000)
-                        }
-                    }
+                    // What it shows (checked every 10 seconds by Home).
+                    val st = Computers.states[Computers.hostOf(c)]
                     Column(Modifier.weight(1f)) {
                         Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         val s0 = st
@@ -80,13 +75,22 @@ fun ComputersCard(modifier: Modifier = Modifier) {
                             maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(onClick = { partyFor = c }) { Text("Party") }
+                    val playing = st?.takeIf { it.screen == "player" && it.title.isNotBlank() }
+                    if (playing != null) TextButton(onClick = { moveFor = c to playing }) { Text("Move") }
+                    else TextButton(onClick = { partyFor = c }) { Text("Party") }
                     TextButton(onClick = { remoteFor = c }) { Text("Remote", fontWeight = FontWeight.Bold) }
                 }
             }
         }
     }
     remoteFor?.let { c -> ComputerRemote(c) { remoteFor = null } }
+    moveFor?.let { (c, st) ->
+        SendToSheet(
+            remote, st.title, "Continue on another TV from ${dev.nuvioremote.sync.Sync.time(st.positionMs)}",
+            "It pauses on ${c.name} and carries on there from the same spot: in Nuvio on a box (then set to the exact second), or in a smart TV's own player once you pick a source.",
+            onDismiss = { moveFor = null },
+        ) { tv -> moveFor = null; remote.moveFromComputer(c, st, tv) }
+    }
     partyFor?.let { c ->
         var text by remember { mutableStateOf("") }
         val code = text.uppercase().filter { it in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }

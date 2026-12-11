@@ -127,7 +127,58 @@ object Computers {
     }
 
     /** What Nuvio on the computer shows: the player's title and episode, or a title's page. */
-    data class State(val screen: String, val title: String, val episode: String, val playing: Boolean)
+    data class State(
+        val screen: String,
+        val title: String,
+        val episode: String,
+        val playing: Boolean,
+        /** Ids Nuvio on a TV understands (newer receivers), and where it is. */
+        val metaId: String = "",
+        val type: String = "",
+        val videoId: String = "",
+        val season: Int = -1,
+        val episodeNumber: Int = -1,
+        val positionMs: Long = 0,
+        val durationMs: Long = 0,
+    ) {
+        val series: Boolean get() = type == "series" || season > 0
+    }
+
+    /** "Your TV" can be a computer: kept as this pseudo-host, so the remote, notification and widget all follow it. */
+    const val PREFIX = "pc:"
+    fun hostOf(c: Computer) = "$PREFIX${c.host}:${c.port}"
+    fun isComputer(host: String) = host.startsWith(PREFIX)
+    fun fromHost(host: String): Computer? {
+        if (!isComputer(host)) return null
+        val rest = host.removePrefix(PREFIX)
+        val ip = rest.substringBeforeLast(':')
+        val port = rest.substringAfterLast(':').toIntOrNull() ?: PORT
+        return found.firstOrNull { it.host == ip && it.port == port } ?: Computer(ip, port, ip, "")
+    }
+
+    /** The latest state of every computer (by [hostOf]), checked by [poll]. */
+    val states = androidx.compose.runtime.mutableStateMapOf<String, State>()
+
+    suspend fun poll() {
+        for (c in found.toList()) {
+            val st = state(c)
+            withContext(Dispatchers.Main) { if (st != null) states[hostOf(c)] = st else states.remove(hostOf(c)) }
+        }
+    }
+
+    /** A remote key as the computer's player command (null: the computer has no such key). */
+    fun commandFor(code: Int): String? = when (code) {
+        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> "play_pause"
+        android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+        android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+        android.view.KeyEvent.KEYCODE_MEDIA_REWIND, android.view.KeyEvent.KEYCODE_DPAD_LEFT -> "seek_back"
+        android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> "seek_forward"
+        android.view.KeyEvent.KEYCODE_VOLUME_UP, android.view.KeyEvent.KEYCODE_DPAD_UP -> "volume_up"
+        android.view.KeyEvent.KEYCODE_VOLUME_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> "volume_down"
+        android.view.KeyEvent.KEYCODE_BACK -> "back"
+        android.view.KeyEvent.KEYCODE_MENU -> "chrome"
+        else -> null
+    }
 
     suspend fun state(c: Computer): State? = withContext(Dispatchers.IO) {
         val conn = runCatching { URL("http://${c.host}:${c.port}/state").openConnection() as HttpURLConnection }.getOrNull() ?: return@withContext null
@@ -145,7 +196,11 @@ object Computers {
 
     internal fun parseState(text: String): State? = runCatching {
         val o = JSONObject(text)
-        State(o.optString("screen"), o.optString("title"), o.optString("episode"), o.optBoolean("playing"))
+        State(
+            o.optString("screen"), o.optString("title"), o.optString("episode"), o.optBoolean("playing"),
+            o.optString("metaId"), o.optString("type"), o.optString("videoId"), o.optInt("season", -1),
+            o.optInt("episode_number", -1), o.optLong("positionMs"), o.optLong("durationMs"),
+        )
     }.getOrNull()
 
     /** One of the player's commands; false when no player is open there. */

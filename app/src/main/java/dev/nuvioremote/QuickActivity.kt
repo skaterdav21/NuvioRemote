@@ -115,7 +115,12 @@ private fun QuickPanel(close: () -> Unit) {
                 val ready = boxes.filter { it.ready }.map { Party.Member(it.host, it.name) }
                 val smart = DlnaFinder.renderers.filter { r -> ready.none { it.host == r.host } }
                     .map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) }
-                val rows = (ready + smart + party.members).distinctBy { it.host }
+                // Computers with Nuvio Desktop: can be your TV when nothing is cast or partying.
+                dev.nuvioremote.watch.Computers.init(context)
+                val pcs = if (party.active) emptyList() else dev.nuvioremote.watch.Computers.found.map {
+                    Party.Member(dev.nuvioremote.watch.Computers.hostOf(it), it.name)
+                }
+                val rows = (ready + smart + party.members + pcs).distinctBy { it.host }
                 val playingOn = party.tvs.map { it.host }.toSet()
                 val casting = party.castingTo != null
 
@@ -141,6 +146,7 @@ private fun QuickPanel(close: () -> Unit) {
                             playing && casting -> "Playing here"
                             playing -> "In the party"
                             !party.active && mine -> "Your TV"
+                            dev.nuvioremote.watch.Computers.isComputer(m.host) -> "Computer · Nuvio Desktop"
                             !seen -> "Not seen right now"
                             m.kind == Party.Kind.Tv -> "TV's own player"
                             else -> "Android TV box"

@@ -74,6 +74,16 @@ object TvKeys {
     fun press(context: Context, host: String, code: Int) {
         init(context)
         if (host.isBlank()) return
+        // A computer with Nuvio Desktop: its player's own commands.
+        if (dev.nuvioremote.watch.Computers.isComputer(host)) {
+            val pc = dev.nuvioremote.watch.Computers.fromHost(host) ?: return
+            val cmd = dev.nuvioremote.watch.Computers.commandFor(code) ?: return
+            scope.launch {
+                runCatching { dev.nuvioremote.watch.Computers.command(pc, cmd) }
+                    .onSuccess { _error.value = null }.onFailure { _error.value = "Can't reach ${pc.name}." }
+            }
+            return
+        }
         presses.trySend(host.trim() to code)
     }
 
@@ -84,6 +94,9 @@ object TvKeys {
     suspend fun nuvioPlaying(context: Context, host: String): Boolean? {
         init(context)
         if (host.isBlank()) return null
+        dev.nuvioremote.watch.Computers.fromHost(host)?.let { pc ->
+            return dev.nuvioremote.watch.Computers.state(pc)?.takeIf { it.screen == "player" }?.playing
+        }
         val out = runCatching { shell(host.trim(), "dumpsys media_session") }.getOrNull() ?: return null
         val at = Wire.nuvioSessionAt(out)
         if (at < 0) return null
@@ -123,6 +136,13 @@ object TvKeys {
     fun openLink(context: Context, host: String, uri: String, onDone: (String?) -> Unit = {}) {
         init(context)
         if (host.isBlank()) return onDone("Pick your TV first.")
+        dev.nuvioremote.watch.Computers.fromHost(host)?.let { pc ->
+            scope.launch {
+                val why = runCatching { dev.nuvioremote.watch.Computers.open(pc, uri) }.exceptionOrNull()?.let { "Can't reach ${pc.name}." }
+                withContext(Dispatchers.Main) { onDone(why) }
+            }
+            return
+        }
         scope.launch {
             val why = try {
                 val tv = host.trim()
@@ -144,7 +164,7 @@ object TvKeys {
      */
     fun type(context: Context, host: String, text: String) {
         init(context)
-        if (host.isBlank() || text.isEmpty()) return
+        if (host.isBlank() || text.isEmpty() || dev.nuvioremote.watch.Computers.isComputer(host)) return
         scope.launch {
             try {
                 for (chunk in text.chunked(40)) {
@@ -161,7 +181,7 @@ object TvKeys {
     /** What's on the TV's screen now, as a PNG (null when it can't be taken, e.g. a DRM-protected player). */
     suspend fun screenshot(context: Context, host: String): ByteArray? {
         init(context)
-        if (host.isBlank()) return null
+        if (host.isBlank() || dev.nuvioremote.watch.Computers.isComputer(host)) return null
         return runCatching {
             val b64 = shell(host.trim(), "screencap -p | base64 -w 0 2>/dev/null || screencap -p | base64")
                 .filter { !it.isWhitespace() }

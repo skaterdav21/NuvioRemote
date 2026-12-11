@@ -102,6 +102,8 @@ private fun rememberTarget(context: Context, m: Party.Member) {
 fun SendToSheet(
     remote: Remote, title: String, subtitle: String, note: String, onDismiss: () -> Unit,
     onEvery: ((List<Party.Member>) -> Unit)? = null,
+    /** Moving what plays: computers with Nuvio Desktop are targets too. */
+    withComputers: Boolean = false,
     onPick: (Party.Member) -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -112,7 +114,10 @@ fun SendToSheet(
         remote.searchTvs()
         DlnaFinder.search()
     }
-    val (rows, seen) = targets(remote)
+    val (tvRows, tvSeen) = targets(remote)
+    val pcs = if (withComputers) Computers.found.map { Party.Member(Computers.hostOf(it), it.name) } else emptyList()
+    val rows = tvRows.filterNot { Computers.isComputer(it.host) } + pcs
+    val seen = tvSeen + pcs.map { it.host }
     val last = remote.lastCast
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

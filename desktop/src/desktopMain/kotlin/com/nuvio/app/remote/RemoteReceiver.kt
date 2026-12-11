@@ -63,7 +63,9 @@ object RemoteReceiver {
             }
             "/command" -> {
                 val cmd = when (body.lowercase()) {
-                    "play_pause", "play", "pause" -> PlayerCommand.TogglePlayback
+                    "play_pause" -> PlayerCommand.TogglePlayback
+                    "pause" -> if (RemotePlayer.now?.playing == false) return reply(ex, 200, "ok") else PlayerCommand.TogglePlayback
+                    "play" -> if (RemotePlayer.now?.playing == true) return reply(ex, 200, "ok") else PlayerCommand.TogglePlayback
                     "seek_back", "rewind" -> PlayerCommand.SeekBack
                     "seek_forward", "fast_forward" -> PlayerCommand.SeekForward
                     "volume_up" -> PlayerCommand.VolumeUp
@@ -84,11 +86,21 @@ object RemoteReceiver {
 
     private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-    private fun state(): String = when (val p = AppPresenceState.current.value) {
-        is PresenceSnapshot.Player -> "{\"screen\":\"player\",\"title\":${q(p.title)},\"episode\":${q(p.episodeLabel.orEmpty())}," +
-            "\"poster\":${q(p.posterUrl.orEmpty())},\"playing\":${p.isPlaying},\"positionMs\":${p.positionMs},\"durationMs\":${p.durationMs}}"
-        is PresenceSnapshot.Details -> "{\"screen\":\"details\",\"title\":${q(p.title)}}"
-        else -> "{\"screen\":\"browse\"}"
+    private fun state(): String {
+        val n = RemotePlayer.now
+        val p = AppPresenceState.current.value
+        if (n != null) {
+            return "{\"screen\":\"player\",\"title\":${q(n.title)},\"episode\":${q((p as? PresenceSnapshot.Player)?.episodeLabel.orEmpty())}," +
+                "\"poster\":${q((p as? PresenceSnapshot.Player)?.posterUrl.orEmpty())},\"playing\":${n.playing}," +
+                "\"positionMs\":${n.positionNow()},\"durationMs\":${n.durationMs},\"metaId\":${q(n.metaId)},\"type\":${q(n.type)}," +
+                "\"videoId\":${q(n.videoId.orEmpty())},\"season\":${n.season ?: -1},\"episode_number\":${n.episode ?: -1}}"
+        }
+        return when (p) {
+            is PresenceSnapshot.Player -> "{\"screen\":\"player\",\"title\":${q(p.title)},\"episode\":${q(p.episodeLabel.orEmpty())}," +
+                "\"poster\":${q(p.posterUrl.orEmpty())},\"playing\":${p.isPlaying},\"positionMs\":${p.positionMs},\"durationMs\":${p.durationMs}}"
+            is PresenceSnapshot.Details -> "{\"screen\":\"details\",\"title\":${q(p.title)}}"
+            else -> "{\"screen\":\"browse\"}"
+        }
     }
 
     private fun info(): String {

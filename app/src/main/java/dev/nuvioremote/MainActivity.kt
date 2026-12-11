@@ -409,13 +409,36 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
      */
     fun moveWatch(from: dev.nuvioremote.party.Watching.OnTv, to: Party.Member) {
         val item = from.item ?: return
-        val s = from.showing
+        val sh = from.showing
         val at = (from.positionAt(android.os.SystemClock.elapsedRealtime()) - 3_000).coerceAtLeast(0)
         TvKeys.press(context, from.host, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
-        val season = if (s.series) s.season.coerceAtLeast(1) else 1
-        val episode = if (s.series) s.episode.coerceAtLeast(1) else 1
+        handoff(item, if (sh.series) sh.season.coerceAtLeast(1) else 1, if (sh.series) sh.episode.coerceAtLeast(1) else 1, at, to)
+    }
+
+    /** Continue what a computer plays (Nuvio Desktop) on another TV, from the same spot. */
+    fun moveFromComputer(pc: dev.nuvioremote.watch.Computers.Computer, st: dev.nuvioremote.watch.Computers.State, to: Party.Member) {
+        if (st.metaId.isBlank()) {
+            android.widget.Toast.makeText(context, "Update Nuvio Desktop on ${pc.name} (desktop-latest) to move what it plays.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        scope.launch {
+            // The spot right now (the card's may be seconds old), then pause it there.
+            val now = runCatching { dev.nuvioremote.watch.Computers.state(pc) }.getOrNull()?.takeIf { it.metaId == st.metaId } ?: st
+            runCatching { dev.nuvioremote.watch.Computers.command(pc, "pause") }
+            val at = (now.positionMs - 2_000).coerceAtLeast(0)
+            val item = Meta.Item(now.metaId, now.title, now.series)
+            handoff(item, if (now.series) now.season.coerceAtLeast(1) else 1, if (now.series) now.episodeNumber.coerceAtLeast(1) else 1, at, to)
+        }
+    }
+
+    /**
+     * Carries on [item] at [atMs] on [to], which becomes your TV: a box opens it in Nuvio and is then put on the exact
+     * spot through its media session; a computer opens its page (Nuvio Desktop resumes from the account); a smart TV
+     * casts it from that spot once a source is picked.
+     */
+    private fun handoff(item: Meta.Item, season: Int, episode: Int, atMs: Long, to: Party.Member) {
         if (to.kind == Party.Kind.Tv) {
-            partyPick = PartyPick(item, season, episode, null, castTo = to, startMs = at)
+            partyPick = PartyPick(item, season, episode, null, castTo = to, startMs = atMs)
             return
         }
         if (smartTv != null) {
@@ -423,9 +446,30 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             prefs.edit().remove("smartTv.host").remove("smartTv.name").remove("smartTv.location").apply()
         }
         pick(to.host, to.name, openPending = false)
+        if (dev.nuvioremote.watch.Computers.isComputer(to.host)) {
+            scope.launch { delay(1_500); play(item, season, episode) }
+            return
+        }
         scope.launch {
             delay(2_500)    // Nuvio saves the spot to the account as it pauses
             play(item, season, episode)
+            // Then the exact spot: wait for Nuvio's player on the box, and seek it if it started elsewhere.
+            val link = dev.nuvioremote.party.PartyLink(context, to.host)
+            try {
+                link.startHelper()
+                val started = android.os.SystemClock.elapsedRealtime()
+                while (android.os.SystemClock.elapsedRealtime() - started < 150_000) {
+                    delay(2_000)
+                    val r = runCatching { link.read("*") }.getOrNull() ?: continue
+                    if (!dev.nuvioremote.sync.Wire.isNuvio(r.pkg) || r.play != dev.nuvioremote.sync.Play.Playing) continue
+                    val target = atMs + 1_500
+                    if (kotlin.math.abs(r.positionMs - target) > 8_000) link.seek(r.pkg, target)
+                    android.widget.Toast.makeText(context, "Picked up at ${dev.nuvioremote.sync.Sync.time(target)} on ${to.name}", android.widget.Toast.LENGTH_SHORT).show()
+                    break
+                }
+            } finally {
+                link.close()
+            }
         }
     }
 
@@ -595,6 +639,12 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             tvSheet = true
             return
         }
+        // A computer with Nuvio Desktop: its page there (it resumes from your account's spot).
+        if (dev.nuvioremote.watch.Computers.isComputer(host)) {
+            val type = if (item.series) "series" else "movie"
+            openOnTv("nuvio://meta?type=$type&id=${android.net.Uri.encode(item.id)}", "Opening ${item.name} on $tvLabel…")
+            return
+        }
         val what = item.name.ifBlank { "Title" } + if (item.series) " · S$season E$episode" else ""
         val tv = tvLabel
         send = Send.Busy(what, tv)
@@ -651,15 +701,24 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             // Following the TV that's playing: every box on the Wi-Fi that lets this phone in.
             if (remote.followActive) for (t in remote.tvs) if (t.ready) add(t.host to t.name)
         }
-        dev.nuvioremote.party.Watching.setBoxes(boxes)
+        dev.nuvioremote.party.Watching.setBoxes(boxes.filterNot { dev.nuvioremote.watch.Computers.isComputer(it.first) })
     }
     // The remote follows the box that's playing: the Shield playing, the onn asleep, the remote goes to the Shield.
     val active by dev.nuvioremote.party.Watching.active.collectAsState()
-    LaunchedEffect(active, remote.followActive) {
+    // Computers' players, checked every 10 seconds while the app is open (for following and their cards).
+    LaunchedEffect(Unit) {
+        while (true) {
+            runCatching { dev.nuvioremote.watch.Computers.poll() }
+            delay(10_000)
+        }
+    }
+    LaunchedEffect(active, remote.followActive, dev.nuvioremote.watch.Computers.states.toMap()) {
         if (!remote.followActive || party.active) return@LaunchedEffect
         // Picked by hand a moment ago: that choice wins for 10 minutes.
         if (android.os.SystemClock.elapsedRealtime() - remote.pickedByHandAt < 10 * 60_000L) return@LaunchedEffect
-        val playing = active.filter { it.playing }
+        val pcs = dev.nuvioremote.watch.Computers.states.filter { it.value.screen == "player" && it.value.playing }
+            .map { (h, st) -> dev.nuvioremote.party.Watching.Active(h, dev.nuvioremote.watch.Computers.fromHost(h)?.name ?: st.title, "nuvio.desktop", true) }
+        val playing = active.filter { it.playing } + pcs
         if (playing.isEmpty() || playing.any { it.host == remote.host.trim() }) return@LaunchedEffect
         val best = playing.firstOrNull { dev.nuvioremote.sync.Wire.isNuvio(it.pkg) } ?: playing.first()
         remote.pick(best.host, best.name.ifBlank { best.host }, openPending = false)
@@ -972,7 +1031,7 @@ private fun HomeScreen(
                         PlayingNowCard(remote, on, party, open = { on.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     // Nuvio Desktop on a Mac or PC (with the remote's receiver): its remote and Watch Together.
-                    item(key = "computers") { dev.nuvioremote.watch.ComputersCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+                    item(key = "computers") { dev.nuvioremote.watch.ComputersCard(remote, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     item {
                         val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
                             val m = rows["Popular movies"].orEmpty().filter { it.background != null }.take(4)
@@ -1717,6 +1776,29 @@ private fun TvSheet(remote: Remote) {
                 )
             }
             SmartTvList(remote)
+            // Computers with Nuvio Desktop: one can be "your TV" too (the remote drives its player).
+            for (pc in dev.nuvioremote.watch.Computers.found) {
+                val h = dev.nuvioremote.watch.Computers.hostOf(pc)
+                val mine = remote.host == h
+                Surface(
+                    onClick = { remote.pick(h, pc.name) },
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.Apps, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(pc.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (mine) "Your TV · Nuvio on ${pc.os}" else "Nuvio on ${pc.os.ifBlank { "a computer" }}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { remote.setFollow(!remote.followActive) }.padding(vertical = 6.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

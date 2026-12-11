@@ -1095,6 +1095,7 @@ fun PlayingNowCard(
             remote, on.item.name, "Continue on another TV from ${Sync.time(on.positionAt(now))}",
             "It pauses on ${on.name} and carries on there from the same spot: in Nuvio on a box, or in a smart TV's own player once you pick a source.",
             onDismiss = { moving = false },
+            withComputers = true,
         ) { tv -> moving = false; remote.moveWatch(on, tv) }
     }
     Surface(
