@@ -45,13 +45,15 @@ object TorBox {
     }
 
     /** A TorBox key inside your addons' links (Torrentio, Comet and friends carry it in their config), if any. */
-    fun keyFromAddons(urls: List<String>): String? = urls.asSequence()
-        .filter { it.contains("torbox", ignoreCase = true) }
-        .mapNotNull { u ->
-            val decoded = runCatching { java.net.URLDecoder.decode(u, "UTF-8") }.getOrDefault(u)
-            Regex("""torbox[^0-9a-fA-F]{0,24}(""" + keyShape.pattern + ")", RegexOption.IGNORE_CASE).find(decoded)?.groupValues?.get(1)
-                ?: decodeBase64Config(decoded)
-        }.firstOrNull()
+    fun keyFromAddons(urls: List<String>): String? = urls.asSequence().mapNotNull { u ->
+        val decoded = runCatching { java.net.URLDecoder.decode(u, "UTF-8") }.getOrDefault(u)
+        keyNearTorBox(decoded) ?: decodeBase64Config(decoded)
+    }.firstOrNull()
+
+    /** A key-shaped value shortly after the word "torbox" (torbox=KEY, "service":"torbox","apiKey":"KEY"). */
+    private fun keyNearTorBox(text: String): String? =
+        Regex("""torbox.{0,48}?(""" + keyShape.pattern + ")", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(text)?.groupValues?.get(1)
 
     /** Some addons keep their config as base64 JSON in the link. */
     private fun decodeBase64Config(url: String): String? = url.split('/').asSequence()
@@ -60,8 +62,7 @@ object TorBox {
             runCatching { String(java.util.Base64.getUrlDecoder().decode(part.trimEnd('='))) }.getOrNull()
                 ?: runCatching { String(java.util.Base64.getDecoder().decode(part)) }.getOrNull()
         }
-        .filter { it.contains("torbox", ignoreCase = true) }
-        .mapNotNull { Regex("""torbox[^0-9a-fA-F]{0,24}(""" + keyShape.pattern + ")", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1) }
+        .mapNotNull(::keyNearTorBox)
         .firstOrNull()
 
     /** Everything in the library, newest first. */
