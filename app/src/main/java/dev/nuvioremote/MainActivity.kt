@@ -743,7 +743,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         // Live TV and YouTube, over Home, under the party bar.
         LaunchedEffect(MainActivity.pendingSection) {
             MainActivity.pendingSection?.let {
-                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps") }
+                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud") }
                 MainActivity.pendingSection = null
             }
         }
@@ -761,6 +761,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
                 "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = { remote.watch = null })
                 "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
                 "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null })
+                "cloud" -> dev.nuvioremote.watch.TorBoxScreen(remote, back = { remote.watch = null })
             }
         }
 
@@ -1065,6 +1066,7 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
         Triple("live", "Live TV", AppIcons.LiveTv),
         Triple("tube", "YouTube", AppIcons.Tube),
         Triple("apps", "Apps", AppIcons.Apps),
+        Triple("cloud", "TorBox", AppIcons.Cloud),
     )
     Surface(
         shape = RoundedCornerShape(32.dp),
