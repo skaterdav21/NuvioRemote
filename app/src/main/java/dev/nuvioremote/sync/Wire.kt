@@ -188,6 +188,29 @@ object Wire {
         return (p.contains("nuvio") || p.contains("notflix")) && !p.contains("remote") && !p.contains("updater") && !p.contains("setup")
     }
 
+    /**
+     * What a link player (Just Player, mpv, VLC, MX) plays when Nuvio or a fork (Notflix Launcher, Nuvio Launcher) set
+     * to an external player opened it: Nuvio passes the show or movie's name as the title, or the file's name
+     * ("Show.S01E02.1080p.mkv"), which is cleaned up here. Null for other apps' sessions and blank titles.
+     */
+    fun showingExternal(r: Reading): Showing? {
+        if (urlPlayers.none { it.pkg == r.pkg } || r.title.isBlank()) return null
+        var t = r.title.trim()
+        if (t.startsWith("http", ignoreCase = true)) return null
+        t = t.replace(Regex("\\.(mkv|mp4|avi|m4v|ts|webm|mov)$", RegexOption.IGNORE_CASE), "")
+        val ep = Regex("[Ss](\\d{1,2})[ ._-]?[Ee](\\d{1,3})").find(t)
+        val year = Regex("(?:^|[ .(\\[_-])((?:19|20)\\d{2})(?:[ .)\\]_-]|$)").find(t)
+        val cut = listOfNotNull(ep?.range?.first, year?.range?.first?.takeIf { it > 0 }).minOrNull()
+        val name = (if (cut != null) t.substring(0, cut) else t).replace(Regex("[._]+"), " ").trim(' ', '-', '(', '[')
+        if (name.isBlank()) return null
+        return Showing(
+            name = name,
+            season = ep?.groupValues?.get(1)?.toIntOrNull() ?: 0,
+            episode = ep?.groupValues?.get(2)?.toIntOrNull() ?: 0,
+            year = if (ep == null) year?.groupValues?.get(1) else null,
+        )
+    }
+
     /** Whether [pkg] is Nuvio or one of its forks. */
     fun isNuvio(pkg: String): Boolean = pkg in nuvioPackages || looksNuvio(pkg)
 

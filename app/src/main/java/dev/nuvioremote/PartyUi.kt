@@ -1155,7 +1155,8 @@ fun PlayingNowCard(
                     Text("Move")
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
+                // A computer's player can't host a party (it has no sync helper): Move covers it.
+                if (!dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
                     Icon(AppIcons.Party, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(

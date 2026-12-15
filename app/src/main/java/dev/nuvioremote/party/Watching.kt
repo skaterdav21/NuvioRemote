@@ -60,6 +60,41 @@ object Watching {
     private val links = HashMap<String, PartyLink>()
     private val titles = HashMap<String, Meta.Item?>()
     private var poll: Job? = null
+    /** Per box or computer: the paused spot and when it was first seen there (elapsedRealtime). */
+    private val pausedAt = HashMap<String, Pair<Long, Long>>()
+
+    /** Paused this long on the same spot: left, not watching any more. */
+    private const val STALE_MS = 20 * 60_000L
+
+    /** True once [host] has been paused at [positionMs] for [STALE_MS]. */
+    private fun pausedTooLong(host: String, positionMs: Long): Boolean {
+        val now = now()
+        val prev = pausedAt[host]
+        val since = if (prev != null && kotlin.math.abs(prev.first - positionMs) < 3_000) prev.second
+        else now.also { pausedAt[host] = positionMs to it }
+        return now - since > STALE_MS
+    }
+
+    /**
+     * A paused session is only "watching" while the box is awake with that player on screen: Nuvio keeps its paused
+     * session after you go home, start another app or the box sleeps, and it said "Paused on Living room" for days.
+     */
+    private suspend fun stillWatching(host: String, link: PartyLink, pkg: String, positionMs: Long): Boolean {
+        if (pausedTooLong(host, positionMs)) return false
+        val out = try {
+            link.shell("dumpsys power | grep -m1 mWakefulness=; " + Wire.FRONT_COMMAND, 6_000)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return true     // can't tell: keep it
+        }
+        if (Regex("mWakefulness=(Asleep|Dozing)").containsMatchIn(out)) return false
+        // The app in front ("mCurrentFocus=Window{… u0 com.brouken.player/…}"): still the player, or the screensaver
+        // or Home took over.
+        val front = Regex("\\s([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/").find(out.substringAfter("mCurrentFocus=", out.substringAfter("mFocusedApp=", "")))
+            ?.groupValues?.get(1)
+        return front == null || front == pkg
+    }
 
     /** The boxes to look at (host, name): those found on the Wi-Fi with USB debugging on. */
     fun setBoxes(list: List<Pair<String, String>>) {
@@ -107,14 +142,33 @@ object Watching {
                 } catch (e: Exception) {
                     null
                 } ?: return@async null
+                if (x.play == Play.Playing) pausedAt.remove(host)
+                // Paused, but gone from the screen (home, another app, asleep) or untouched for 20 min: not watching.
+                if (x.play == Play.Paused && !stillWatching(host, link, x.pkg, x.positionMs)) return@async null
                 if (x.play == Play.Playing || x.play == Play.Paused) seen += Active(host, name, x.pkg, x.play == Play.Playing)
                 if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) return@async null
-                val s = Wire.showing(x) ?: return@async null
+                // Nuvio's own player, or a link player (Just Player, mpv, VLC, MX) that Nuvio or Notflix Launcher
+                // handed the source to: they show the title Nuvio passed.
+                val s = Wire.showing(x) ?: Wire.showingExternal(x) ?: return@async null
                 OnTv(host, name, s, title(s), x.play == Play.Playing, x.positionMs, x.durationMs, x.at)
             }
-        }.awaitAll().filterNotNull()
-        _state.value = found
+        }.awaitAll().filterNotNull() + computers()
+        // What's playing first, then what's paused.
+        _state.value = found.sortedByDescending { it.playing }
         _active.value = seen.toList()
+    }
+
+    /** Nuvio Desktop players (Computers, checked by Home every 10 s) as OnTv: shown, moved and controlled like a box. */
+    private suspend fun computers(): List<OnTv> = dev.nuvioremote.watch.Computers.states.toMap().mapNotNull { (h, st) ->
+        if (st.screen != "player" || st.title.isBlank()) return@mapNotNull null
+        if (st.playing) pausedAt.remove(h) else if (pausedTooLong(h, st.positionMs)) return@mapNotNull null
+        val series = st.series && st.season > 0 && st.episodeNumber > 0
+        val showing = Showing(
+            st.title, if (series) st.season else 0, if (series) st.episodeNumber else 0,
+            imdbId = st.metaId.takeIf { it.startsWith("tt") },
+        )
+        val item = title(showing) ?: st.metaId.takeIf { it.isNotBlank() }?.let { Meta.Item(it, st.title, st.series) }
+        OnTv(h, dev.nuvioremote.watch.Computers.fromHost(h)?.name ?: "Computer", showing, item, st.playing, st.positionMs, st.durationMs, now())
     }
 
     /** The title Nuvio plays: by the IMDb id in its poster's link, else the best match by name. Remembered. */
