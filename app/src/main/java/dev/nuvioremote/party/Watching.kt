@@ -124,6 +124,11 @@ object Watching {
         links.clear()
     }
 
+    /** Looks now and returns when done (the Rescan button). */
+    suspend fun lookNow() {
+        if (::app.isInitialized) look()
+    }
+
     /** Look again soon (after a play, a party's end). */
     fun refresh() {
         if (poll == null || !::app.isInitialized) return

@@ -55,7 +55,7 @@ object Computers {
     }
 
     /** Sweeps the Wi-Fi (its /24) for receivers; a few seconds. */
-    suspend fun search(context: Context): List<Computer> {
+    suspend fun search(context: Context, full: Boolean = false): List<Computer> {
         init(context)
         if (searching) return found.toList()
         searching = true
@@ -64,7 +64,7 @@ object Computers {
             val now = android.os.SystemClock.elapsedRealtime()
             // The ones known answer quickly; the whole network is swept at most every 10 minutes (it's 254 calls).
             val known = coroutineScope { found.toList().map { c -> async(Dispatchers.IO) { probe(c.host) } }.awaitAll().filterNotNull() }
-            val hits = if (known.isNotEmpty() && now - lastSweep < 10 * 60_000L) known else {
+            val hits = if (!full && known.isNotEmpty() && now - lastSweep < 10 * 60_000L) known else {
                 lastSweep = now
                 val gate = Semaphore(48)
                 coroutineScope {

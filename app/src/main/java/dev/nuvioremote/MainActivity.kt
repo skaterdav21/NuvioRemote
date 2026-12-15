@@ -1,5 +1,11 @@
 package dev.nuvioremote
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -364,6 +370,62 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         scope.launch {
             delay(8_000)
             lookingForTvs = false
+        }
+    }
+
+    /** The Rescan button is working. */
+    var rescanning by mutableStateOf(false)
+        private set
+
+    /**
+     * Rescan (the button beside your TV): finds the boxes and computers on the Wi-Fi again, checks what each plays,
+     * and connects the remote to the right one: the one playing (Nuvio and its forks first), else your TV if it's
+     * still there, else the first one found.
+     */
+    fun rescan() {
+        if (rescanning) return
+        rescanning = true
+        searchTvs()
+        scope.launch {
+            try {
+                val pcs = async { runCatching { dev.nuvioremote.watch.Computers.search(context, full = true) } }
+                delay(4_500)    // the Wi-Fi search and the knocks on known boxes
+                pcs.await()
+                runCatching { dev.nuvioremote.watch.Computers.poll() }
+                delay(300)      // Home hands the boxes found to Watching
+                dev.nuvioremote.party.Watching.lookNow()
+                val active = dev.nuvioremote.party.Watching.active.value.filter { it.playing }
+                val box = active.firstOrNull { dev.nuvioremote.sync.Wire.isNuvio(it.pkg) } ?: active.firstOrNull()
+                val pc = dev.nuvioremote.watch.Computers.states.entries.firstOrNull { it.value.screen == "player" && it.value.playing }
+                val h = host.trim()
+                val stillHere = when {
+                    smartTv != null -> true
+                    h.isBlank() -> false
+                    dev.nuvioremote.watch.Computers.isComputer(h) ->
+                        dev.nuvioremote.watch.Computers.found.any { dev.nuvioremote.watch.Computers.hostOf(it) == h }
+                    else -> tvs.any { it.ready && it.host == h }
+                }
+                val target: Pair<String, String>? = when {
+                    box != null -> box.host to box.name
+                    pc != null -> pc.key to (dev.nuvioremote.watch.Computers.fromHost(pc.key)?.name ?: "Computer")
+                    stillHere -> null
+                    else -> tvs.firstOrNull { it.ready }?.let { it.host to it.name }
+                        ?: dev.nuvioremote.watch.Computers.found.firstOrNull()?.let { dev.nuvioremote.watch.Computers.hostOf(it) to it.name }
+                }
+                val playing = box != null || pc != null
+                val msg = when {
+                    target != null && (target.first != h || smartTv != null) -> {
+                        pick(target.first, target.second, openPending = false)
+                        if (playing) "Connected to ${target.second} (playing)" else "Connected to ${target.second}"
+                    }
+                    target != null || stillHere -> "Connected to $tvLabel" + if (playing) " (playing)" else ""
+                    else -> "No TVs found on this Wi-Fi"
+                }
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                showNotification()
+            } finally {
+                rescanning = false
+            }
         }
     }
 
@@ -952,7 +1014,11 @@ private fun HomeScreen(
             }
         }
         // The TV on its own line, so the title and buttons never get squeezed (long TV names included).
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) { TvChip(remote) }
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f, fill = false)) { TvChip(remote) }
+            Spacer(Modifier.width(8.dp))
+            RescanButton(remote)
+        }
         SearchField(query, onQuery, searching, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
         LazyColumn(state = list, modifier = Modifier.fillMaxSize().imePadding()) {
@@ -1211,6 +1277,28 @@ private fun TvChip(remote: Remote) {
                 if (!remote.hasTv) "Pick TV" else remote.tvLabel,
                 style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 260.dp),
+            )
+        }
+    }
+}
+
+/** Rescan: finds the TVs again and connects to the one playing (spins while it works). */
+@Composable
+private fun RescanButton(remote: Remote) {
+    val turn = rememberInfiniteTransition(label = "rescan")
+    val angle by turn.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "angle")
+    Surface(
+        onClick = { remote.rescan() },
+        enabled = !remote.rescanning,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.size(40.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                AppIcons.Sync, "Rescan TVs",
+                Modifier.size(20.dp).graphicsLayer { rotationZ = if (remote.rescanning) angle else 0f },
+                tint = if (remote.rescanning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
         }
     }
