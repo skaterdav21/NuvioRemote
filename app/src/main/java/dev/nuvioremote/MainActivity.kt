@@ -322,7 +322,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 
     /** What the Wi-Fi announcement (mDNS) found, and the saved TV when it answers directly (announcements get lost). */
     private var announced = emptyList<TvFinder.Tv>()
-    private var answered: TvFinder.Tv? = null
+    /** Boxes that answered a direct knock on their ADB port: the saved one and every box seen before. */
+    private var answered: List<TvFinder.Tv> = emptyList()
 
     val finder = TvFinder(context) { found ->
         announced = found
@@ -330,9 +331,9 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     private fun updateTvs() {
-        val a = answered
-        val found = if (a == null || announced.any { it.host == a.host && it.ready }) announced
-        else announced.filter { it.host != a.host } + a
+        // Many boxes (the onn among them) don't announce ADB on the Wi-Fi: the knocked ones count as found too.
+        val knocked = answered.filter { a -> announced.none { it.host == a.host && it.ready } }
+        val found = announced.filter { t -> knocked.none { it.host == t.host } } + knocked
         tvs = found.sortedBy { !it.ready }
         Party.seen(tvs)
         TvControls.remember(context, tvs.filter { it.ready }.map { it.host to it.name })
@@ -349,11 +350,16 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         lookingForTvs = true
         val saved = host.trim()
         scope.launch {
-            if (saved.isNotEmpty()) {
-                val up = TvFinder.answers(saved)
-                answered = if (up) TvFinder.Tv(saved, tvName.ifBlank { "Android TV" }, ready = true) else null
-                updateTvs()
-            }
+            // The saved TV (when it's a box) and every box seen before, all at once: the remote must still see the
+            // onn and the Shield while "your TV" is the MacBook, a smart TV, or a box that doesn't announce itself.
+            val candidates = buildList {
+                if (saved.isNotEmpty() && !dev.nuvioremote.watch.Computers.isComputer(saved)) add(saved to tvName.ifBlank { "Android TV" })
+                addAll(TvControls.known(context))
+            }.distinctBy { it.first }
+            if (candidates.isEmpty()) return@launch
+            answered = candidates.map { (h, n) -> async { if (TvFinder.answers(h)) TvFinder.Tv(h, n.ifBlank { h }, ready = true) else null } }
+                .awaitAll().filterNotNull()
+            updateTvs()
         }
         scope.launch {
             delay(8_000)
@@ -698,8 +704,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         val boxes = buildList {
             if (remote.smartTv == null && remote.host.isNotBlank()) add(remote.host.trim() to remote.tvName.ifBlank { remote.host.trim() })
             for (m in party.members) if (m.kind == Party.Kind.Box) add(m.host to m.name.ifBlank { m.host })
-            // Following the TV that's playing: every box on the Wi-Fi that lets this phone in.
-            if (remote.followActive) for (t in remote.tvs) if (t.ready) add(t.host to t.name)
+            // Every box on the Wi-Fi that lets this phone in: what any of them plays shows up (and can be followed).
+            for (t in remote.tvs) if (t.ready) add(t.host to t.name)
         }
         dev.nuvioremote.party.Watching.setBoxes(boxes.filterNot { dev.nuvioremote.watch.Computers.isComputer(it.first) })
     }
