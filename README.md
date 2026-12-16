@@ -52,6 +52,21 @@ Pick the screen, then the source; it plays the way a party does on one TV: resum
 phone's relay for links the TV can't open, Wake-on-LAN, and the remote and notification controls. The party's saved
 TVs aren't touched. The last screen cast to is offered first.
 
+## Home & speed (3.36)
+
+Apps → **Home & speed**, per box:
+
+- **Launcher picker.** Every launcher on the box, with the one Home opens now. Tap one to make it Home.
+- **Make Notflix the only launcher.** Sets Notflix Launcher as Home, grants it `WRITE_SECURE_SETTINGS` (so it keeps
+  itself Home after updates), notification access, keeps it running, then checks Home really opens Notflix. Only
+  then does it disable the stock launcher (Google TV, Android TV Home, Leanback) and, by default, uninstall it for
+  the TV's user so it stays gone after a restart. If the check fails it stops with the stock launcher untouched.
+  Same commands as Notflix's own setup page.
+- **Bring back the TV's launcher.** `install-existing` + `pm enable` for the stock launchers, then Home again.
+- **Tune-up.** Animations Normal / Fast / Off; turn off Google background extras (recommendations, Play Games,
+  Play Movies, feedback and so on; never casting, Play Store, Play Services or voice); compile Notflix, Nuvio and the
+  players ahead of time; free memory; compile every app (`bg-dexopt-job`). **Undo tune-up** turns it all back.
+
 ## Watch party
 
 1. Tap the party button (two people) at the top, tick the TVs, and turn on **Party mode**.

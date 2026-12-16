@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -115,7 +116,7 @@ private fun guessName(pkg: String): String {
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AppsScreen(remote: Remote, back: () -> Unit) {
+fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}) {
     BackHandler(onBack = back)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -187,6 +188,11 @@ fun AppsScreen(remote: Remote, back: () -> Unit) {
                 Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                     Text("Apps", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (boxes.isNotEmpty()) TextButton(onClick = onHomeSetup) {
+                        Icon(Icons.Rounded.Home, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Home & speed")
+                    }
                     if (list == null && link != null) LoadingIndicator(Modifier.size(28.dp))
                     else IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
                 }

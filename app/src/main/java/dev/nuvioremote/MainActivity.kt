@@ -873,7 +873,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         // Live TV and YouTube, over Home, under the party bar.
         LaunchedEffect(MainActivity.pendingSection) {
             MainActivity.pendingSection?.let {
-                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud") }
+                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home") }
                 MainActivity.pendingSection = null
             }
         }
@@ -890,7 +890,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             when (last) {
                 "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = { remote.watch = null })
                 "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
-                "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null })
+                "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null }, onHomeSetup = { remote.watch = "home" })
+                "home" -> dev.nuvioremote.watch.HomeSetupScreen(remote, back = { remote.watch = "apps" })
                 "cloud" -> dev.nuvioremote.watch.TorBoxScreen(remote, back = { remote.watch = null })
             }
         }
@@ -1211,7 +1212,7 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
     ) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((key, label, icon) in tabs) {
-                val on = current == key
+                val on = current == key || (key == "apps" && current == "home")
                 Box(
                     Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
                         .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
