@@ -154,7 +154,20 @@ object HomeSetup {
     // MARK: Commands
 
     /** One step of a run, shown with a tick or a cross. [critical] steps stop the run when they fail. */
-    data class Step(val label: String, val command: String, val critical: Boolean = false, val timeoutMs: Long = 30_000)
+    /**
+     * One step of a run, shown with a tick or a cross. [critical] steps stop the run when they fail. A step with
+     * [expect] passes only when its output names that package, and is retried for a few seconds first (Android hands
+     * Home over a moment after it's asked). A failed [removesStock] step, or a failed check after one, makes the
+     * screen put the stock launcher back.
+     */
+    data class Step(
+        val label: String,
+        val command: String,
+        val critical: Boolean = false,
+        val timeoutMs: Long = 30_000,
+        val expect: String? = null,
+        val removesStock: Boolean = false,
+    )
 
     fun setHome(component: String) = "cmd package set-home-activity $component"
 
@@ -190,35 +203,47 @@ object HomeSetup {
         STOCK.map { "pm enable $it" } + "pm enable $GOOGLE_TV_SETUP").joinToString("; ") { "$it >/dev/null 2>&1" } + "; true"
 
     /**
-     * The full takeover: Notflix is Home, keeps itself Home and running, the stock launcher goes, and the box lands on
-     * Notflix. The stock launcher is only removed after the box confirms Notflix answers Home ([verifyHome]); if it
-     * doesn't, the run stops there with the stock launcher untouched.
+     * The full takeover. Google TV won't hand Home to another app while its own launcher is on, so asking isn't enough
+     * there. Before the stock launcher goes, the box must list Notflix as a Home app ([canBeHome]), so Android always
+     * has it to fall back on. After, Home must open Notflix; if it doesn't, the screen brings the stock launcher back.
      */
     fun takeoverSteps(notflix: Launcher, stockOnBox: Collection<String>, remove: Boolean): List<Step> = buildList {
-        add(Step("Make Notflix the Home app", makeHomeCommand(notflix), critical = true))
+        add(Step("Ask Android to make Notflix Home", makeHomeCommand(notflix)))
         add(Step("Let Notflix re-apply its Home settings by itself after updates", "pm grant $NOTFLIX android.permission.WRITE_SECURE_SETTINGS"))
         add(Step("Notifications for the bell on Home", "cmd notification allow_listener $NOTFLIX_LISTENER"))
         add(Step("Keep Notflix running in the background", keepRunning(NOTFLIX)))
-        add(Step("Check Home opens Notflix", VERIFY_HOME, critical = true))
-        if (stockOnBox.isNotEmpty()) {
-            add(Step(if (remove) "Remove the TV's own launcher" else "Turn off the TV's own launcher", removeStockCommand(stockOnBox, remove), critical = true))
-            // The stock launcher held Home before; with it gone, say it again so nothing falls back to Android's chooser.
-            add(Step("Lock Home to Notflix", makeHomeCommand(notflix)))
-        }
+        addAll(homeSwap(notflix, "Notflix", stockOnBox, remove))
         add(Step("Compile Notflix so it starts faster (a minute or two)", compile(NOTFLIX), timeoutMs = 300_000))
         add(Step("Go Home", "input keyevent KEYCODE_HOME"))
     }
 
-    /** For a launcher other than Notflix: just Home, and the stock launcher off if asked. */
+    /** For a launcher other than Notflix: Home, and the stock launcher off if asked. */
     fun switchSteps(l: Launcher, stockOnBox: Collection<String>, removeStock: Boolean, remove: Boolean): List<Step> = buildList {
-        add(Step("Make ${l.label} the Home app", makeHomeCommand(l), critical = true))
         if (removeStock && !l.stock && stockOnBox.isNotEmpty()) {
-            add(Step("Check Home opens ${l.label}", VERIFY_HOME, critical = true))
-            add(Step(if (remove) "Remove the TV's own launcher" else "Turn off the TV's own launcher", removeStockCommand(stockOnBox, remove), critical = true))
-            add(Step("Lock Home to ${l.label}", makeHomeCommand(l)))
+            add(Step("Ask Android to make ${l.label} Home", makeHomeCommand(l)))
+            addAll(homeSwap(l, l.label, stockOnBox, remove))
+        } else {
+            add(Step("Make ${l.label} the Home app", makeHomeCommand(l), critical = true))
+            add(Step("Check Home opens ${l.label}", VERIFY_HOME, critical = true, expect = l.pkg, timeoutMs = 8_000))
         }
         add(Step("Go Home", "input keyevent KEYCODE_HOME"))
     }
+
+    /** Stock launcher out, [l] in, checked. Without stock launchers on the box it's just the check. */
+    private fun homeSwap(l: Launcher, name: String, stockOnBox: Collection<String>, remove: Boolean) = buildList {
+        if (stockOnBox.isNotEmpty()) {
+            add(Step("Check the box lists $name as a Home app", canBeHome, critical = true, expect = l.pkg))
+            add(Step(if (remove) "Remove the TV's own launcher" else "Turn off the TV's own launcher", removeStockCommand(stockOnBox, remove), critical = true, removesStock = true))
+            add(Step("Make $name the Home app", makeHomeCommand(l)))
+        }
+        add(Step("Check Home opens $name", VERIFY_HOME, critical = true, expect = l.pkg, timeoutMs = 8_000))
+    }
+
+    /** The Home apps the box has, as package/activity lines; [l]'s package must be among them. */
+    val canBeHome = "cmd package query-activities --brief $HOME_QUERY"
+
+    /** Whether [canBeHome]'s output lists [pkg]. */
+    fun listsHome(out: String, pkg: String) = parseHomes(out).any { it.pkg == pkg }
 
     /** The first step of putting the box back: stock launchers on. The screen then makes the first one it finds Home. */
     val restoreStep = Step("Bring back the TV's own launcher", restoreStock, critical = true)

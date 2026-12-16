@@ -98,17 +98,29 @@ class HomeSetupTest {
     }
 
     @Test
-    fun takeoverChecksHomeBeforeTouchingStock() {
+    fun takeoverOrderForGoogleTv() {
         val n = HomeSetup.Launcher(HomeSetup.NOTFLIX, "com.nuvio.tv.MainActivity")
         val steps = HomeSetup.takeoverSteps(n, listOf(HomeSetup.GOOGLE_TV), remove = true)
+        val listed = steps.indexOfFirst { it.command == HomeSetup.canBeHome }
+        val remove = steps.indexOfFirst { it.removesStock }
         val verify = steps.indexOfFirst { it.command == HomeSetup.VERIFY_HOME }
-        val remove = steps.indexOfFirst { "uninstall" in it.command }
-        assertTrue(verify in 0 until remove)
-        assertTrue(steps[verify].critical && steps[remove].critical)
+        // Listed as a Home app before the stock launcher goes; Home checked after it's gone.
+        assertTrue(listed in 0 until remove && remove < verify)
+        assertTrue(steps[listed].critical && steps[remove].critical && steps[verify].critical)
+        assertEquals(HomeSetup.NOTFLIX, steps[verify].expect)
         assertTrue("pm uninstall -k --user 0 ${HomeSetup.GOOGLE_TV}" in steps[remove].command)
-        assertTrue(steps.first().command.startsWith("cmd package set-home-activity com.nuvio.tv.notflixlauncher/com.nuvio.tv.MainActivity"))
-        // Nothing stock left: no removal step.
-        assertTrue(HomeSetup.takeoverSteps(n, emptyList(), remove = true).none { "disable-user" in it.command })
+        // Asking first never stops the run: Google TV refuses it while its launcher is on.
+        assertFalse(steps.first().critical)
+        // Nothing stock left: no removal step, still checked.
+        val none = HomeSetup.takeoverSteps(n, emptyList(), remove = true)
+        assertTrue(none.none { it.removesStock } && none.any { it.command == HomeSetup.VERIFY_HOME })
+    }
+
+    @Test
+    fun listsHomeFromBriefQuery() {
+        val out = "priority=0 preferredOrder=0\n  com.google.android.apps.tv.launcherx/.home.HomeActivity\npriority=0\n  com.nuvio.tv.notflixlauncher/com.nuvio.tv.MainActivity\n"
+        assertTrue(HomeSetup.listsHome(out, HomeSetup.NOTFLIX))
+        assertFalse(HomeSetup.listsHome("priority=0\n  com.google.android.apps.tv.launcherx/.home.HomeActivity", HomeSetup.NOTFLIX))
     }
 
     @Test

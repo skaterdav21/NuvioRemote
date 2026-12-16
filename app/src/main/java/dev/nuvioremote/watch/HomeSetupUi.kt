@@ -68,6 +68,7 @@ import dev.nuvioremote.AppIcons
 import dev.nuvioremote.Remote
 import dev.nuvioremote.party.PartyLink
 import dev.nuvioremote.watch.HomeSetup.Step
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** How a step of a run went. */
@@ -122,27 +123,53 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
         }
     }
 
-    /** Runs [steps] in order. A failed critical step stops the run; the rest are skipped. Returns whether all critical steps passed. */
-    suspend fun runSteps(title: String, steps: List<Step>, verifyPkg: String? = null): Boolean {
+    /**
+     * Runs [steps] in order. A failed critical step stops the run; the rest are skipped. A check ([Step.expect]) is
+     * retried for a few seconds. If the stock launcher was already taken out when the run stops, it's put back at once.
+     * Returns whether all critical steps passed.
+     */
+    suspend fun runSteps(title: String, steps: List<Step>): Boolean {
         val l = link ?: return false
         runTitle = title
         run.clear()
         run += steps.map { RunRow(it) }
         var ok = true
+        var stockOut = false
         for (row in run.toList()) {
             if (!ok) { row.state = StepState.SKIPPED; continue }
             row.state = StepState.RUNNING
-            val out = runCatching { l.shell(row.step.command, row.step.timeoutMs) }
-            val text = out.getOrElse { "Error: ${it.message}" }.trim()
-            val bad = out.isFailure || HomeSetup.failed(text) ||
-                (row.step.command == HomeSetup.VERIFY_HOME && verifyPkg != null && !HomeSetup.verifies(text, verifyPkg))
+            val want = row.step.expect
+            var text = ""
+            var bad = true
+            for (attempt in 0 until if (want != null) 8 else 1) {
+                if (attempt > 0) delay(1_000)
+                val out = runCatching { l.shell(row.step.command, row.step.timeoutMs) }
+                text = out.getOrElse { "Error: ${it.message}" }.trim()
+                bad = out.isFailure || HomeSetup.failed(text) || (want != null && !(
+                    if (row.step.command == HomeSetup.canBeHome) HomeSetup.listsHome(text, want) else HomeSetup.verifies(text, want)))
+                if (!bad) break
+            }
             row.state = if (bad) StepState.FAILED else StepState.DONE
+            if (!bad && row.step.removesStock) stockOut = true
             row.note = when {
-                row.step.command == HomeSetup.VERIFY_HOME && bad -> "Home still opens something else. Stopped here, so the TV's own launcher is untouched."
-                bad -> text.lines().firstOrNull { it.isNotBlank() }?.take(160).orEmpty()
-                else -> ""
+                !bad -> ""
+                row.step.command == HomeSetup.canBeHome -> "The box doesn't list it as a Home app, so the TV's own launcher stays."
+                want != null -> "Home still opens ${HomeSetup.resolvedPackage(text.substringAfter("@@resolve", ""))?.let { HomeSetup.labelFor(it) } ?: "something else"}."
+                else -> text.lines().firstOrNull { it.isNotBlank() }?.take(160).orEmpty()
             }
             if (bad && row.step.critical) ok = false
+            if (bad && row.step.removesStock) stockOut = true
+        }
+        if (!ok && stockOut) {
+            // Never leave a box without a working Home: put the stock launcher back and make it Home.
+            val back = RunRow(Step("Put the TV's own launcher back", HomeSetup.restoreStock))
+            run += back
+            back.state = StepState.RUNNING
+            runCatching { l.shell(HomeSetup.restoreStock, 30_000) }
+            val stock = runCatching { HomeSetup.parseStatus(l.shell(HomeSetup.STATUS, 25_000)) }.getOrNull()?.launchers?.firstOrNull { it.stock }
+            if (stock != null) runCatching { l.shell(HomeSetup.makeHomeCommand(stock) + "; input keyevent KEYCODE_HOME", 20_000) }
+            back.state = if (stock != null) StepState.DONE else StepState.FAILED
+            back.note = if (stock != null) "${stock.label} is back as Home." else "Couldn't find it again. Use Bring back the TV's launcher."
         }
         return ok
     }
@@ -255,7 +282,7 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
                         Text(
                             "Notflix becomes Home, gets the permissions it needs to keep itself Home after updates and restarts, " +
                                 "stays running in the background and is compiled for a faster start. Then the TV's own launcher goes. " +
-                                "If the box doesn't confirm Notflix answers Home, it stops before touching the TV's launcher.",
+                                "Google TV only lets go of Home once its own launcher is off, so that goes next, and only if the box lists Notflix as a Home app. If Home still doesn't open Notflix after that, the TV's launcher is put straight back.",
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -278,7 +305,7 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
                     TextButton(enabled = notflix != null, onClick = {
                         ask = null
                         val stockOn = s?.stock?.filterValues { it == HomeSetup.StockState.ON || (remove && it == HomeSetup.StockState.OFF) }?.keys.orEmpty()
-                        if (notflix != null) go { runSteps("Notflix as the only launcher", HomeSetup.takeoverSteps(notflix, stockOn, remove), HomeSetup.NOTFLIX) }
+                        if (notflix != null) go { runSteps("Notflix as the only launcher", HomeSetup.takeoverSteps(notflix, stockOn, remove)) }
                     }) { Text("Do it") }
                 },
                 dismissButton = { TextButton(onClick = { ask = null }) { Text("Cancel") } },
@@ -303,7 +330,7 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
                 confirmButton = {
                     TextButton(onClick = {
                         ask = null
-                        go { runSteps("Home: ${a.l.label}", HomeSetup.switchSteps(a.l, stockOn, removeStock, remove = false), a.l.pkg) }
+                        go { runSteps("Home: ${a.l.label}", HomeSetup.switchSteps(a.l, stockOn, removeStock, remove = false)) }
                     }) { Text("Use it") }
                 },
                 dismissButton = { TextButton(onClick = { ask = null }) { Text("Cancel") } },
