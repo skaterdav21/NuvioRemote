@@ -52,6 +52,19 @@ Pick the screen, then the source; it plays the way a party does on one TV: resum
 phone's relay for links the TV can't open, Wake-on-LAN, and the remote and notification controls. The party's saved
 TVs aren't touched. The last screen cast to is offered first.
 
+## Sports (3.37)
+
+The **Sports** tab mirrors Notflix Launcher's hub: the same ESPN scoreboards and event ids, live games first, then
+upcoming by day, then finals, for the leagues you follow (**+ Leagues**). Tap a game, pick a TV, **Watch on TV**: it
+sends `nuvio://livetv/game/espn:<league>:<id>`, and Notflix plays the channel carrying it (or opens its hub at it).
+
+## TV app settings (3.37)
+
+Apps → the gear: Notflix Launcher's settings on the phone, grouped and searchable, saved to the TV (optionally with a
+restart). Uses Notflix's shell-only `PhoneSettingsProvider` (`content call ... --method export|apply`), so it needs a
+Notflix build that has it. Nuvio and Nuvio Launcher keep their settings sealed inside the app, so they can't be edited
+from outside.
+
 ## Home & speed (3.36)
 
 Apps → **Home & speed**, per box:

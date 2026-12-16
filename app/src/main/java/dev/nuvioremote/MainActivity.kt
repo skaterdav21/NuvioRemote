@@ -873,7 +873,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         // Live TV and YouTube, over Home, under the party bar.
         LaunchedEffect(MainActivity.pendingSection) {
             MainActivity.pendingSection?.let {
-                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home") }
+                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings") }
                 MainActivity.pendingSection = null
             }
         }
@@ -890,8 +890,10 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             when (last) {
                 "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = { remote.watch = null })
                 "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
-                "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null }, onHomeSetup = { remote.watch = "home" })
+                "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null }, onHomeSetup = { remote.watch = "home" }, onSettings = { remote.watch = "settings" })
                 "home" -> dev.nuvioremote.watch.HomeSetupScreen(remote, back = { remote.watch = "apps" })
+                "settings" -> dev.nuvioremote.watch.TvSettingsScreen(remote, back = { remote.watch = "apps" })
+                "sports" -> dev.nuvioremote.watch.SportsScreen(remote, back = { remote.watch = null })
                 "cloud" -> dev.nuvioremote.watch.TorBoxScreen(remote, back = { remote.watch = null })
             }
         }
@@ -1199,6 +1201,7 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
     val tabs = listOf(
         Triple(null as String?, "Home", Icons.Rounded.Home),
         Triple("live", "Live TV", AppIcons.LiveTv),
+        Triple("sports", "Sports", AppIcons.Star),
         Triple("tube", "YouTube", AppIcons.Tube),
         Triple("apps", "Apps", AppIcons.Apps),
         Triple("cloud", "TorBox", AppIcons.Cloud),
@@ -1212,7 +1215,7 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
     ) {
         Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((key, label, icon) in tabs) {
-                val on = current == key || (key == "apps" && current == "home")
+                val on = current == key || (key == "apps" && (current == "home" || current == "settings"))
                 Box(
                     Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
                         .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)

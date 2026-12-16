@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -116,7 +117,7 @@ private fun guessName(pkg: String): String {
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}) {
+fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, onSettings: () -> Unit = {}) {
     BackHandler(onBack = back)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -188,10 +189,9 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}) {
                 Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                     Text("Apps", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (boxes.isNotEmpty()) TextButton(onClick = onHomeSetup) {
-                        Icon(Icons.Rounded.Home, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Home & speed")
+                    if (boxes.isNotEmpty()) {
+                        IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "TV app settings") }
+                        IconButton(onClick = onHomeSetup) { Icon(Icons.Rounded.Home, "Home & speed") }
                     }
                     if (list == null && link != null) LoadingIndicator(Modifier.size(28.dp))
                     else IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
