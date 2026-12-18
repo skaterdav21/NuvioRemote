@@ -44,7 +44,7 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var updater: Updater
     @State private var section: Pane? = Pane(rawValue: UserDefaults.standard.string(forKey: "startPane") ?? "") ?? .home
-    @State private var showRemote = true
+    @AppStorage("remote.shown") private var showRemote = true
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
