@@ -106,6 +106,8 @@ jobs:
   screenshots:
     if: contains(github.event.head_commit.message, '[shot]')
     runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Build for the simulator and take screenshots
@@ -123,9 +125,12 @@ jobs:
             xcrun simctl terminate "$udid" dev.nuvioremote.ipad || true
             xcrun simctl launch "$udid" dev.nuvioremote.ipad -startPane "$pane"
             sleep 14
-            xcrun simctl io "$udid" screenshot "shots/${pane// /_}.png"
+            xcrun simctl io "$udid" screenshot "shots/$(echo "$pane" | tr -cd 'A-Za-z').png"
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: ios/shots
+      - name: Publish the screenshots as the ipad-shots pre-release
+        working-directory: ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ipad-shots --yes --cleanup-tag || true
+          gh release create ipad-shots shots/*.png --prerelease --target "$GITHUB_SHA" --title "iPad screenshots" --notes "Simulator screenshots of ${GITHUB_SHA::7}."
