@@ -4,3 +4,7 @@ local.properties
 .idea/
 *.iml
 ci-debug.keystore
+ios/build/
+ios/out/
+ios/*.xcodeproj/
+ios/*.ipa

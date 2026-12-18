@@ -1,0 +1,103 @@
+name: Build iPad app
+
+on:
+  push:
+    branches: [ipad, main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    permissions:
+      contents: write     # to publish the .ipa as the "ipad-latest" pre-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      # Unsigned: SideStore, AltStore or Sideloadly sign it with your Apple ID when they install it.
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project NuvioRemote.xcodeproj -scheme NuvioRemote -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="1.0.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            build | tee build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/NuvioRemote.app || { grep -n "error:" build.log | head -60; exit 1; }
+
+      - name: Package the .ipa and the SideStore / AltStore source
+        working-directory: ios
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/NuvioRemote.app out/Payload/
+          (cd out && zip -qry ../NuvioRemote-iPad.ipa Payload)
+          size=$(stat -f%z NuvioRemote-iPad.ipa)
+          repo="$GITHUB_REPOSITORY"
+          cat > altstore-source.json <<EOF
+          {
+            "name": "Nuvio Remote",
+            "identifier": "dev.nuvioremote.source",
+            "sourceURL": "https://github.com/$repo/releases/download/ipad-latest/altstore-source.json",
+            "apps": [{
+              "name": "Nuvio Remote",
+              "bundleIdentifier": "dev.nuvioremote.ipad",
+              "developerName": "skaterdav21",
+              "subtitle": "Remote for Nuvio on your TVs",
+              "localizedDescription": "Control Nuvio on your Android TV boxes and Nuvio Desktop from the iPad.",
+              "iconURL": "https://raw.githubusercontent.com/$repo/$GITHUB_SHA/ios/NuvioRemote/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+              "tintColor": "E50914",
+              "versions": [{
+                "version": "1.0.$GITHUB_RUN_NUMBER",
+                "buildVersion": "$GITHUB_RUN_NUMBER",
+                "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+                "size": $size,
+                "downloadURL": "https://github.com/$repo/releases/download/ipad-latest/NuvioRemote-iPad.ipa",
+                "minOSVersion": "17.0"
+              }],
+              "appPermissions": { "entitlements": [], "privacy": { "NSLocalNetworkUsageDescription": "Finds and controls your TVs and computers on this Wi-Fi." } }
+            }],
+            "news": []
+          }
+          EOF
+          python3 -m json.tool altstore-source.json > /dev/null
+          echo "$GITHUB_RUN_NUMBER" > version-ios.txt
+          ls -la NuvioRemote-iPad.ipa
+
+      - name: Publish as the ipad-latest pre-release
+        working-directory: ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ipad-latest --yes || true
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/ipad-latest" || true
+          gh release create ipad-latest NuvioRemote-iPad.ipa altstore-source.json version-ios.txt --prerelease --target "$GITHUB_SHA" \
+            --title "Nuvio Remote iPad 1.0.$GITHUB_RUN_NUMBER (build $GITHUB_RUN_NUMBER)" \
+            --notes "Built from $GITHUB_REF_NAME at ${GITHUB_SHA::7}. Install with SideStore, AltStore or Sideloadly (unsigned .ipa; they sign it with your Apple ID). SideStore / AltStore source: https://github.com/$GITHUB_REPOSITORY/releases/download/ipad-latest/altstore-source.json"
+          for i in 1 2 3; do
+            if [ "$(gh release view ipad-latest --json isDraft --jq .isDraft)" = "false" ]; then break; fi
+            gh release edit ipad-latest --draft=false --prerelease --tag ipad-latest || true
+            sleep 5
+          done
+          gh release view ipad-latest --json isDraft,assets --jq '"draft=\(.isDraft) \([.assets[].url] | join(" "))"'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipad-build
+          path: |
+            ios/NuvioRemote-iPad.ipa
+            ios/build.log
