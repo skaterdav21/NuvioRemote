@@ -101,3 +101,31 @@ jobs:
           path: |
             ios/NuvioRemote-iPad.ipa
             ios/build.log
+
+  # Screenshots in the iPad simulator, only for commits whose message has [shot] in it.
+  screenshots:
+    if: contains(github.event.head_commit.message, '[shot]')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the simulator and take screenshots
+        working-directory: ios
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          brew install xcodegen && xcodegen generate
+          xcodebuild -project NuvioRemote.xcodeproj -scheme NuvioRemote -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build -quiet
+          udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in sorted(d, reverse=True) if 'iOS' in r for x in d[r] if 'iPad Pro' in x['name'] or 'iPad Air' in x['name']))")
+          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid"
+          xcrun simctl install "$udid" simbuild/Build/Products/Debug-iphonesimulator/NuvioRemote.app
+          mkdir -p shots
+          for pane in Home Remote "TVs & Computers" Settings; do
+            xcrun simctl terminate "$udid" dev.nuvioremote.ipad || true
+            xcrun simctl launch "$udid" dev.nuvioremote.ipad -startPane "$pane"
+            sleep 14
+            xcrun simctl io "$udid" screenshot "shots/${pane// /_}.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ios/shots
