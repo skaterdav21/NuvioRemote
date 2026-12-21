@@ -69,6 +69,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -112,7 +113,7 @@ private fun guessName(pkg: String): String {
 }
 
 /**
- * The TV's apps, with their banners: open, force stop, clear data or uninstall them, and install APKs from the phone
+ * The TV's apps, with their banners: open, force stop, disable or enable, clear data or uninstall them, and install APKs from the phone
  * (a single .apk, or a split set as .apks / .xapk / .apkm), all over the same ADB the remote uses.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -128,8 +129,10 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
     var host by remember { mutableStateOf(remote.host.trim()) }
     if (host.isEmpty() && boxes.isNotEmpty()) host = boxes.first().first
     var showSystem by remember { mutableStateOf(false) }
+    var showDisabled by remember { mutableStateOf(false) }
+    var disabled by remember(host) { mutableStateOf<Set<String>>(emptySet()) }
     var query by remember { mutableStateOf("") }
-    var list by remember(host, showSystem) { mutableStateOf<List<String>?>(null) }
+    var list by remember(host, showSystem, showDisabled) { mutableStateOf<List<String>?>(null) }
     val info = remember(host) { mutableStateMapOf<String, TvApp>() }
     var problem by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -140,13 +143,15 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
     val link = remember(host) { if (host.isBlank()) null else PartyLink(context, host) }
     DisposableEffect(link) { onDispose { link?.close() } }
 
-    LaunchedEffect(link, showSystem, reload) {
+    LaunchedEffect(link, showSystem, showDisabled, reload) {
         val l = link ?: return@LaunchedEffect
         problem = null
         list = null
         try {
-            val out = l.shell(if (showSystem) "pm list packages -s" else "pm list packages -3", 20_000)
-            list = Wire.parsePackages(out).sorted()
+            // Disabled apps (system ones too, so a disabled launcher or Play Store can be brought back from here).
+            disabled = Wire.parsePackages(l.shell("pm list packages -d", 20_000))
+            val out = if (showDisabled) null else l.shell(if (showSystem) "pm list packages -s" else "pm list packages -3", 20_000)
+            list = (out?.let { Wire.parsePackages(it) } ?: disabled).sorted()
             helper = l.startHelper()
         } catch (e: Exception) {
             problem = "Couldn't reach the TV: ${e.message ?: e.javaClass.simpleName}"
@@ -223,7 +228,12 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
-                    FilterChip(selected = showSystem, onClick = { showSystem = !showSystem }, label = { Text("System") }, shape = CircleShape)
+                    FilterChip(selected = showSystem, onClick = { showSystem = !showSystem; showDisabled = false }, label = { Text("System") }, shape = CircleShape)
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(
+                        selected = showDisabled, onClick = { showDisabled = !showDisabled },
+                        label = { Text(if (disabled.isEmpty()) "Disabled" else "Disabled ${disabled.size}") }, shape = CircleShape,
+                    )
                 }
                 busy?.let { b ->
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
@@ -241,7 +251,7 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
                 ) {
                     if (list != null && shown.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text("No apps here.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+                            Text(if (showDisabled) "Nothing is disabled on this TV." else "No apps here.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
                         }
                     }
                     items(shown, key = { it }) { pkg ->
@@ -249,7 +259,7 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
                         LaunchedEffect(link, pkg, helper) {
                             if (helper && info[pkg] == null) link?.appInfo(pkg)?.let { parseApp(pkg, it) }?.let { info[pkg] = it }
                         }
-                        AppTile(pkg, app) { picked = app ?: TvApp(pkg, guessName(pkg), "", showSystem, false, null) }
+                        AppTile(pkg, app, off = pkg in disabled) { picked = app ?: TvApp(pkg, guessName(pkg), "", showSystem, false, null) }
                     }
                 }
             }
@@ -273,15 +283,26 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
                     Column(Modifier.weight(1f)) {
                         Text(a.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(listOf(a.version, a.pkg).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (a.pkg in disabled) Text("Disabled", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
                 }
-                ActionRow("Open on the TV", Icons.Rounded.PlayArrow) {
+                val isOff = a.pkg in disabled
+                if (isOff) ActionRow("Enable", AppIcons.Power) {
+                    picked = null
+                    shell("Enabling ${a.label}…", "pm enable ${a.pkg}") { reload++ }
+                } else ActionRow("Open on the TV", Icons.Rounded.PlayArrow) {
                     picked = null
                     shell("Opening ${a.label}…", "monkey -p ${a.pkg} -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p ${a.pkg} -c android.intent.category.LAUNCHER 1")
                 }
                 ActionRow("Force stop", AppIcons.Pause) {
                     picked = null
                     shell("Stopping ${a.label}…", "am force-stop ${a.pkg}")
+                }
+                if (!isOff) ActionRow("Disable", AppIcons.Power, danger = a.system) {
+                    val go = { shell("Disabling ${a.label}…", "am force-stop ${a.pkg}; pm disable-user --user 0 ${a.pkg}") { reload++ } }
+                    confirm = (if (a.system) "Disable ${a.label}? It's part of the system, so the TV can act up without it. It stays installed: turn on the Disabled filter here to enable it again."
+                    else "Disable ${a.label}? It stays installed but won't run or show on the home screen until you enable it again (Disabled filter here).") to go
+                    picked = null
                 }
                 ActionRow("Clear data", AppIcons.Sync) {
                     confirm = "Clear all of ${a.label}'s data? Its sign-ins and settings go too." to { shell("Clearing ${a.label}…", "pm clear ${a.pkg}") }
@@ -338,10 +359,16 @@ private fun AppPicture(a: TvApp?, modifier: Modifier) {
 }
 
 @Composable
-private fun AppTile(pkg: String, a: TvApp?, onClick: () -> Unit) {
+private fun AppTile(pkg: String, a: TvApp?, off: Boolean = false, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column {
-            AppPicture(a, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+            Box {
+                AppPicture(a, Modifier.fillMaxWidth().aspectRatio(16f / 9f).then(if (off) Modifier.alpha(0.35f) else Modifier))
+                if (off) Text(
+                    "Disabled", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error).padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Text(a?.label ?: guessName(pkg), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
