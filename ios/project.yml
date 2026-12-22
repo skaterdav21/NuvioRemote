@@ -12,12 +12,19 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
     DEVELOPMENT_TEAM: ""
+packages:
+  MPVKit:
+    url: https://github.com/mpvkit/MPVKit
+    exactVersion: 1.1.1
 targets:
   NuvioRemote:
     type: application
     platform: iOS
     sources:
       - path: NuvioRemote
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.nuvioremote.ipad
@@ -40,8 +47,8 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIApplicationSupportsIndirectInputEvents: true
         UIAppFonts: [bebas_neue.ttf, inter_variable.ttf]
-        NSLocalNetworkUsageDescription: Nuvio Remote finds and controls your TVs and computers on this Wi-Fi.
-        NSBonjourServices: [_adb._tcp, _androidtvremote2._tcp]
+        NSLocalNetworkUsageDescription: Nuvio Remote finds and controls your TVs and computers on this Wi-Fi, and lets your phone play a watch party here.
+        NSBonjourServices: [_adb._tcp, _androidtvremote2._tcp, _nuvioscreen._tcp]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true

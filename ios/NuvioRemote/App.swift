@@ -25,7 +25,7 @@ struct NuvioRemoteApp: App {
 
 enum Pane: String, CaseIterable, Identifiable {
     case home = "Home", search = "Search", continueWatching = "Continue Watching", remote = "Remote"
-    case screens = "TVs & Computers", tools = "TV Tools", settings = "Settings"
+    case party = "Watch Party", screens = "TVs & Computers", tools = "TV Tools", settings = "Settings"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -33,6 +33,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .search: return "magnifyingglass"
         case .continueWatching: return "play.circle.fill"
         case .remote: return "appletvremote.gen4.fill"
+        case .party: return "person.2.wave.2.fill"
         case .screens: return "tv.and.mediabox.fill"
         case .tools: return "wrench.and.screwdriver.fill"
         case .settings: return "gearshape.fill"
@@ -43,11 +44,20 @@ enum Pane: String, CaseIterable, Identifiable {
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var updater: Updater
+    @ObservedObject private var player = ScreenPlayer.shared
     @State private var section: Pane? = Pane(rawValue: UserDefaults.standard.string(forKey: "startPane") ?? "") ?? .home
     @AppStorage("remote.shown") private var showRemote = true
     @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
+        ZStack {
+            browser
+            if player.showing { PlayerView().transition(.opacity) }
+        }
+        .animation(.easeInOut(duration: 0.25), value: player.showing)
+    }
+
+    private var browser: some View {
         NavigationSplitView {
             List(selection: $section) {
                 ForEach(Pane.allCases) { s in
@@ -65,6 +75,7 @@ struct RootView: View {
                     case .search: SearchView()
                     case .continueWatching: ContinueView()
                     case .remote: RemotePanel(full: true)
+                    case .party: PartyView()
                     case .screens: ScreensView()
                     case .tools: ToolsView()
                     case .settings: SettingsView()
@@ -74,7 +85,7 @@ struct RootView: View {
                 .background(Look.background)
                 .toolbar {
                     ToolbarItem(placement: .principal) { ScreenPicker() }
-                    if section != .remote {
+                    if section != .remote, section != .party {
                         ToolbarItem(placement: .primaryAction) {
                             Button { showRemote.toggle() } label: {
                                 Image(systemName: showRemote ? "sidebar.trailing" : "appletvremote.gen4")
@@ -85,7 +96,7 @@ struct RootView: View {
                 }
                 .navigationDestination(for: Meta.Item.self) { TitleView(item: $0) }
             }
-            .inspector(isPresented: Binding(get: { showRemote && section != .remote }, set: { showRemote = $0 })) {
+            .inspector(isPresented: Binding(get: { showRemote && section != .remote && section != .party }, set: { showRemote = $0 })) {
                 RemotePanel(full: false)
                     .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
             }
