@@ -54,7 +54,7 @@ class ScreenServer(context: Context, private val name: String, private val proto
         pool.shutdown()
     }
 
-    private fun serve(c: Socket) = c.use {
+    private fun serve(c: Socket): Unit = c.use {
         it.soTimeout = 10_000
         val input = it.getInputStream().buffered()
         val first = line(input)?.split(' ') ?: return
@@ -81,7 +81,7 @@ class ScreenServer(context: Context, private val name: String, private val proto
         val a = protocol.answer(first[0], first[1], action, String(body))
         val bytes = a.body.toByteArray()
         val status = when (a.code) { 200 -> "200 OK"; 404 -> "404 Not Found"; else -> "500 Internal Server Error" }
-        it.getOutputStream().apply {
+        with(it.getOutputStream()) {
             write("HTTP/1.1 $status\r\nContent-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes)
             flush()
         }
