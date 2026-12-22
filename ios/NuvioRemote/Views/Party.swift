@@ -104,6 +104,7 @@ struct PlayerView: View {
 
             if player.loading { ProgressView().controlSize(.large).tint(.white) }
             if player.phase == .failed || player.phase == .ended {
+                Color.black.opacity(0.75).allowsHitTesting(false)
                 VStack(spacing: 10) {
                     Text(player.phase == .ended ? "THE END" : "NOT PLAYING").font(Look.heading(44))
                     Text(player.problem ?? "Waiting for the phone.").font(Look.text(15)).foregroundStyle(Look.muted).multilineTextAlignment(.center)
