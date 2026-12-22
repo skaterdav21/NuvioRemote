@@ -16,7 +16,8 @@ public static class Updater
     public sealed record Update(int Build, string Url, string? Sha256);
 
     private const string Release = "https://api.github.com/repos/skaterdav21/NuvioRemote/releases/tags/windows-latest";
-    public static int Installed { get; } = typeof(Updater).Assembly.GetName().Version?.Build ?? 0;
+    /// <summary>NUVIOREMOTE_BUILD: the test says it's an old one, to see it update itself.</summary>
+    public static int Installed { get; } = int.TryParse(Environment.GetEnvironmentVariable("NUVIOREMOTE_BUILD"), out var b) ? b : typeof(Updater).Assembly.GetName().Version?.Build ?? 0;
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(20) };
     static Updater() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("NuvioRemote-Windows");
@@ -60,6 +61,8 @@ public static class Updater
             if (!Convert.ToHexString(await SHA256.HashDataAsync(f)).Equals(u.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The download is damaged.");
         }
+        Environment.SetEnvironmentVariable("NUVIOREMOTE_BUILD", null);
+        Log.Add($"updating from build {Installed} to {u.Build}");
         Process.Start(new ProcessStartInfo(file, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" + (tray ? " /TRAY=1" : "")) { UseShellExecute = true });
     }
 }

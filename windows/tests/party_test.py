@@ -116,6 +116,19 @@ subprocess.run(["taskkill", "/IM", "NuvioRemote.exe"]); time.sleep(1)
 if running(): subprocess.run(["taskkill", "/F", "/IM", "NuvioRemote.exe"])
 check("updates over itself", p.wait(300) == 0); time.sleep(10)
 check("and opens again", running() and info() == "NO_MEDIA_PRESENT"); shot("7-updated")
+# The app's own updater: told it's build 0, it gets the published release, installs it and comes back.
+subprocess.run(["taskkill", "/F", "/IM", "NuvioRemote.exe"]); time.sleep(2)
+def pid():
+    m = re.search(r"NuvioRemote\.exe\s+(\d+)", subprocess.run(["tasklist"], capture_output=True, text=True).stdout); return m and m[1]
+old = os.path.getmtime(EXE)
+subprocess.Popen([EXE], env={**os.environ, "NUVIOREMOTE_BUILD": "0"}); time.sleep(4); first = pid(); done = False
+for _ in range(60):
+    time.sleep(3)
+    if pid() and pid() != first: done = True; break
+time.sleep(8)
+try: s = info()
+except Exception as e: s = str(e)
+check("finds, downloads and installs an update by itself", done and s == "NO_MEDIA_PRESENT", s); shot("8-self-updated")
 log = os.path.expandvars(r"%APPDATA%\NuvioRemote\log.txt")
 print(open(log, encoding="utf-8").read()[-5000:] if os.path.exists(log) else "no log")
 print(f"{len(failures)} failed", failures); sys.exit(bool(failures))
