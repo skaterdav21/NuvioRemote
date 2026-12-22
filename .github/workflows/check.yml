@@ -28,9 +28,10 @@ jobs:
           sudo apt-get install -y ffmpeg >/dev/null
           sdk=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1)
           yes | $sdk/sdkmanager "emulator" "platform-tools" "system-images;android-34;default;x86_64" >/dev/null
+          export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p $ANDROID_AVD_HOME     # the two tools disagree on where otherwise
           echo no | $sdk/avdmanager create avd -n t -k "system-images;android-34;default;x86_64" -d pixel_tablet
           nohup $ANDROID_HOME/emulator/emulator -avd t -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
-          timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          timeout 300 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { tail -40 emu.log; exit 1; }
       - name: Drive the party screen
         run: |
           export PATH=$PATH:$ANDROID_HOME/platform-tools
