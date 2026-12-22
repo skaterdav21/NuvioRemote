@@ -150,7 +150,7 @@ public sealed class Player
             ("wid", window.ToInt64().ToString(CultureInfo.InvariantCulture)), ("vo", "gpu-next"), ("gpu-api", "d3d11"), ("hwdec", "auto-safe"),
             ("hr-seek", "yes"), ("idle", "yes"), ("keep-open", "no"), ("ytdl", "no"), ("config", "no"), ("load-scripts", "no"),
             ("osc", "yes"), ("input-default-bindings", "yes"), ("input-vo-keyboard", "yes"), ("input-cursor", "yes"), ("input-conf", conf),
-            ("input-media-keys", "no"),
+            ("input-media-keys", "no"), ("audio-fallback-to-null", "yes"),     // no sound device: the video still keeps time
             ("alang", "en,eng"), ("slang", "en,eng"), ("subs-with-matching-audio", "forced"),
             ("cache", "yes"), ("demuxer-max-bytes", "400MiB"), ("demuxer-max-back-bytes", "100MiB"),
             ("network-timeout", "30"), ("user-agent", "Mozilla/5.0 (Windows NT 10.0) NuvioRemote"),
@@ -264,6 +264,8 @@ public sealed class Player
     {
         if (Phase != Phase.Ready && Phase != Phase.Opening) return;
         var failed = end.Reason == Mpv.EndError;
+        // Trouble in the last seconds is still the end: the next episode shouldn't hang on it.
+        if (failed && Phase == Phase.Ready && length > 0 && last >= length - 10) { failed = false; end.Reason = Mpv.EndEof; }
         if (!failed && end.Reason != Mpv.EndEof) return;        // replaced or stopped by us
         var early = Phase == Phase.Ready && length > 0 && last < length - 45;
         if (early && retries < 3)
