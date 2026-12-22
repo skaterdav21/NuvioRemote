@@ -136,6 +136,10 @@ public sealed class Player
     private bool Start()
     {
         if (mpv != IntPtr.Zero) return true;
+        // The player library wants Vulkan's loader even though the picture goes through Direct3D. Graphics drivers bring
+        // it; a PC without gets the one that comes with the app.
+        if (!NativeLibrary.TryLoad(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll"), out _))
+            NativeLibrary.TryLoad(Path.Combine(AppContext.BaseDirectory, "vulkan", "vulkan-1.dll"), out _);
         IntPtr h;
         try { h = Mpv.mpv_create(); } catch (DllNotFoundException e) { Log.Add("mpv: " + e.Message); return false; }
         if (h == IntPtr.Zero) return false;
@@ -143,7 +147,7 @@ public sealed class Player
         try { File.WriteAllText(conf, Keys); } catch (IOException) { /* the last one is still there */ }
         foreach (var (k, v) in new[]
         {
-            ("wid", window.ToInt64().ToString(CultureInfo.InvariantCulture)), ("vo", "gpu-next"), ("hwdec", "auto-safe"),
+            ("wid", window.ToInt64().ToString(CultureInfo.InvariantCulture)), ("vo", "gpu-next"), ("gpu-api", "d3d11"), ("hwdec", "auto-safe"),
             ("hr-seek", "yes"), ("idle", "yes"), ("keep-open", "no"), ("ytdl", "no"), ("config", "no"), ("load-scripts", "no"),
             ("osc", "yes"), ("input-default-bindings", "yes"), ("input-vo-keyboard", "yes"), ("input-cursor", "yes"), ("input-conf", conf),
             ("input-media-keys", "no"),

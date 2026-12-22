@@ -33,10 +33,14 @@ jobs:
           gh release download -R zhongfly/mpv-winbuild -p 'mpv-dev-x86_64-2*.7z' || { gh release view -R zhongfly/mpv-winbuild --json assets --jq '.assets[].name'; exit 1; }
           7z x -y mpv-dev-*.7z libmpv-2.dll > /dev/null
           ls -la; ls *.7z > ../mpv-version.txt
+          # LunarG's official redistributable of the Vulkan loader, for PCs whose graphics driver has none.
+          curl -fsSL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip
+          7z e -y vk.zip -ovk -r '*/x64/vulkan-1.dll' > /dev/null; ls -la vk
       - name: Build
         run: |
           dotnet publish NuvioRemote -c Release -o publish -p:Build=$BUILD
           cp mpv/libmpv-2.dll publish/
+          mkdir -p publish/vulkan && cp mpv/vk/vulkan-1.dll publish/vulkan/
       - name: Installer
         run: |
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
