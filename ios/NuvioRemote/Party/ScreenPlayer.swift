@@ -234,6 +234,7 @@ final class ScreenPlayer: ObservableObject {
             ("hr-seek", "yes"), ("idle", "yes"), ("keep-open", "no"),
             ("ytdl", "no"), ("config", "no"), ("input-default-bindings", "no"), ("osc", "no"),
             ("alang", "en,eng"), ("slang", "en,eng"),
+            ("subs-with-matching-audio", "forced"),     // English subtitles for foreign sound, not for English
             ("cache", "yes"), ("demuxer-max-bytes", "160MiB"), ("demuxer-max-back-bytes", "48MiB"),
             ("network-timeout", "30"), ("user-agent", "Mozilla/5.0 (iPad) NuvioRemote"),
             ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"),
