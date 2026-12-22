@@ -81,7 +81,10 @@ final class ScreenPlayer: ObservableObject {
     private init() {
         layer.framebufferOnly = true
         layer.backgroundColor = UIColor.black.cgColor
-        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.background() }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in self?.foreground() }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
             guard let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
             self?.q.async {
@@ -168,7 +171,7 @@ final class ScreenPlayer: ObservableObject {
         }
     }
 
-    func background() {
+    private func background() {
         q.async {
             self.inBackground = true
             guard self.state == .ready || self.state == .opening else { return }
@@ -178,7 +181,7 @@ final class ScreenPlayer: ObservableObject {
         }
     }
 
-    func foreground() {
+    private func foreground() {
         q.async {
             guard self.inBackground else { return }
             self.inBackground = false
@@ -270,8 +273,10 @@ final class ScreenPlayer: ObservableObject {
         set("start", seconds > 0 ? String(seconds) : "none")
         set("speed", "1")
         set("force-media-title", name)
-        // "%length%text" keeps commas in a value from splitting the list.
-        set("http-header-fields", headers.map { k, v in let s = "\(k): \(v)"; return "%\(s.utf8.count)%\(s)" }.joined(separator: ","))
+        // A comma separates headers, so one inside a value is escaped.
+        set("http-header-fields", headers.map { k, v in
+            "\(k): \(v)".replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ",", with: "\\,")
+        }.joined(separator: ","))
         if !inBackground { set("vid", "auto") }
         set("aid", "auto")
         set("sid", "auto")

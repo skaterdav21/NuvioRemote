@@ -104,7 +104,6 @@ final class AppModel: ObservableObject {
 
     func becameActive() {
         PartyScreen.shared.wake()
-        ScreenPlayer.shared.foreground()
         finder.start()
         startPolling()
         updater.checkIfDue()
@@ -113,7 +112,6 @@ final class AppModel: ObservableObject {
     }
 
     func wentToBackground() {
-        ScreenPlayer.shared.background()
         PartyScreen.shared.slept()
         finder.stop()
         pollTask?.cancel()

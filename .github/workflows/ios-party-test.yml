@@ -13,6 +13,8 @@ jobs:
   party:
     runs-on: macos-15
     timeout-minutes: 40
+    permissions:
+      contents: write     # screenshots go to the ipad-shots pre-release
     steps:
       - uses: actions/checkout@v4
       - name: Build for the simulator
@@ -32,6 +34,14 @@ jobs:
           xcrun simctl install "$udid" simbuild/Build/Products/Debug-iphonesimulator/NuvioRemote.app
           mkdir -p shots
           UDID="$udid" python3 tests/party_test.py
+      - name: Publish the screenshots as the ipad-shots pre-release
+        if: always()
+        working-directory: ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ipad-shots --yes --cleanup-tag || true
+          gh release create ipad-shots shots/*.png --prerelease --target "$GITHUB_SHA" --title "iPad screenshots" --notes "Simulator screenshots of ${GITHUB_SHA::7}."
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -89,9 +89,12 @@ soap("X_SetSpeed", Speed="1.05"); time.sleep(.5); a, ta = pos(); time.sleep(6); 
 check("speeds up 5% to line up", 1.03 < rate < 1.07, f"{rate:.3f}"); check("says so", tag(soap("GetTransportInfo"), "CurrentSpeed").startswith("1.05"))
 soap("X_SetSpeed", Speed="1")
 # Away and back: the phone has to be told, so it lines this iPad up instead of following it.
-subprocess.run(["xcrun", "simctl", "launch", UDID, "com.apple.Preferences"], check=True); time.sleep(3)
-try: s = info()
-except Exception as e: s = "asleep"
+subprocess.run(["xcrun", "simctl", "launch", UDID, "com.apple.Preferences"], check=True)
+for _ in range(20):
+    time.sleep(1)
+    try: s = info()
+    except Exception as e: s = "asleep"
+    if s in ("X_AWAY", "asleep"): break
 check("away while another app is open", s in ("X_AWAY", "asleep"), s)
 launch(); time.sleep(3)
 s = info(); check("tells the phone it was away", s == "X_AWAY", s); check("then plays on", wait("PLAYING", 15))
@@ -103,4 +106,6 @@ soap("SetAVTransportURI", CurrentURI=f"http://127.0.0.1:{FILES}/movie.mkv", Curr
 try: soap("SetAVTransportURI", CurrentURI="file:///etc/hosts", CurrentURIMetaData=""); check("only takes web links", False)
 except urllib.error.HTTPError as e: check("only takes web links", e.code == 500)
 soap("Stop"); time.sleep(4); check("stop", info() == "NO_MEDIA_PRESENT"); shot("6-stopped")
+print("headers seen:", [h.get("X-Party") for h in seen][:4])
+subprocess.run("cat shots/app.log shots/app.err | cut -c1-220 | sort | uniq -c | sort -rn | head -40", shell=True)
 print(f"{len(failures)} failed", failures); sys.exit(bool(failures))
