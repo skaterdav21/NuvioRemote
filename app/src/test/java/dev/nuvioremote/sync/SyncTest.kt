@@ -217,4 +217,18 @@ class SyncTest {
         assertEquals("0:42", Sync.time(42_000))
         assertEquals("1:02:03", Sync.time(3_723_000))
     }
+
+    @Test
+    fun ownScreensAreHeldCloser() {
+        val clock = Clock(false, 10_000L, 0L)
+        fun step(exact: Boolean, drift: Long, nudged: Boolean = false): Step {
+            val t = Track().apply { joined = true; this.exact = exact; if (nudged) nudge = 0.95f }
+            return Sync.decide(clock, Reading("p", Play.Playing, 11_000L + drift, 1f, 3_600_000L, "", at = 1_000L), t, 1_000L, precise = true)
+        }
+        assertEquals(Step.Wait, step(exact = false, drift = 150))
+        assertEquals(Step.Speed(1f - Sync.NUDGE), step(exact = true, drift = 150))
+        assertEquals(Step.Wait, step(exact = true, drift = 60))
+        assertEquals(Step.Wait, step(exact = true, drift = 50, nudged = true))      // still closing in
+        assertEquals(Step.Speed(1f), step(exact = true, drift = 20, nudged = true))
+    }
 }

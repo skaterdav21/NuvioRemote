@@ -226,7 +226,8 @@ object Party {
         var own: Media? = null
         /** Giving the link another way after it failed: one try at a time. */
         var retrying = false
-        val track = Track()
+        /** iPads, tablets and PCs give exact times and take small speed changes: held closer than a TV can be. */
+        val track = Track().apply { exact = member.screenId != null }
         /** The player's package; `*` (whichever plays) in Nuvio until it plays, as Nuvio may use an external player. */
         var pkg = "*"
         var player = ""
@@ -1216,6 +1217,7 @@ object Party {
         }
         if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) {
             if (x.play != Play.Buffering) t.forgetDrift() else t.lastDrift = null
+            if (!t.joined) lateTrouble(r, link, x, now)
             describe(r)
             return false
         }
@@ -1224,7 +1226,6 @@ object Party {
             // A late one (its source picked after the others started, or a slow player): straight to the party's spot.
             // Only once it plays: in Nuvio, until then, a paused session may be anyone's.
             if (x.play != Play.Playing || r.launchedAt == 0L || now - r.launchedAt < 1_500L) {
-                lateTrouble(r, link, x, now)
                 describe(r)
                 return false
             }

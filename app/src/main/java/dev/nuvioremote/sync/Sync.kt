@@ -32,6 +32,8 @@ class Track {
     /** How far ahead to aim a seek: the time the player takes to play again after one (learned from the last). */
     var lead = 600L
     var seekSent: SeekSent? = null
+    /** Reports exact times and changes speed smoothly (this app's own screens): small drifts are worth closing. */
+    var exact = false
     var lastDrift: Long? = null
     /** A jump seen once (did someone seek on this TV?), confirmed when the next look shows the same. */
     var jumpSeen: Long? = null
@@ -93,6 +95,9 @@ sealed interface Step {
 object Sync {
     const val NUDGE_START_MS = 250L
     const val NUDGE_STOP_MS = 80L
+    /** The same for a player with exact times ([Track.exact]): neighbouring rooms then don't echo. */
+    const val EXACT_START_MS = 100L
+    const val EXACT_STOP_MS = 30L
     const val SEEK_OVER_MS = 1_500L
     const val SMALL_SEEK_MS = 700L
     const val PAUSED_TOLERANCE_MS = 600L
@@ -123,7 +128,8 @@ object Sync {
                         else -> Step.Wait       // behind on a TV that can't seek: the others won't wait for it
                     }
                     canNudge -> {
-                        val limit = if (t.nudge != null) NUDGE_STOP_MS else NUDGE_START_MS
+                        val limit = if (t.exact) (if (t.nudge != null) EXACT_STOP_MS else EXACT_START_MS)
+                        else if (t.nudge != null) NUDGE_STOP_MS else NUDGE_START_MS
                         when {
                             abs(drift) > limit -> {
                                 val rate = if (drift > 0) 1f - NUDGE else 1f + NUDGE
