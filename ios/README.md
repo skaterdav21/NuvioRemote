@@ -20,6 +20,19 @@ the Android app does:
 - Notflix look with the six accent colours.
 - **Update check**: on opening (at most every 4 hours) and by hand, against the `ipad-latest` release.
 
+## Watch party
+
+The iPad can be one of the screens in the Android app's watch party, next to the TVs. Open **Watch Party** in the sidebar
+(it keeps the iPad awake), then on the phone tick the iPad in the party's TV list (Android app 3.40 or newer).
+
+- The iPad answers like a smart TV's own player (DLNA AVTransport on port 7272, announced as `_nuvioscreen._tcp`), so
+  the phone's party engine lines it up like any TV. It also reports exact times and takes the 5% speed nudges.
+- The video is played by mpv ([MPVKit](https://github.com/mpvkit/MPVKit)): MKV, HEVC, AC3/DTS, subtitles, straight from the source.
+- Pausing or jumping on the iPad takes the TVs along. Closing the player or leaving the app doesn't: the iPad catches
+  up when it's back.
+- **Sound timing** shifts one iPad earlier or later, for TVs whose sound comes late.
+- `tests/party_test.py` runs all of this in the simulator on an MKV, on every push.
+
 ## Install
 
 Every push under `ios/` builds an unsigned `.ipa` on GitHub Actions and publishes it to the `ipad-latest` release:
