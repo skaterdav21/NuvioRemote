@@ -7,3 +7,4 @@ ci-debug.keystore
 shots/
 media/
 emu.log
+engine.log

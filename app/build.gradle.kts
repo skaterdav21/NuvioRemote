@@ -13,6 +13,7 @@ android {
     defaultConfig {
         applicationId = "com.dave.nuvioremote"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
@@ -79,6 +80,8 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     // org.json is part of Android; plain JVM tests need the real one.
     testImplementation("org.json:json:20250517")
 }
