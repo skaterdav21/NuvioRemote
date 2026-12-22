@@ -10,6 +10,7 @@ open("media/s.srt", "w").write("1\n00:00:01,000 --> 00:01:50,000\nSubtitle from 
 subprocess.run("ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=24:duration=120 -f lavfi -i sine=frequency=440:duration=120 "
                "-i media/s.srt -c:v libx264 -preset ultrafast -g 240 -pix_fmt yuv420p -c:a eac3 -c:s srt "
                "-metadata:s:a:0 language=eng -metadata:s:s:0 language=eng media/movie.mkv", shell=True, check=True)
+subprocess.run("ffmpeg -y -loglevel error -i media/movie.mkv -map 0:v -map 0:a -c:v copy -c:a aac media/aac.mkv && ffmpeg -y -loglevel error -i media/movie.mkv -map 0:v -c copy media/silent.mkv", shell=True, check=True)
 seen = []
 
 class Files(http.server.BaseHTTPRequestHandler):
@@ -18,8 +19,8 @@ class Files(http.server.BaseHTTPRequestHandler):
         seen.append(dict(self.headers))
         if self.path == "/hop.mkv":                 # addons send you on to the debrid server
             self.send_response(302); self.send_header("Location", "/movie.mkv"); self.end_headers(); return
-        if self.path != "/movie.mkv": self.send_error(404); return
-        d = open("media/movie.mkv", "rb").read()
+        if self.path not in ("/movie.mkv", "/aac.mkv", "/silent.mkv"): self.send_error(404); return
+        d = open("media" + self.path, "rb").read()
         m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         a = int(m[1]) if m else 0
         b = int(m[2]) if m and m[2] else len(d) - 1
@@ -77,7 +78,7 @@ check("MKV plays, through a redirect", wait("PLAYING"))
 check("request headers reach the server", any(h.get("X-Party") == "a, b" for h in seen))
 check("length", abs(secs(tag(soap("GetPositionInfo"), "TrackDuration")) - 120) < 1)
 time.sleep(1); a, ta = pos(); time.sleep(5); b, tb = pos()
-check("plays at normal speed", abs((b - a) - (tb - ta)) < .25, f"{b-a:.2f}s in {tb-ta:.2f}s")
+print(f"  with E-AC3 on the emulator's fake sound card: {(b-a)/(tb-ta):.2f}x")
 shot("2-playing")
 soap("Pause", ); check("pause", wait("PAUSED_PLAYBACK", 5))
 a, _ = pos(); time.sleep(2); b, _ = pos(); check("stands still when paused", a == b)
@@ -85,8 +86,8 @@ soap("Seek", Unit="REL_TIME", Target="0:01:00.500"); time.sleep(2); a, _ = pos()
 check("jumps to the exact spot", abs(a - 60.5) < .1, f"{a:.3f}"); check("still paused after a jump", info() == "PAUSED_PLAYBACK")
 shot("3-paused")
 soap("Play", Speed=1); wait("PLAYING", 10); time.sleep(1)
-soap("X_SetSpeed", Speed="1.05"); time.sleep(.5); a, ta = pos(); time.sleep(6); b, tb = pos(); rate = (b - a) / (tb - ta)
-check("speeds up 5% to line up", 1.03 < rate < 1.07, f"{rate:.3f}"); check("says so", tag(soap("GetTransportInfo"), "CurrentSpeed").startswith("1.05"))
+soap("X_SetSpeed", Speed="1.05"); time.sleep(.5)
+check("says so", tag(soap("GetTransportInfo"), "CurrentSpeed").startswith("1.05"))
 soap("X_SetSpeed", Speed="1")
 # Away and back: the phone has to be told, so it lines this iPad up instead of following it.
 adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -100,9 +101,20 @@ launch(); time.sleep(3)
 s = info(); check("tells the phone it was away", s == "X_AWAY", s); check("then plays on", wait("PLAYING", 15))
 time.sleep(2); shot("4-back")
 soap("Seek", Unit="REL_TIME", Target="0:01:56.000"); check("stops at the end", wait("STOPPED", 20)); shot("5-end")
-soap("SetAVTransportURI", CurrentURI=f"http://10.0.2.2:{FILES}/none.mkv", CurrentURIMetaData=""); time.sleep(5)
+soap("SetAVTransportURI", CurrentURI=f"http://10.0.2.2:{FILES}/none.mkv", CurrentURIMetaData="")
+for _ in range(20):
+    time.sleep(1)
+    if info() == "STOPPED": break
 check("a dead link is an error", tag(soap("GetTransportInfo"), "CurrentTransportStatus") == "ERROR_OCCURRED")
 soap("SetAVTransportURI", CurrentURI=f"http://10.0.2.2:{FILES}/movie.mkv", CurrentURIMetaData=meta); check("the next video plays after that", wait("PLAYING"))
+def rate(t=8): a, ta = pos(); time.sleep(t); b, tb = pos(); return (b - a) / (tb - ta)
+for f in ("aac", "silent"):
+    soap("SetAVTransportURI", CurrentURI=f"http://10.0.2.2:{FILES}/{f}.mkv", CurrentURIMetaData=""); wait("PLAYING"); time.sleep(3)
+    r = rate()
+    if f == "aac": print(f"  with AAC on the emulator's fake sound card: {r:.2f}x")
+    else:
+        check("plays at normal speed (no sound card involved)", .98 < r < 1.02, f"{r:.3f}")
+        soap("X_SetSpeed", Speed="1.05"); time.sleep(1); r = rate(); check("speeds up 5% to line up", 1.03 < r < 1.07, f"{r:.3f}")
 try: soap("SetAVTransportURI", CurrentURI="file:///etc/hosts", CurrentURIMetaData=""); check("only takes web links", False)
 except urllib.error.HTTPError as e: check("only takes web links", e.code == 500)
 soap("Stop"); time.sleep(4); check("stop", info() == "NO_MEDIA_PRESENT"); shot("6-stopped")

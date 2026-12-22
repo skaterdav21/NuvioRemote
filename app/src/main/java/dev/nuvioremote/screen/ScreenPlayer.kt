@@ -69,6 +69,8 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
     private var retries = 0
 
     init {
+        // English sound when there's a choice; subtitles are off unless the film marks them as forced.
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setPreferredAudioLanguages("en").build()
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
                 // A dropped link halfway: open it again where it was, a few times.
