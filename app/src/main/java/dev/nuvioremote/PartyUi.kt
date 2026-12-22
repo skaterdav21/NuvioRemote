@@ -172,6 +172,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
             Text("TVs in the party", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             PartyTvPicker(remote, party)
             PartyCheckSection(party)
+            if (!party.active) ThisDeviceRow()
 
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
@@ -233,6 +234,30 @@ fun PartySheet(remote: Remote, party: Party.View) {
                     "play or skip on any TV's remote and the others follow. It keeps going with the phone in your pocket.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** A spare phone or tablet joins another phone's party: it plays the video itself. */
+@Composable
+private fun ThisDeviceRow() {
+    val context = LocalContext.current
+    Surface(
+        onClick = { dev.nuvioremote.screen.PartyScreenActivity.open(context) },
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(AppIcons.Party, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Use this device as a screen", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "For a spare tablet or phone: another phone runs the party, and the video plays here with the TVs",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -442,11 +467,11 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             when {
-                DlnaFinder.searching -> "Looking for smart TVs and iPads…"
-                players.isEmpty() -> "No smart TVs or iPads found (turn the TVs on; open Nuvio Remote on the iPads)"
+                DlnaFinder.searching -> "Looking for smart TVs, iPads and tablets…"
+                players.isEmpty() -> "No smart TVs or tablets found (turn the TVs on; open the watch party screen on iPads and tablets)"
                 else -> listOfNotNull(
                     players.count { !it.isOwn }.takeIf { it > 0 }?.let { "$it smart TV player${if (it == 1) "" else "s"}" },
-                    players.count { it.isOwn }.takeIf { it > 0 }?.let { "$it iPad${if (it == 1) "" else "s"}" },
+                    players.count { it.isOwn }.takeIf { it > 0 }?.let { "$it iPad${if (it == 1) "" else "s"} or tablet${if (it == 1) "" else "s"}" },
                 ).joinToString(" and ") + " found"
             },
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -524,21 +549,21 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                         Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
                             listOfNotNull(
-                                if (m.ipadId != null) {
-                                    renderer?.model ?: "iPad"
+                                if (m.screenId != null) {
+                                    renderer?.model ?: "Tablet"
                                 } else if (m.kind == Party.Kind.Tv) {
                                     "TV's own player" + (renderer?.let { r -> " · ${r.manufacturer.ifBlank { "DLNA" }} ${r.model}".trimEnd() } ?: "")
                                 } else {
                                     null
                                 },
                                 m.host,
-                                if (seen) null else if (m.ipadId != null) "open Nuvio Remote on it" else "not seen right now",
+                                if (seen) null else if (m.screenId != null) "open its watch party screen" else "not seen right now",
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     // Power: a box wakes over ADB; a smart TV over Wake-on-LAN once its address is known.
-                    if (m.ipadId == null) IconButton(onClick = {
+                    if (m.screenId == null) IconButton(onClick = {
                         if (m.kind == Party.Kind.Tv && Power.mac(m.host) == null) {
                             macFor = m
                         } else {

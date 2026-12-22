@@ -63,8 +63,8 @@ object Party {
      * smart TV's own player reached over DLNA (LG and others), at its description [location].
      */
     data class Member(val host: String, val name: String, val kind: Kind = Kind.Box, val location: String? = null) {
-        /** An iPad with Nuvio Remote: its lasting id, whatever its address is today. */
-        val ipadId: String? get() = Dlna.ownId(location)
+        /** An iPad or tablet with Nuvio Remote: its lasting id, whatever its address is today. */
+        val screenId: String? get() = Dlna.ownId(location)
     }
 
     enum class Kind { Box, Tv }
@@ -171,7 +171,7 @@ object Party {
     private const val TV_PLAYER = "tv-player"
     private const val LOADING_WAIT_MS = 3_500L
     /** An iPad that hasn't answered for this long isn't waited for. */
-    private const val IPAD_GONE_MS = 15_000L
+    private const val SCREEN_GONE_MS = 15_000L
     /** Binge or "Play the next": the next episode is looked up this long before the end, so it starts right away. */
     private const val LOOK_AHEAD_MS = 120_000L
     private const val UP_NEXT_SECONDS = 10
@@ -666,7 +666,7 @@ object Party {
         lookAhead?.cancel()
         lookAhead = null
         waitingFor = null
-        followIpads()
+        followScreens()
         val group = group()
         val hosts = group.map { it.host }.toSet()
         for ((h, l) in links.toList()) if (h !in hosts) {
@@ -697,13 +697,13 @@ object Party {
     }
 
     /** iPads get new addresses from the Wi-Fi now and then: finds the picked ones again by their id. */
-    private suspend fun followIpads() {
+    private suspend fun followScreens() {
         val lost = coroutineScope {
-            group().filter { it.ipadId != null }.map { m -> async { m.takeIf { DlnaFinder.ownAt(it.location!!) == null } } }.awaitAll()
+            group().filter { it.screenId != null }.map { m -> async { m.takeIf { DlnaFinder.ownAt(it.location!!) == null } } }.awaitAll()
         }.filterNotNull()
         if (lost.isEmpty()) return
-        val found = DlnaFinder.ownScreens(2_500, lost.mapNotNull { it.ipadId }.toSet()).associateBy { Dlna.ownId(it.location) }
-        fun moved(m: Member): Member = found[m.ipadId]?.takeIf { m.ipadId != null }
+        val found = DlnaFinder.ownScreens(2_500, lost.mapNotNull { it.screenId }.toSet()).associateBy { Dlna.ownId(it.location) }
+        fun moved(m: Member): Member = found[m.screenId]?.takeIf { m.screenId != null }
             ?.let { m.copy(host = it.host, name = it.name, location = it.location) } ?: m
         castTo = castTo?.let(::moved)
         val now = members.map(::moved)
@@ -799,7 +799,7 @@ object Party {
             // answers on plain http lets the TV fetch it itself (openTv tries that); otherwise through the phone.
             val src = m.source
             // An iPad's player takes https and headers itself.
-            val needsPhone = r.member.ipadId == null && (src?.headers?.isNotEmpty() == true || src?.url?.startsWith("https") == true)
+            val needsPhone = r.member.screenId == null && (src?.headers?.isNotEmpty() == true || src?.url?.startsWith("https") == true)
             openTv(r, m, any, relay = needsPhone)
             describe(r)
             publish()
@@ -887,9 +887,9 @@ object Party {
             val direct = finalUrl(given, source.headers)
             r.status = "Connecting…"
             publish()
-            val ipad = r.member.ipadId != null
-            if (ipad) {
-                DlnaFinder.ownAt(r.member.location!!) ?: error("Open Nuvio Remote's Watch Party page on this iPad")
+            val own = r.member.screenId != null
+            if (own) {
+                DlnaFinder.ownAt(r.member.location!!) ?: error("Open Nuvio Remote's watch party screen on it")
             } else if (DlnaFinder.renderers.none { it.host == r.host } && DlnaFinder.search().none { it.host == r.host }) {
                 // Off or asleep: Wake-on-LAN, then wait for its player to answer.
                 if (Power.wakeTv(r.host)) {
@@ -901,10 +901,10 @@ object Party {
                 }
             }
             link.connect()
-            r.player = if (ipad) "Nuvio Remote" else "${link.name}'s player"
+            r.player = if (own) "Nuvio Remote" else "${link.name}'s player"
             r.pkg = TV_PLAYER
             val mime = Dlna.mime(source.filename ?: direct)
-            val plain = if (relay && !ipad && !r.triedPlain && source.headers.isEmpty() && direct.startsWith("https://")) plainHttp(direct) else null
+            val plain = if (relay && !own && !r.triedPlain && source.headers.isEmpty() && direct.startsWith("https://")) plainHttp(direct) else null
             if (plain != null) r.triedPlain = true
             val url = when {
                 plain != null -> plain          // the TV fetches it itself: the phone stays out of the stream
@@ -1033,8 +1033,8 @@ object Party {
             val tvFailed = link is DlnaLink && url && (
                 x.play == Play.Error || ((x.play == Play.Stopped || x.play == Play.None) && since > 12_000L)
                 )
-            if ((link as? DlnaLink)?.away == true && r.member.ipadId != null && since > 2_000L) {
-                r.error = "Closed on this iPad"     // don't keep the others waiting to start
+            if ((link as? DlnaLink)?.away == true && r.member.screenId != null && since > 2_000L) {
+                r.error = "Closed on that device"     // don't keep the others waiting to start
                 log(r.host, "closed while starting")
             } else if (tvFailed && !r.relayed && media != null) {
                 // The TV's player couldn't open the link itself: give it the source through the phone.
@@ -1143,7 +1143,7 @@ object Party {
         if (x == null) {
             if (r.unreachableSince == 0L) r.unreachableSince = now
             t.forgetDrift()
-            if (r.member.ipadId != null && t.joined && now - r.unreachableSince > IPAD_GONE_MS) leftBehind(r)
+            if (r.member.screenId != null && t.joined && now - r.unreachableSince > SCREEN_GONE_MS) leftBehind(r)
             describe(r)
             return false
         }

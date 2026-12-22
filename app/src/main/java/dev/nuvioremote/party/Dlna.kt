@@ -42,7 +42,7 @@ object Dlna {
         val udn: String,
     ) {
         val isLg: Boolean get() = manufacturer.contains("LG", ignoreCase = true)
-        /** An iPad (or iPhone) with Nuvio Remote open, playing the party in the app's own player. */
+        /** An iPad, or an Android phone or tablet, with Nuvio Remote open as a party screen, playing the party in the app's own player. */
         val isOwn: Boolean get() = manufacturer == OWN_MAKER
     }
 

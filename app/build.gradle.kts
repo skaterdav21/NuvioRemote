@@ -72,6 +72,10 @@ dependencies {
     // Talks ADB to the TV over Wi-Fi, from the phone (the same "am start" you'd run from a computer).
     implementation("dev.mobile:dadb:1.2.10")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    // This device as a party screen: the player, and FFmpeg for sound the device can't decode (AC3, E-AC3, DTS, TrueHD).
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-ui:1.8.0")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 
     testImplementation("junit:junit:4.13.2")

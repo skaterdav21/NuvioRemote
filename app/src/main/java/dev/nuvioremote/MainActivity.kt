@@ -171,6 +171,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
         sharedTube(intent)
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && dev.nuvioremote.screen.PartyScreenActivity.opensHere(this)) {
+            dev.nuvioremote.screen.PartyScreenActivity.open(this)
+        }
         setContent {
             AppTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {

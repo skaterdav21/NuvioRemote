@@ -113,7 +113,7 @@ fun CastSheet(remote: Remote, pick: PartyPick) {
                                 listOfNotNull(
                                     if (m.host == last?.host) "Last used" else null,
                                     if (m.kind == Party.Kind.Tv) {
-                                        if (m.ipadId != null) renderer?.model ?: "iPad"
+                                        if (m.screenId != null) renderer?.model ?: "Tablet"
                                         else "TV's own player" + (renderer?.let { r -> " · ${r.manufacturer.ifBlank { "DLNA" }}" } ?: "")
                                     } else {
                                         "Android TV box"

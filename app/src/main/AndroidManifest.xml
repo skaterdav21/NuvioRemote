@@ -50,6 +50,12 @@
             android:launchMode="singleTask"
             android:taskAffinity="dev.nuvioremote.quick"
             android:theme="@style/Theme.NuvioRemote.Quick" />
+        <!-- This phone or tablet as a screen in a watch party run from another phone. -->
+        <activity
+            android:name=".screen.PartyScreenActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
         <service
             android:name=".QuickTile"
             android:exported="true"
