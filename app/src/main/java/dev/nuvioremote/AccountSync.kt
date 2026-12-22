@@ -39,6 +39,9 @@ class AccountSync(context: Context, private val scope: CoroutineScope) {
         private set
     val profileName: String? get() = profiles.firstOrNull { it.index == profileIndex }?.name
 
+    /** Whose Continue watching this is: the account and its profile, or "" when signed out. */
+    val owner: String get() = email?.let { "${it.trim().lowercase()}#$profileIndex" }.orEmpty()
+
     /** The account's Continue Watching, newest first (cached until the next pull). */
     var row by mutableStateOf(if (account.session != null) History.decode(prefs.getString(K_ROW, "[]")) else emptyList())
         private set
@@ -70,6 +73,8 @@ class AccountSync(context: Context, private val scope: CoroutineScope) {
 
     fun signOut() {
         job?.cancel()
+        job = null
+        syncing = false
         account.signOut()
         email = null
         profiles = emptyList()
@@ -93,25 +98,13 @@ class AccountSync(context: Context, private val scope: CoroutineScope) {
     fun hide(id: String) {
         val e = row.firstOrNull { it.item.id == id } ?: return
         val hidden = loadHidden().apply { put(id, e.at) }
-        prefs.edit().putString(K_HIDDEN, hidden.toString()).apply()
+        prefs.edit().putString(hiddenKey, hidden.toString()).apply()
         row = row.filter { it.item.id != id }
         prefs.edit().putString(K_ROW, History.encode(row)).apply()
     }
 
-    /**
-     * What Continue Watching shows: the account's row, plus anything sent from this phone that the account doesn't
-     * know about yet (sent, not watched long enough to sync). A phone entry older than the account's progress for the
-     * same title gives way to it.
-     */
-    fun merge(local: List<History.Entry>): List<History.Entry> {
-        if (!signedIn) return local
-        val fresh = local.filter { l ->
-            val watched = seen[l.item.id] ?: return@filter true
-            l.at > watched + 2 * 60_000
-        }
-        val ids = fresh.map { it.item.id }.toSet()
-        return (fresh + row.filter { it.item.id !in ids }).sortedByDescending { it.at }.take(20)
-    }
+    /** What Continue Watching shows: this profile's row, plus what was just sent from this phone in it. */
+    fun merge(local: List<History.Entry>): List<History.Entry> = History.merge(local, owner, row, seen)
 
     /** Pulls the row again (at most every 20 s unless [force]). Errors show in the account sheet, the cached row stays. */
     fun refresh(force: Boolean = false) {
@@ -142,7 +135,8 @@ class AccountSync(context: Context, private val scope: CoroutineScope) {
             } catch (e: Exception) {
                 error = "Couldn't refresh Continue watching: " + (e.message ?: e.javaClass.simpleName)
             } finally {
-                syncing = false
+                // Cancelled for a newer pull (another profile): that one is still going.
+                if (job == null || job === coroutineContext[Job]) syncing = false
             }
         }
     }
@@ -179,7 +173,10 @@ class AccountSync(context: Context, private val scope: CoroutineScope) {
         }.awaitAll().filterNotNull()
     }
 
-    private fun loadHidden(): JSONObject = runCatching { JSONObject(prefs.getString(K_HIDDEN, "{}")!!) }.getOrDefault(JSONObject())
+    /** Each profile hides its own cards (the plain key is from before that: every profile starts from it). */
+    private val hiddenKey: String get() = "$K_HIDDEN#$profileIndex"
+    private fun loadHidden(): JSONObject =
+        runCatching { JSONObject(prefs.getString(hiddenKey, null) ?: prefs.getString(K_HIDDEN, "{}")!!) }.getOrDefault(JSONObject())
 
     private fun loadSeen(): Map<String, Long> = runCatching {
         val o = JSONObject(prefs.getString(K_SEEN, "{}")!!)

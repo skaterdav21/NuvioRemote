@@ -202,7 +202,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 "If one TV stalls on a slow link, the others pause at the same spot and all go on together",
                 party.waitForLoading,
             ) { Party.setWaitForLoading(it) }
-            NextModePicker(party.nextMode)
+            if (party.castingTo == null) NextModePicker(party.nextMode)
 
             Surface(
                 onClick = { remote.addonsSheet = true },
@@ -361,6 +361,7 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                     IconButton(onClick = { Party.seekBy(RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastForward, "Ahead 10 seconds") }
                 }
                 UpNextRow(remote, party)
+                if (party.castingTo != null && party.canQueueNext) BingeSwitch(party)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { Party.resync() }) {
                         Icon(AppIcons.Sync, null, Modifier.size(18.dp))
@@ -374,6 +375,14 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
     }
 }
 
+/** Casting a series: keep going, or offer the next episode when one ends. */
+@Composable
+private fun BingeSwitch(party: Party.View) = PartySwitch(
+    "Binge mode",
+    if (party.binge) "The next episode plays by itself when this one ends" else "The next episode is offered when this one ends",
+    party.binge,
+) { Party.setBinge(it) }
+
 /** For a series: the next episode, through the source sheet (a new source for the new episode). */
 @Composable
 private fun NextEpisodeButton(remote: Remote, m: Party.Media) {
@@ -386,7 +395,9 @@ private fun NextEpisodeButton(remote: Remote, m: Party.Media) {
     val (ep, d) = next ?: return
     TextButton(onClick = {
         remote.partySheet = false
-        remote.partyPick = PartyPick(m.item, ep.season, ep.episode, d)
+        // Casting: on the same TV, not the party's.
+        val cast = Party.view.value.castTarget
+        remote.partyPick = PartyPick(m.item, ep.season, ep.episode, d, castTo = cast)
     }) {
         Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
@@ -710,6 +721,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     if (it) autoStopped = false
                 }
             }
+            if (cast != null && pick.item.series) item(key = "binge") { BingeSwitch(party) }
             // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
             if (cast?.kind != Party.Kind.Tv) item {
                 Surface(
@@ -1056,7 +1068,7 @@ private fun UpNextRow(remote: Remote, party: Party.View) {
                         scope.launch {
                             val m = party.media ?: return@launch
                             val (s, e) = Party.nextEpisode() ?: return@launch
-                            val cast = party.castingTo?.let { name -> remote.lastCast?.takeIf { it.name.ifBlank { it.host } == name } }
+                            val cast = party.castTarget
                             remote.partyPick = PartyPick(m.item, s, e, null, castTo = cast, manual = true)
                         }
                     }) { Text("Other source") }

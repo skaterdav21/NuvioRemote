@@ -130,7 +130,7 @@ class RemoteService : Service() {
         val was = party != null
         party = v
         if (v != null) {
-            if (!wake.isHeld) wake.acquire(6 * 60 * 60_000L)
+            wake.acquire(6 * 60 * 60_000L)     // six hours from now each time: a long binge outlasts one
             if (!wifi.isHeld) runCatching { wifi.acquire() }
             val url = v.media?.item?.let { it.background ?: it.poster }
             if (url != partyArtUrl) {

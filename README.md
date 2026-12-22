@@ -106,6 +106,9 @@ How it stays in sync ([party/](app/src/main/java/dev/nuvioremote/party), [sync/]
   is paused for a moment when it's ahead.
 - **The other way round**: a TV paused, resumed or moved by its own remote moves the party's clock, and the others
   follow.
+- **Binge mode when casting** (on by default, switch in the source sheet, the casting sheet and the quick panel): two
+  minutes before an episode ends the phone finds the next one and a source like this one, and plays it on the same TV
+  after a 10 s countdown (Cancel stops it). Stopping the TV partway doesn't count as an ending.
 - It runs in the remote's foreground service, with the CPU and Wi-Fi kept awake while the party lasts, so it keeps
   going with the phone locked in your pocket. It ends from the party sheet or the notification's ✕, or on its own after
   30 minutes with nothing playing.

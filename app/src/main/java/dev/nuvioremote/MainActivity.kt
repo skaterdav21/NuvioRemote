@@ -133,6 +133,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -237,6 +239,10 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 
     init {
         Party.init(context)
+        // A cast that went on to the next episode by itself put it in Continue watching: show that.
+        scope.launch {
+            Party.view.map { it.media }.distinctUntilChanged().collect { if (it != null) local = history.load() }
+        }
     }
 
     var host by mutableStateOf(prefs.getString("host", "").orEmpty())
@@ -594,7 +600,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     fun forget(id: String) {
-        local = history.remove(id)
+        local = history.remove(id, account.owner)
         account.hide(id)
     }
 
@@ -639,9 +645,10 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             it.item.id == pick.item.id && it.resuming && (!pick.item.series || (it.season == pick.season && it.episode == pick.episode))
         }
         val startMs = pick.startMs.takeIf { it > 0 } ?: resume?.positionMs?.minus(5_000)?.coerceAtLeast(0) ?: 0L
+        val owner = account.owner       // the profile it was started in, whichever is picked by the time it plays
         scope.launch {
             val page = pick.details ?: Meta.details(pick.item.id, pick.item.series)
-            val full = record(pick.item, pick.season, pick.episode, page)
+            val full = record(pick.item, pick.season, pick.episode, page, owner)
             val epName = page?.episodes?.firstOrNull { it.season == pick.season && it.episode == pick.episode }?.name
             val media = Party.Media(
                     item = full,
@@ -651,6 +658,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                     source = source,
                     alternates = alternates,
                     startMs = if (source != null) startMs else 0L,
+                    owner = owner,
                 )
             val target = pick.castTo
             if (target != null) Party.cast(context, media, target) else Party.start(context, media)
@@ -670,12 +678,12 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     /** Puts what was played first in Continue watching, with the episode after it. Returns the title with its art. */
-    private fun record(item: Meta.Item, season: Int, episode: Int, page: Meta.Details?): Meta.Item {
+    private fun record(item: Meta.Item, season: Int, episode: Int, page: Meta.Details?, owner: String = account.owner): Meta.Item {
         val full = page?.item?.let { p ->
             p.copy(poster = p.poster ?: item.poster, background = p.background ?: item.background)
         } ?: item
         // Signed in, "up next" comes from the account once Nuvio on the TV saves progress, not from guessing here.
-        val next = if (item.series && !account.signedIn) page?.after(season, episode) else null
+        val next = if (item.series && owner.isEmpty()) page?.after(season, episode) else null
         local = history.add(
             History.Entry(
                 item = full,
@@ -685,6 +693,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                 nextSeason = next?.season ?: 0,
                 nextEpisode = next?.episode ?: 0,
                 nextName = next?.name,
+                owner = owner,
             ),
         )
         return full
@@ -713,6 +722,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             openOnTv("nuvio://meta?type=$type&id=${android.net.Uri.encode(item.id)}", "Opening ${item.name} on $tvLabel…")
             return
         }
+        val owner = account.owner
         val what = item.name.ifBlank { "Title" } + if (item.series) " · S$season E$episode" else ""
         val tv = tvLabel
         send = Send.Busy(what, tv)
@@ -724,7 +734,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                 } ?: item
                 val name = full.name.ifBlank { error("Couldn't find this title's name.") }
                 TvLink.open(context, host, Title(item.id, name, item.series, season, episode))
-                record(item, season, episode, page)
+                record(item, season, episode, page, owner)
                 // Nuvio on the TV saves progress as it plays: pull it a little later, and again after a while.
                 scope.launch { delay(90_000); account.refresh(force = true); delay(10 * 60_000); account.refresh(force = true) }
                 val epName = page?.episodes?.firstOrNull { it.season == season && it.episode == episode }?.name

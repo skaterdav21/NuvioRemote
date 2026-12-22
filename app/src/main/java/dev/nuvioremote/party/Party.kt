@@ -2,6 +2,7 @@ package dev.nuvioremote.party
 
 import android.content.Context
 import android.os.SystemClock
+import dev.nuvioremote.History
 import dev.nuvioremote.Meta
 import dev.nuvioremote.RemoteService
 import dev.nuvioremote.Title
@@ -9,6 +10,7 @@ import dev.nuvioremote.TvFinder
 import dev.nuvioremote.TvLink
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.sync.Clock
+import dev.nuvioremote.sync.EpisodeEnd
 import dev.nuvioremote.sync.Play
 import dev.nuvioremote.sync.Reading
 import dev.nuvioremote.sync.SeekSent
@@ -79,6 +81,8 @@ object Party {
         val startMs: Long = 0L,
         /** A TV already playing it in Nuvio: it isn't started over, and the others join it where it is. */
         val adopt: String? = null,
+        /** The Nuvio profile it was started in: the next episodes go in that one's Continue watching. */
+        val owner: String = "",
     ) {
         val inNuvio: Boolean get() = source == null
         val subtitle: String
@@ -120,6 +124,8 @@ object Party {
         val waitForLoading: Boolean = true,
         /** What happens when an episode ends on every TV: nothing, offer the next one, or play it. */
         val nextMode: NextMode = NextMode.Ask,
+        /** Casting to one TV: when an episode ends, the next plays by itself. */
+        val binge: Boolean = true,
         /** "Next: S1 E5 in 8 s", while the next episode is counting down or being found. */
         val upNext: String? = null,
         /** The next episode, offered (Ask) or queued: "S1 E5 · Name". Play it with [playNextNow]. */
@@ -128,9 +134,10 @@ object Party {
         val nextQueued: Boolean = false,
         /** Casting to one TV (not a party): its name. */
         val castingTo: String? = null,
+        /** That TV itself, to go on casting there. */
+        val castTarget: Member? = null,
     ) {
         val active: Boolean get() = phase != Phase.Off
-        val autoNext: Boolean get() = nextMode == NextMode.Auto
         /** A series played from a source picked on the phone: next-episode handling applies. */
         val canQueueNext: Boolean get() = media?.let { it.item.series && !it.inNuvio } == true
         val on: Boolean get() = armed && members.size >= 2
@@ -160,7 +167,8 @@ object Party {
     /** [Run.pkg] of a TV's own player (DLNA has no packages). */
     private const val TV_PLAYER = "tv-player"
     private const val LOADING_WAIT_MS = 3_500L
-    private const val END_WINDOW_MS = 20_000L
+    /** Binge or "Play the next": the next episode is looked up this long before the end, so it starts right away. */
+    private const val LOOK_AHEAD_MS = 120_000L
     private const val UP_NEXT_SECONDS = 10
 
     private val engine = Executors.newSingleThreadExecutor { Thread(it, "watch-party").apply { isDaemon = true } }
@@ -189,7 +197,11 @@ object Party {
     private var lastActive = 0L
     private var waitForLoading = true
     private var nextMode = NextMode.Ask
+    private var binge = true
     private var nextQueued = false
+    /** This ending was dealt with (played on, offered, cancelled, nothing left): once is enough. */
+    private var endHandled = false
+    private var lookAhead: Job? = null
     /** The next episode, ready to go (looked up when queued, offered or counted down). */
     private var nextReady: Media? = null
     private var nextOffer: String? = null
@@ -255,6 +267,7 @@ object Party {
         waitForLoading = prefs.getBoolean("waitForLoading", true)
         nextMode = prefs.getString("nextMode", null)?.let { runCatching { NextMode.valueOf(it) }.getOrNull() }
             ?: NextMode.Ask
+        binge = prefs.getBoolean("binge", true)
         publish()
     }
 
@@ -266,7 +279,31 @@ object Party {
         }
     }
 
-    fun setAutoNext(on: Boolean) = setNextMode(if (on) NextMode.Auto else NextMode.Ask)
+    /** Binge mode for casting: on, the next episode plays by itself; off, it's offered. */
+    fun setBinge(on: Boolean) {
+        scope.launch {
+            binge = on
+            app.getSharedPreferences("party", Context.MODE_PRIVATE).edit().putBoolean("binge", on).apply()
+            if (castTo != null && !nextQueued) {
+                if (on && nextOffer != null && upNextJob == null) {
+                    // The episode had ended and the next was only offered: go on with it.
+                    nextOffer = null
+                    endHandled = false
+                } else if (!on && upNextJob != null) {
+                    cancelNext()
+                }
+            }
+            publish()
+        }
+    }
+
+    /** What happens at an episode's end now: casting goes by binge mode, a party by its own setting. */
+    private fun modeNow(): NextMode = when {
+        castTo == null -> nextMode
+        binge -> NextMode.Auto
+        nextMode == NextMode.Off -> NextMode.Off
+        else -> NextMode.Ask
+    }
 
     fun setNextMode(mode: NextMode) {
         scope.launch {
@@ -283,6 +320,7 @@ object Party {
     fun queueNext(on: Boolean) {
         scope.launch {
             nextQueued = on
+            if (on) endHandled = false
             publish()
             if (!on) return@launch
             val m = media ?: return@launch
@@ -307,6 +345,7 @@ object Party {
             upNextJob = null
             val m = media ?: return@launch
             val next = nextReady ?: m.source?.let { prepareNext(m, it) } ?: return@launch
+            record(next)
             begin(next)
         }
     }
@@ -322,13 +361,26 @@ object Party {
     /** Stop the countdown to the next episode, or drop the offer or queue (the TVs stay where they are). */
     fun cancelUpNext() {
         scope.launch {
-            upNextJob?.cancel()
-            upNextJob = null
-            if (upNext != null) note("Next episode cancelled")
-            upNext = null
-            nextOffer = null
-            nextQueued = false
+            cancelNext()
             publish()
+        }
+    }
+
+    private fun cancelNext() {
+        upNextJob?.cancel()
+        upNextJob = null
+        if (upNext != null) note("Next episode cancelled")
+        upNext = null
+        nextOffer = null
+        nextQueued = false
+    }
+
+    /** The next episode, in Continue watching of the profile this was started in. */
+    private fun record(m: Media) {
+        runCatching {
+            History(app).add(
+                History.Entry(item = m.item, season = m.season, episode = m.episode, episodeName = m.episodeName, owner = m.owner),
+            )
         }
     }
 
@@ -603,6 +655,9 @@ object Party {
         nextQueued = false
         nextReady = null
         nextOffer = null
+        endHandled = false
+        lookAhead?.cancel()
+        lookAhead = null
         waitingFor = null
         val group = group()
         val hosts = group.map { it.host }.toSet()
@@ -1041,6 +1096,7 @@ object Party {
             }
             if (!moved) nextVideo(readings)
             if (!moved) endOfEpisode(readings)
+            findAhead()
             if (phase == Phase.Off) return@coroutineScope
             autoEnd(now, readings)
             if (phase == Phase.Off) return@coroutineScope
@@ -1068,7 +1124,9 @@ object Party {
         } else {
             r.loadingSince = 0L
         }
-        if ((x.play == Play.Playing || x.play == Play.Paused) && x.positionMs >= 0L && t.joined && !r.other) r.lastPlaying = x
+        if ((x.play == Play.Playing || x.play == Play.Paused) && x.positionMs >= 0L && t.joined && !r.other) {
+            r.lastPlaying = EpisodeEnd.keep(r.lastPlaying, x)
+        }
         if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) {
             if (x.play != Play.Buffering) t.forgetDrift() else t.lastDrift = null
             describe(r)
@@ -1266,31 +1324,57 @@ object Party {
         val m = media ?: return
         val source = m.source ?: return
         if (!m.item.series || upNextJob != null || nextOffer != null && !nextQueued || phase != Phase.Playing) return
-        if (nextMode == NextMode.Off && !nextQueued) return
+        val mode = modeNow()
+        if (mode == NextMode.Off && !nextQueued) return
         val joined = readings.filter { (r, _) -> r.track.joined }
         if (joined.isEmpty()) return
+        val now = now()
         val ended = joined.all { (r, x) ->
-            val last = r.lastPlaying
-            x != null && (!x.session || x.play == Play.None || x.play == Play.Stopped || (x.play == Play.Paused && x.nearEnd)) &&
-                last != null && last.durationMs > 0L && last.positionMs > last.durationMs - END_WINDOW_MS
+            EpisodeEnd.ended(r.lastPlaying, x, if (r.loadingSince > 0L) now - r.loadingSince else 0L)
         }
-        if (!ended) return
+        if (!ended) {
+            // Playing again (someone went back): its next ending counts anew.
+            if (joined.any { (_, x) -> x?.play == Play.Playing && !x.nearEnd }) endHandled = false
+            return
+        }
+        if (endHandled) return
+        endHandled = true
         log(null, "episode ended on every TV")
         upNextJob = scope.launch {
             when {
                 nextQueued -> playNext(m, source, countdown = 3)
-                nextMode == NextMode.Auto -> playNext(m, source, countdown = UP_NEXT_SECONDS)
+                mode == NextMode.Auto -> playNext(m, source, countdown = UP_NEXT_SECONDS)
                 else -> offerNext(m, source)
             }
         }
     }
 
+    /** Near the end, when the next episode will play by itself: finds it and its source now, so nothing waits then. */
+    private fun findAhead() {
+        val m = media ?: return
+        val source = m.source ?: return
+        val c = clock ?: return
+        if (lookAhead != null || nextReady != null || upNextJob != null || !m.item.series || modeNow() != NextMode.Auto) return
+        val length = duration()
+        if (length <= 0L || c.positionAt(now()) < length - LOOK_AHEAD_MS) return
+        lookAhead = scope.launch {
+            try {
+                val next = prepareNext(m, source, quiet = true)
+                if (media === m && nextReady == null) nextReady = next
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log(null, "looking ahead failed: ${e.message}")       // asked again at the end
+            }
+        }
+    }
+
     /** The next episode with the source most like this one's; null (and a note) when there's none. */
-    private suspend fun prepareNext(m: Media, like: Source): Media? {
+    private suspend fun prepareNext(m: Media, like: Source, quiet: Boolean = false): Media? {
         val details = Meta.details(m.item.id, true)
         val ep = details?.after(m.season, m.episode)?.takeIf { it.aired }
         if (ep == null) {
-            note(if (details == null) "Couldn't look up the next episode" else "That was the last episode out")
+            if (!quiet) note(if (details == null) "Couldn't look up the next episode" else "That was the last episode out")
             return null
         }
         val videoId = Title(m.item.id, m.item.name, true, ep.season, ep.episode).videoId
@@ -1299,13 +1383,13 @@ object Party {
         val ranked = dev.nuvioremote.addons.SourceMatch.rank(like, sources)
         val pick = ranked.firstOrNull()
         if (pick == null) {
-            note("No source found for S${ep.season} E${ep.episode}: pick one")
+            if (!quiet) note("No source found for S${ep.season} E${ep.episode}: pick one")
             return null
         }
         log(null, "next episode S${ep.season}E${ep.episode} with ${pick.label} · ${pick.addon}")
         return Media(
             item = m.item, season = ep.season, episode = ep.episode, episodeName = ep.name.ifBlank { null },
-            source = pick, alternates = ranked.drop(1).take(3),
+            source = pick, alternates = ranked.drop(1).take(3), owner = m.owner,
         )
     }
 
@@ -1335,7 +1419,8 @@ object Party {
             val next = nextReady ?: run {
                 upNext = "Finding the next episode…"
                 publish()
-                prepareNext(m, like)
+                lookAhead?.join()
+                nextReady ?: prepareNext(m, like)
             }
             if (next == null) {
                 upNext = null
@@ -1350,6 +1435,7 @@ object Party {
                 delay(1_000)
             }
             upNext = null
+            record(next)
             begin(next)
         } catch (e: CancellationException) {
             throw e
@@ -1485,6 +1571,9 @@ object Party {
         seekJob?.cancel()
         upNextJob?.cancel()
         upNextJob = null
+        lookAhead?.cancel()
+        lookAhead = null
+        endHandled = false
         upNext = null
         waitingFor = null
         nextQueued = false
@@ -1530,10 +1619,12 @@ object Party {
             message = message?.takeIf { now - messageAt < 8_000L },
             waitForLoading = waitForLoading,
             nextMode = nextMode,
+            binge = binge,
             nextOffer = nextOffer,
             nextQueued = nextQueued,
             upNext = upNext,
             castingTo = castTo?.takeIf { phase != Phase.Off }?.let { it.name.ifBlank { it.host } },
+            castTarget = castTo?.takeIf { phase != Phase.Off },
         )
     }
 

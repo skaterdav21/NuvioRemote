@@ -109,6 +109,18 @@ private fun QuickPanel(close: () -> Unit) {
             ) {
                 NowPlayingCard(party, context)
                 UpNext(party)
+                if (party.castingTo != null && party.canQueueNext) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Binge mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "The next episode plays by itself",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.Switch(checked = party.binge, onCheckedChange = { Party.setBinge(it) })
+                    }
+                }
                 note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
                 // Every screen: boxes (ADB), smart TVs (their own player), and the party's TVs not seen now.
