@@ -1033,7 +1033,10 @@ object Party {
             val tvFailed = link is DlnaLink && url && (
                 x.play == Play.Error || ((x.play == Play.Stopped || x.play == Play.None) && since > 12_000L)
                 )
-            if (tvFailed && !r.relayed && media != null) {
+            if ((link as? DlnaLink)?.away == true && r.member.ipadId != null && since > 2_000L) {
+                r.error = "Closed on this iPad"     // don't keep the others waiting to start
+                log(r.host, "closed while starting")
+            } else if (tvFailed && !r.relayed && media != null) {
                 // The TV's player couldn't open the link itself: give it the source through the phone.
                 log(r.host, "TV player ${x.play} with the direct link, trying through the phone")
                 r.frontChecked = now()
