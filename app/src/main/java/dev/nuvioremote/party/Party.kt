@@ -62,7 +62,10 @@ object Party {
      * A TV in the party. [kind] Box: an Android TV box reached over ADB (Just Player or Nuvio on it). [kind] Tv: a
      * smart TV's own player reached over DLNA (LG and others), at its description [location].
      */
-    data class Member(val host: String, val name: String, val kind: Kind = Kind.Box, val location: String? = null)
+    data class Member(val host: String, val name: String, val kind: Kind = Kind.Box, val location: String? = null) {
+        /** An iPad with Nuvio Remote: its lasting id, whatever its address is today. */
+        val ipadId: String? get() = Dlna.ownId(location)
+    }
 
     enum class Kind { Box, Tv }
 
@@ -167,6 +170,8 @@ object Party {
     /** [Run.pkg] of a TV's own player (DLNA has no packages). */
     private const val TV_PLAYER = "tv-player"
     private const val LOADING_WAIT_MS = 3_500L
+    /** An iPad that hasn't answered for this long isn't waited for. */
+    private const val IPAD_GONE_MS = 15_000L
     /** Binge or "Play the next": the next episode is looked up this long before the end, so it starts right away. */
     private const val LOOK_AHEAD_MS = 120_000L
     private const val UP_NEXT_SECONDS = 10
@@ -236,6 +241,8 @@ object Party {
         /** Its last reading while playing or paused: was it at the end when it stopped? */
         var lastPlaying: Reading? = null
         var other = false
+        /** An iPad that was closed or left: the others go on, and it's put at the party's spot when it's back. */
+        var away = false
         /** Paused by us for a moment so the others catch up; cancelled by any command of the party's. */
         var holdJob: Job? = null
         var status = "Connecting…"
@@ -659,6 +666,7 @@ object Party {
         lookAhead?.cancel()
         lookAhead = null
         waitingFor = null
+        followIpads()
         val group = group()
         val hosts = group.map { it.host }.toSet()
         for ((h, l) in links.toList()) if (h !in hosts) {
@@ -686,6 +694,20 @@ object Party {
         lastActive = now()
         publish()
         job = scope.launch { go(m) }
+    }
+
+    /** iPads get new addresses from the Wi-Fi now and then: finds the picked ones again by their id. */
+    private suspend fun followIpads() {
+        val lost = coroutineScope {
+            group().filter { it.ipadId != null }.map { m -> async { m.takeIf { DlnaFinder.ownAt(it.location!!) == null } } }.awaitAll()
+        }.filterNotNull()
+        if (lost.isEmpty()) return
+        val found = DlnaFinder.ownScreens(2_500, lost.mapNotNull { it.ipadId }.toSet()).associateBy { Dlna.ownId(it.location) }
+        fun moved(m: Member): Member = found[m.ipadId]?.takeIf { m.ipadId != null }
+            ?.let { m.copy(host = it.host, name = it.name, location = it.location) } ?: m
+        castTo = castTo?.let(::moved)
+        val now = members.map(::moved)
+        if (now != members) setMembersNow(now)
     }
 
     /** The TVs a start plays on: the cast target, or the party's TVs. */
@@ -776,7 +798,9 @@ object Party {
             // TV players (LG at least) refuse https links ("716 Resource not found"). A debrid server that also
             // answers on plain http lets the TV fetch it itself (openTv tries that); otherwise through the phone.
             val src = m.source
-            openTv(r, m, any, relay = src?.headers?.isNotEmpty() == true || src?.url?.startsWith("https") == true)
+            // An iPad's player takes https and headers itself.
+            val needsPhone = r.member.ipadId == null && (src?.headers?.isNotEmpty() == true || src?.url?.startsWith("https") == true)
+            openTv(r, m, any, relay = needsPhone)
             describe(r)
             publish()
             return
@@ -863,7 +887,10 @@ object Party {
             val direct = finalUrl(given, source.headers)
             r.status = "Connecting…"
             publish()
-            if (DlnaFinder.renderers.none { it.host == r.host } && DlnaFinder.search().none { it.host == r.host }) {
+            val ipad = r.member.ipadId != null
+            if (ipad) {
+                DlnaFinder.ownAt(r.member.location!!) ?: error("Open Nuvio Remote's Watch Party page on this iPad")
+            } else if (DlnaFinder.renderers.none { it.host == r.host } && DlnaFinder.search().none { it.host == r.host }) {
                 // Off or asleep: Wake-on-LAN, then wait for its player to answer.
                 if (Power.wakeTv(r.host)) {
                     r.status = "Turning the TV on…"
@@ -874,10 +901,10 @@ object Party {
                 }
             }
             link.connect()
-            r.player = "${link.name}'s player"
+            r.player = if (ipad) "Nuvio Remote" else "${link.name}'s player"
             r.pkg = TV_PLAYER
             val mime = Dlna.mime(source.filename ?: direct)
-            val plain = if (relay && !r.triedPlain && source.headers.isEmpty() && direct.startsWith("https://")) plainHttp(direct) else null
+            val plain = if (relay && !ipad && !r.triedPlain && source.headers.isEmpty() && direct.startsWith("https://")) plainHttp(direct) else null
             if (plain != null) r.triedPlain = true
             val url = when {
                 plain != null -> plain          // the TV fetches it itself: the phone stays out of the stream
@@ -888,7 +915,7 @@ object Party {
             r.status = "Opening…"
             publish()
             log(r.host, "TV player ${link.name}: ${if (relay) "through the phone" else "direct"}, $mime: ${url.take(120)}")
-            link.open(url, playerTitle(m), mime, m.startMs)
+            link.open(url, playerTitle(m), mime, m.startMs, if (relay) emptyMap() else source.headers)
             r.launchedAt = now()
         } catch (e: CancellationException) {
             throw e
@@ -1113,11 +1140,17 @@ object Party {
         if (x == null) {
             if (r.unreachableSince == 0L) r.unreachableSince = now
             t.forgetDrift()
+            if (r.member.ipadId != null && t.joined && now - r.unreachableSince > IPAD_GONE_MS) leftBehind(r)
             describe(r)
             return false
         }
         r.unreachableSince = 0L
         val c = clock ?: return false
+        if ((link as? DlnaLink)?.away == true) {
+            if (t.joined) leftBehind(r)
+            describe(r)
+            return false
+        }
         if (x.play == Play.Buffering && t.joined && !r.other) {
             if (r.loadingSince == 0L) r.loadingSince = now
             if (waitForLoadingTv(r, x, c, now)) return true
@@ -1142,6 +1175,7 @@ object Party {
             }
             t.joined = true
             r.ready = true
+            r.away = false
             r.pkg = x.pkg
             t.key = Video.of(x)
             join(r, link, c, now)
@@ -1163,6 +1197,29 @@ object Party {
         val moved = act(r, link, step, x, now)
         describe(r)
         return moved
+    }
+
+    /**
+     * An iPad was closed, went to sleep or left the party. Unlike a TV paused by its remote, that says nothing about
+     * the others: they play on (and the next episode doesn't wait for it). Playing again, it joins like a late one.
+     */
+    private fun leftBehind(r: Run) {
+        log(r.host, "away: the others go on")
+        r.holdJob?.cancel()
+        r.holdJob = null
+        r.away = true
+        r.other = false
+        r.loadingSince = 0L
+        r.lastPlaying = null
+        r.track.joined = false
+        r.track.nudge = null
+        r.track.seekSent = null
+        r.track.key = null
+        r.track.forgetDrift()
+        if (waitingFor == r.host) {
+            waitingFor = null
+            scope.launch { if (clock?.paused == true) resume() }
+        }
     }
 
     /**
@@ -1528,6 +1585,7 @@ object Party {
         }
         when {
             r.error != null -> set(r.error.orEmpty(), Tone.Bad)
+            r.away -> set("Away, the others play on", Tone.Wait, "Open Nuvio Remote on it to catch up")
             (link as? PartyLink)?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
             r.unreachableSince > 0L -> set("Can't reach the TV", Tone.Bad)
             !t.joined -> when {

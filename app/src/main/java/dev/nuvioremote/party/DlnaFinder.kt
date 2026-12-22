@@ -1,17 +1,25 @@
 package dev.nuvioremote.party
 
 import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -23,6 +31,7 @@ import java.net.InetAddress
 import java.net.MulticastSocket
 import java.net.SocketTimeoutException
 import java.net.URL
+import kotlin.coroutines.resume
 
 /**
  * Finds the TVs on the Wi-Fi that have a built-in player for links (DLNA media renderers: LG webOS, most Samsung
@@ -46,15 +55,85 @@ object DlnaFinder {
     suspend fun search(): List<Dlna.Renderer> = lock.withLock {
         searching = true
         try {
-            val locations = withContext(Dispatchers.IO) { ssdp() }
             val found = coroutineScope {
-                locations.map { loc -> async(Dispatchers.IO) { describe(loc) } }.awaitAll()
-            }.filterNotNull().distinctBy { it.udn.ifBlank { it.location } }
+                val ipads = async { ownScreens(4_000) }
+                val locations = withContext(Dispatchers.IO) { ssdp() }
+                locations.map { loc -> async(Dispatchers.IO) { describe(loc) } }.awaitAll() + ipads.await()
+            }.filterNotNull().map { if (it.isOwn) it.copy(location = Dlna.ownLocation(it)) else it }.distinctBy { it.udn.ifBlank { it.location } }
             renderers = found.sortedWith(compareByDescending<Dlna.Renderer> { it.isLg }.thenBy { it.name })
             renderers
         } finally {
             searching = false
         }
+    }
+
+    /** The iPad at [location], if the app is open there now and it's still the same iPad. */
+    suspend fun ownAt(location: String): Dlna.Renderer? = withContext(Dispatchers.IO) {
+        describe(location, 1_500)?.takeIf { it.isOwn && it.udn.removePrefix("uuid:") == Dlna.ownId(location) }
+    }
+
+    /**
+     * iPads with Nuvio Remote open, by what they announce (Bonjour): iOS keeps apps off the TV search's own port.
+     * Looks for [timeoutMs], or until all of [wanted] (their ids) are found.
+     */
+    suspend fun ownScreens(timeoutMs: Long, wanted: Set<String> = emptySet()): List<Dlna.Renderer> {
+        val nsd = app.getSystemService(NsdManager::class.java) ?: return emptyList()
+        val seen = Channel<NsdServiceInfo>(Channel.UNLIMITED)
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) { seen.trySend(info) }
+            override fun onServiceLost(info: NsdServiceInfo) {}
+            override fun onDiscoveryStarted(type: String) {}
+            override fun onDiscoveryStopped(type: String) {}
+            override fun onStartDiscoveryFailed(type: String, code: Int) { seen.close() }
+            override fun onStopDiscoveryFailed(type: String, code: Int) {}
+        }
+        val out = mutableListOf<Dlna.Renderer>()
+        try {
+            nsd.discoverServices(Dlna.OWN_SERVICE, NsdManager.PROTOCOL_DNS_SD, listener)
+            withTimeoutOrNull(timeoutMs) {
+                for (info in seen) {
+                    val (host, port) = resolve(nsd, info) ?: continue
+                    val r = withContext(Dispatchers.IO) { describe("http://$host:$port/nuvio/description.xml") } ?: continue
+                    if (!r.isOwn) continue
+                    out += r.copy(location = Dlna.ownLocation(r))
+                    if (wanted.isNotEmpty() && out.mapNotNull { Dlna.ownId(it.location) }.containsAll(wanted)) break
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Party.log(null, "iPad search failed: ${e.message}")
+        } finally {
+            runCatching { nsd.stopServiceDiscovery(listener) }
+        }
+        return out
+    }
+
+    /** NsdManager resolves one service at a time, for the whole app: busy means try again shortly. */
+    @Suppress("DEPRECATION")
+    private suspend fun resolve(nsd: NsdManager, info: NsdServiceInfo): Pair<String, Int>? {
+        repeat(6) {
+            var busy = false
+            val r = withTimeoutOrNull(2_500) {
+                suspendCancellableCoroutine<NsdServiceInfo?> { c ->
+                    val l = object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(i: NsdServiceInfo, code: Int) {
+                            busy = code == NsdManager.FAILURE_ALREADY_ACTIVE
+                            if (c.isActive) c.resume(null)
+                        }
+                        override fun onServiceResolved(i: NsdServiceInfo) { if (c.isActive) c.resume(i) }
+                    }
+                    runCatching { nsd.resolveService(info, l) }.onFailure { if (c.isActive) c.resume(null) }
+                }
+            }
+            if (r != null) {
+                val a = if (Build.VERSION.SDK_INT >= 34) r.hostAddresses.firstOrNull { it is Inet4Address } else r.host
+                return (a as? Inet4Address)?.hostAddress?.let { it to r.port }
+            }
+            if (!busy) return null
+            delay(300)
+        }
+        return null
     }
 
     /** The TV player at [host] (searching if it isn't known yet). */
@@ -162,9 +241,9 @@ object DlnaFinder {
         }
     }
 
-    private fun describe(location: String): Dlna.Renderer? = runCatching {
+    private fun describe(location: String, connectMs: Int = 2_500): Dlna.Renderer? = runCatching {
         val c = URL(location).openConnection() as HttpURLConnection
-        c.connectTimeout = 2_500
+        c.connectTimeout = connectMs
         c.readTimeout = 4_000
         c.setRequestProperty("User-Agent", "Android/14 UPnP/1.0 NuvioRemote/1.0")
         try {

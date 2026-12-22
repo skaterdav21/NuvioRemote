@@ -442,9 +442,12 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             when {
-                DlnaFinder.searching -> "Looking for smart TVs…"
-                players.isEmpty() -> "No smart TV players found (turn the TVs on)"
-                else -> "${players.size} smart TV player${if (players.size == 1) "" else "s"} found"
+                DlnaFinder.searching -> "Looking for smart TVs and iPads…"
+                players.isEmpty() -> "No smart TVs or iPads found (turn the TVs on; open Nuvio Remote on the iPads)"
+                else -> listOfNotNull(
+                    players.count { !it.isOwn }.takeIf { it > 0 }?.let { "$it smart TV player${if (it == 1) "" else "s"}" },
+                    players.count { it.isOwn }.takeIf { it > 0 }?.let { "$it iPad${if (it == 1) "" else "s"}" },
+                ).joinToString(" and ") + " found"
             },
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
@@ -453,7 +456,7 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     }
     // Learn the smart TVs' network addresses (for turning them on later) through a box, while they're on.
     val boxHosts = boxes.map { it.host }
-    val playerHosts = players.map { it.host }
+    val playerHosts = players.filter { !it.isOwn }.map { it.host }
     LaunchedEffect(boxHosts, playerHosts) { Power.learn(playerHosts, boxHosts) }
     var waking by remember { mutableStateOf(false) }
     var macFor by remember { mutableStateOf<Party.Member?>(null) }
@@ -521,19 +524,21 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                         Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
                             listOfNotNull(
-                                if (m.kind == Party.Kind.Tv) {
+                                if (m.ipadId != null) {
+                                    renderer?.model ?: "iPad"
+                                } else if (m.kind == Party.Kind.Tv) {
                                     "TV's own player" + (renderer?.let { r -> " · ${r.manufacturer.ifBlank { "DLNA" }} ${r.model}".trimEnd() } ?: "")
                                 } else {
                                     null
                                 },
                                 m.host,
-                                if (seen) null else "not seen right now",
+                                if (seen) null else if (m.ipadId != null) "open Nuvio Remote on it" else "not seen right now",
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     // Power: a box wakes over ADB; a smart TV over Wake-on-LAN once its address is known.
-                    IconButton(onClick = {
+                    if (m.ipadId == null) IconButton(onClick = {
                         if (m.kind == Party.Kind.Tv && Power.mac(m.host) == null) {
                             macFor = m
                         } else {

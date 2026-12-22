@@ -129,7 +129,7 @@ object Power {
     /** Turns on every TV in [members]: boxes over ADB, smart TVs over Wake-on-LAN. */
     suspend fun wakeAll(members: List<Party.Member>): Map<String, Boolean> = coroutineScope {
         members.map { m ->
-            async { m.host to if (m.kind == Party.Kind.Tv) wakeTv(m.host) else wakeBox(m.host) }
+            async { m.host to if (m.ipadId != null) (DlnaFinder.ownAt(m.location!!) != null) else if (m.kind == Party.Kind.Tv) wakeTv(m.host) else wakeBox(m.host) }
         }.awaitAll().toMap()
     }
 

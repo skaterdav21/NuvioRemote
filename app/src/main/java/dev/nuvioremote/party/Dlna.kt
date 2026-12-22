@@ -16,6 +16,21 @@ object Dlna {
     const val AV_TRANSPORT = "urn:schemas-upnp-org:service:AVTransport:1"
     const val RENDERING = "urn:schemas-upnp-org:service:RenderingControl:1"
 
+    /** What the iPad app calls itself, the state it gives while it's closed or left, and how it's announced. */
+    const val OWN_MAKER = "NuvioRemote"
+    const val OWN_AWAY = "X_AWAY"
+    const val OWN_SERVICE = "_nuvioscreen._tcp"
+
+    /** The iPad's lasting id in its address ("http://…:7272/nuvio/<id>/description.xml"); null for any other TV. */
+    fun ownId(location: String?): String? =
+        location?.let { Regex("/nuvio/([0-9a-f-]{36})/").find(it)?.groupValues?.get(1) }
+
+    /** An iPad's address with its id in it, however it was found. */
+    fun ownLocation(r: Renderer): String {
+        val u = URI(r.location)
+        return "http://${u.host}:${u.port}/nuvio/${r.udn.removePrefix("uuid:")}/description.xml"
+    }
+
     /** A TV's player: where to send AVTransport actions, from its description. */
     data class Renderer(
         val host: String,
@@ -27,6 +42,8 @@ object Dlna {
         val udn: String,
     ) {
         val isLg: Boolean get() = manufacturer.contains("LG", ignoreCase = true)
+        /** An iPad (or iPhone) with Nuvio Remote open, playing the party in the app's own player. */
+        val isOwn: Boolean get() = manufacturer == OWN_MAKER
     }
 
     fun searchRequest(mx: Int = 2, st: String = RENDERER): String =
@@ -104,7 +121,7 @@ object Dlna {
      * What goes with the link so the TV knows what it is. The DLNA.ORG flags say the link can be read from any byte
      * (seekable), which some TVs (LG among them) want before they offer seeking.
      */
-    fun metadata(url: String, title: String, mime: String): String {
+    fun metadata(url: String, title: String, mime: String, headersJson: String? = null): String {
         val proto = "http-get:*:$mime:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" " +
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">" +
@@ -112,6 +129,11 @@ object Dlna {
             "<dc:title>${escape(title.ifBlank { "Video" })}</dc:title>" +
             "<upnp:class>object.item.videoItem</upnp:class>" +
             "<res protocolInfo=\"${escape(proto)}\">${escape(url)}</res>" +
+            // Only for the iPad app: the request headers some sources want.
+            (headersJson?.let {
+                "<desc id=\"headers\" nameSpace=\"urn:nuvioremote\">" +
+                    java.util.Base64.getEncoder().encodeToString(it.toByteArray()) + "</desc>"
+            } ?: "") +
             "</item></DIDL-Lite>"
     }
 

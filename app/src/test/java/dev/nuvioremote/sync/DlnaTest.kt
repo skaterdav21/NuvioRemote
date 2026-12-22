@@ -40,6 +40,26 @@ class DlnaTest {
     }
 
     @Test
+    fun knowsAnIpadAndItsId() {
+        val id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        val xml = description.replace("LG Electronics", Dlna.OWN_MAKER).replace("uuid:abc-123", "uuid:$id")
+            .replace("/AVTransport/d1e4/control.xml", "/nuvio/$id/av/control")
+        val r = Dlna.parseDescription(xml, "http://192.168.86.51:7272/nuvio/description.xml")!!
+        assertTrue(r.isOwn)
+        assertEquals("http://192.168.86.51:7272/nuvio/$id/av/control", r.avTransport)
+        assertEquals("http://192.168.86.51:7272/nuvio/$id/description.xml", Dlna.ownLocation(r))
+        assertEquals(id, Dlna.ownId(Dlna.ownLocation(r)))
+        assertNull(Dlna.ownId("http://192.168.86.40:1754/desc.xml"))
+        assertNull(Dlna.ownId(null))
+    }
+
+    @Test
+    fun headersGoOnlyWhereAskedFor() {
+        assertTrue(Dlna.metadata("http://x/a.mkv", "A", "video/x-matroska", "{}").contains(">e30=</desc>"))
+        assertTrue(!Dlna.metadata("http://x/a.mkv", "A", "video/x-matroska").contains("<desc"))
+    }
+
+    @Test
     fun discoveryAnswer() {
         val a = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLocation: http://192.168.86.40:1754/\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
         assertEquals("http://192.168.86.40:1754/", Dlna.location(a))

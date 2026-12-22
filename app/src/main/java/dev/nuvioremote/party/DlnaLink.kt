@@ -29,6 +29,10 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     override val precise: Boolean get() = seekWorks
     override val helperNote: String? get() = if (seekWorks) null else "this TV's player won't jump to a spot"
     val name: String get() = renderer?.name ?: host
+    val isOwn: Boolean get() = renderer?.isOwn == true
+    /** An iPad that was closed, put to sleep or left the party: not to be followed, and lined up again when it's back. */
+    @Volatile var away = false
+        private set
 
     override suspend fun connect() {
         if (renderer != null) return
@@ -55,13 +59,15 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     }
 
     /** Hands the TV the link and starts it (from [startMs] when resuming). */
-    suspend fun open(url: String, title: String, mime: String, startMs: Long) {
+    suspend fun open(url: String, title: String, mime: String, startMs: Long, headers: Map<String, String> = emptyMap()) {
         connect()
         runCatching { action("Stop", emptyList()) }
         phase.reset()
         action(
             "SetAVTransportURI",
-            listOf("InstanceID" to "0", "CurrentURI" to url, "CurrentURIMetaData" to Dlna.metadata(url, title, mime)),
+            listOf("InstanceID" to "0", "CurrentURI" to url, "CurrentURIMetaData" to Dlna.metadata(
+                url, title, mime, if (isOwn && headers.isNotEmpty()) org.json.JSONObject(headers).toString() else null,
+            )),
             timeoutMs = 30_000,
         )
         // The TV can sit on Play while it opens the link: wait, and don't fail on a slow answer (readings tell).
@@ -95,6 +101,8 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
             val at = (t0 + t1) / 2
             val state = Dlna.value(transport, "CurrentTransportState").orEmpty()
             val status = Dlna.value(transport, "CurrentTransportStatus").orEmpty()
+            away = state == Dlna.OWN_AWAY || (isOwn && state == "NO_MEDIA_PRESENT")
+            val rate = if (isOwn) Dlna.value(transport, "CurrentSpeed")?.toFloatOrNull() ?: 1f else 1f
             val play = when {
                 status.equals("ERROR_OCCURRED", true) -> Play.Error
                 state == "PLAYING" -> Play.Playing
@@ -108,7 +116,7 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
             val dur = Dlna.parseTime(Dlna.value(position, "TrackDuration")) ?: 0L
             val pos = phase.estimate(rel, at, play == Play.Playing)
             Reading(
-                pkg = pkg, play = play, positionMs = pos, speed = if (play == Play.Playing) 1f else 0f,
+                pkg = pkg, play = play, positionMs = pos, speed = if (play == Play.Playing) rate else 0f,
                 durationMs = dur, title = Dlna.value(position, "TrackURI").orEmpty().substringAfterLast('/').take(80),
                 at = at, session = play != Play.None,
             )
@@ -137,7 +145,9 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     private suspend fun seekTo(target: String) =
         action("Seek", listOf("InstanceID" to "0", "Unit" to "REL_TIME", "Target" to target), timeoutMs = 8_000)
 
-    override suspend fun speed(pkg: String, rate: Float): Boolean = rate == 1f
+    /** TVs only play at normal speed; the iPad app takes the party's 5% nudges. */
+    override suspend fun speed(pkg: String, rate: Float): Boolean =
+        if (isOwn) ok { action("X_SetSpeed", listOf("Speed" to rate.toString())) } else rate == 1f
 
     override fun close() {}
 
