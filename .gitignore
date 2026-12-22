@@ -4,3 +4,10 @@ local.properties
 .idea/
 *.iml
 ci-debug.keystore
+windows/publish/
+windows/out/
+windows/mpv/
+windows/shots/
+windows/media/
+windows/NuvioRemote/bin/
+windows/NuvioRemote/obj/

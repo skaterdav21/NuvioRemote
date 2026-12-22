@@ -1,0 +1,61 @@
+name: Windows app
+
+# Builds and tests on every push; the "windows" branch also publishes it as the windows-latest release.
+on:
+  push:
+    branches: [windows, windows-dev]
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      BUILD: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Fetch the video player (libmpv)
+        run: |
+          mkdir -p mpv && cd mpv
+          gh release download -R zhongfly/mpv-winbuild -p 'mpv-dev-x86_64-2*.7z' || { gh release view -R zhongfly/mpv-winbuild --json assets --jq '.assets[].name'; exit 1; }
+          7z x -y mpv-dev-*.7z libmpv-2.dll > /dev/null
+          ls -la; ls *.7z > ../mpv-version.txt
+      - name: Build
+        run: |
+          dotnet publish NuvioRemote -c Release -o publish -p:Build=$BUILD
+          cp mpv/libmpv-2.dll publish/
+      - name: Installer
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$iscc" ] || choco install innosetup -y --no-progress
+          "$iscc" installer.iss | tail -3; ls -la out
+      - name: Drive it like the phone does
+        run: |
+          choco install ffmpeg -y --no-progress > /dev/null
+          pip install -q zeroconf pillow
+          PYTHONIOENCODING=utf-8 python tests/party_test.py
+      - name: Screenshots, as the windows-shots pre-release
+        if: always()
+        run: |
+          gh release delete windows-shots --yes --cleanup-tag || true
+          gh release create windows-shots shots/*.png --prerelease --target "$GITHUB_SHA" --title "Windows screenshots" --notes "Test screenshots of ${GITHUB_SHA::7}."
+      - name: Publish
+        if: github.ref == 'refs/heads/windows'
+        run: |
+          gh release delete windows-latest --yes --cleanup-tag || true
+          gh release create windows-latest out/NuvioRemote-Setup.exe --prerelease --target "$GITHUB_SHA" \
+            --title "Nuvio Remote for Windows 1.0.$BUILD (build $BUILD)" \
+            --notes "Built from ${GITHUB_SHA::7}. Video by $(cat mpv-version.txt). The installer isn't signed: if SmartScreen asks, More info, Run anyway."
