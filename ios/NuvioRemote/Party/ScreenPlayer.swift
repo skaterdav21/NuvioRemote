@@ -53,7 +53,10 @@ final class ScreenPlayer: ObservableObject {
         }
     }
 
-    let layer = PlayerLayer()
+    /// Where the picture is drawn: Metal, or OpenGL on iPads that can't (see [fallBack]).
+    @Published private(set) var layer: CALayer
+    private let metal = PlayerLayer()
+    private(set) var gl: GLOutput?
 
     private let q = DispatchQueue(label: "party-player", qos: .userInitiated)
     private var mpv: OpaquePointer?
@@ -79,8 +82,15 @@ final class ScreenPlayer: ObservableObject {
     private var ticker: DispatchSourceTimer?
 
     private init() {
-        layer.framebufferOnly = true
-        layer.backgroundColor = UIColor.black.cgColor
+        metal.framebufferOnly = true
+        metal.backgroundColor = UIColor.black.cgColor
+        layer = metal
+        // OpenGL when it was needed before, or when the app ended while trying the usual way.
+        let kept = UserDefaults.standard
+        if kept.string(forKey: "mpv.path") == "gl" || kept.bool(forKey: "mpv.trying"), let g = GLOutput() {
+            gl = g
+            layer = g.layer
+        }
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.background() }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in self?.foreground() }
@@ -224,24 +234,35 @@ final class ScreenPlayer: ObservableObject {
     private func start() -> Bool {
         if mpv != nil { return true }
         guard let h = mpv_create() else { return false }
-        var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
-        mpv_set_option(h, "wid", MPV_FORMAT_INT64, &wid)
+        if gl == nil {
+            var wid = Int64(Int(bitPattern: Unmanaged.passUnretained(metal).toOpaque()))
+            mpv_set_option(h, "wid", MPV_FORMAT_INT64, &wid)
+            // If the app ends before a picture shows, the next start takes the other way.
+            UserDefaults.standard.set(true, forKey: "mpv.trying")
+        }
+        // An iPad Air 2: 2 GB of memory, and no HEVC decoder, so the processor does that. Every shortcut helps.
+        let small = ProcessInfo.processInfo.physicalMemory < 2_300_000_000
         let options: [(String, String)] = [
             ("profile", "fast"),                        // 4K HDR has to keep up on a 7th gen iPad
-            ("vo", UserDefaults.standard.string(forKey: "mpv.vo") ?? "gpu-next"),
-            ("gpu-api", "vulkan"), ("gpu-context", "moltenvk"),
+            ("vo", gl == nil ? "gpu-next" : "libmpv"),
+            ("gpu-api", gl == nil ? "vulkan" : "auto"), ("gpu-context", gl == nil ? "moltenvk" : "auto"),
+            // OpenGL ES has no 10-bit textures here: such a video is brought to 8 bits first. Others pass as they are.
+            ("vf", gl == nil ? "" : "format=fmt=yuv420p:convert=yes"),
+            ("vd-lavc-fast", small ? "yes" : "no"), ("vd-lavc-skiploopfilter", small ? "nonref" : "default"),
+            ("framedrop", small ? "decoder+vo" : "vo"),
             ("hwdec", "videotoolbox"), ("video-rotate", "no"),
             ("hr-seek", "yes"), ("idle", "yes"), ("keep-open", "no"),
             ("ytdl", "no"), ("config", "no"), ("input-default-bindings", "no"), ("osc", "no"),
             ("alang", "en,eng"), ("slang", "en,eng"),
             ("subs-with-matching-audio", "forced"),     // English subtitles for foreign sound, not for English
-            ("cache", "yes"), ("demuxer-max-bytes", "160MiB"), ("demuxer-max-back-bytes", "48MiB"),
+            ("cache", "yes"), ("demuxer-max-bytes", small ? "80MiB" : "160MiB"), ("demuxer-max-back-bytes", small ? "20MiB" : "48MiB"),
             ("network-timeout", "30"), ("user-agent", "Mozilla/5.0 (iPad) NuvioRemote"),
             ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"),
         ]
         for (k, v) in options where mpv_set_option_string(h, k, v) < 0 { print("party-player: no option \(k)=\(v)") }
         mpv_request_log_messages(h, "warn")
         guard mpv_initialize(h) >= 0 else { mpv_terminate_destroy(h); return false }
+        if let gl, !gl.attach(h) { mpv_terminate_destroy(h); return false }
         for p in ["pause", "paused-for-cache", "seeking"] { mpv_observe_property(h, 0, p, MPV_FORMAT_FLAG) }
         mpv_observe_property(h, 0, "duration", MPV_FORMAT_DOUBLE)
         for p in ["track-list/count", "aid", "sid"] { mpv_observe_property(h, 0, p, MPV_FORMAT_STRING) }
@@ -260,6 +281,7 @@ final class ScreenPlayer: ObservableObject {
             self.publish()
         }
         t.resume()
+        ticker?.cancel()
         ticker = t
         return true
     }
@@ -310,6 +332,7 @@ final class ScreenPlayer: ObservableObject {
                 if state == .opening {
                     state = .ready
                     if let s = pendingSeek { pendingSeek = nil; jump(s) }
+                    checkPicture(after: 1.5)
                 }
                 publish()
             case MPV_EVENT_END_FILE:
@@ -339,6 +362,7 @@ final class ScreenPlayer: ObservableObject {
     private func ended(_ end: mpv_event_end_file) {
         guard state == .ready || state == .opening else { return }
         let failed = end.reason == MPV_END_FILE_REASON_ERROR
+        if failed, end.error == MPV_ERROR_VO_INIT_FAILED.rawValue, fallBack() { return }
         guard failed || end.reason == MPV_END_FILE_REASON_EOF else { return }     // replaced or stopped by us
         let early = state == .ready && length > 0 && lastPosition < length - 45
         if early, retries < 3 {
@@ -356,6 +380,41 @@ final class ScreenPlayer: ObservableObject {
             publish()
             hideSoon(after: 90)         // the phone may be about to start the next episode
         }
+    }
+
+    /// Sound without a picture means this iPad's graphics can't be used that way.
+    private func checkPicture(after seconds: Double) {
+        let was = url
+        q.asyncAfter(deadline: .now() + seconds) {
+            guard self.url == was, self.state == .ready, !self.inBackground, self.gl == nil else { return }
+            if self.string("vo-configured") == "yes" {
+                UserDefaults.standard.set(false, forKey: "mpv.trying")
+            } else if self.trackCount("video") > 0 {
+                _ = self.fallBack()
+            }
+        }
+    }
+
+    /// Over to OpenGL, for good, with the same video at the same spot.
+    private func fallBack() -> Bool {
+        guard gl == nil, let old = mpv, let g = GLOutput() else { return false }
+        print("party-player: no picture this way, taking OpenGL")
+        let at = now()
+        UserDefaults.standard.set("gl", forKey: "mpv.path")
+        UserDefaults.standard.set(false, forKey: "mpv.trying")
+        mpv = nil
+        mpv_set_wakeup_callback(old, nil, nil)
+        mpv_terminate_destroy(old)
+        gl = g
+        DispatchQueue.main.async { self.layer = g.layer }
+        guard start() else { return false }
+        load(from: at)
+        return true
+    }
+
+    private func trackCount(_ kind: String) -> Int {
+        let n = Int(string("track-list/count") ?? "") ?? 0
+        return (0..<n).filter { string("track-list/\($0)/type") == kind }.count
     }
 
     private func hideSoon(after seconds: Double) {
@@ -440,12 +499,16 @@ struct PlayerSurface: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             let l = ScreenPlayer.shared.layer
-            if l.superlayer !== layer { layer.addSublayer(l) }
+            if l.superlayer !== layer {
+                layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+                layer.addSublayer(l)
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             l.contentsScale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
             l.frame = bounds
             CATransaction.commit()
+            ScreenPlayer.shared.gl?.resized()
         }
     }
 
@@ -456,5 +519,5 @@ struct PlayerSurface: UIViewRepresentable {
         return v
     }
 
-    func updateUIView(_ v: Host, context: Context) {}
+    func updateUIView(_ v: Host, context: Context) { v.setNeedsLayout() }
 }

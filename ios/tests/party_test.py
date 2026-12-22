@@ -2,7 +2,8 @@
 import base64, http.server, json, os, re, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 from xml.sax.saxutils import escape
 
-UDID, APP, PORT, FILES = os.environ["UDID"], "dev.nuvioremote.ipad", 7272, 8099
+UDID, APP, PORT, FILES = os.environ["UDID"], os.environ["APP"], 7272, 8099
+EXTRA, PREFIX = os.environ.get("EXTRA", "").split(), os.environ.get("PREFIX", "")
 os.makedirs("media", exist_ok=True)
 open("media/s.srt", "w").write("1\n00:00:01,000 --> 00:01:50,000\nSubtitle from the MKV\n")
 subprocess.run("ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=24:duration=120 -f lavfi -i sine=frequency=440:duration=120 "
@@ -54,8 +55,8 @@ def wait(state, t=40):
 def check(name, ok, note=""):
     print(("PASS " if ok else "FAIL ") + name, note, flush=True)
     if not ok: failures.append(name)
-def shot(n): subprocess.run(["xcrun", "simctl", "io", UDID, "screenshot", f"shots/{n}.png"], stderr=subprocess.DEVNULL)
-def launch(): subprocess.run(["xcrun", "simctl", "launch", f"--stdout={os.getcwd()}/shots/app.log", f"--stderr={os.getcwd()}/shots/app.err", UDID, APP, "-startPane", "Watch Party"], check=True)
+def shot(n): subprocess.run(["xcrun", "simctl", "io", UDID, "screenshot", f"shots/{PREFIX}{n}.png"], stderr=subprocess.DEVNULL)
+def launch(): subprocess.run(["xcrun", "simctl", "launch", f"--stdout={os.getcwd()}/shots/app.log", f"--stderr={os.getcwd()}/shots/app.err", UDID, APP, "-startPane", "Watch Party", *EXTRA], check=True)
 
 launch()
 time.sleep(12)

@@ -53,3 +53,49 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         LSApplicationQueriesSchemes: [sidestore, altstore]
+
+  # Only the party screen, for iPads that stop at iPadOS 15 or 16. Shares the player and the receiver.
+  NuvioParty:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: NuvioParty
+      - path: NuvioRemote/Party
+      - path: NuvioRemote/Views/Party.swift
+      - path: NuvioRemote/Theme.swift
+      - path: NuvioRemote/Net/Updater.swift
+      - path: NuvioRemote/Net/Finder.swift
+      - path: NuvioRemote/Assets.xcassets
+      - path: NuvioRemote/Fonts
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.nuvioremote.party
+        PRODUCT_NAME: NuvioParty
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: NuvioParty/Info.plist
+    info:
+      path: NuvioParty/Info.plist
+      properties:
+        CFBundleDisplayName: Nuvio Party
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UpdateFile: NuvioParty-iPadOS15.ipa
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSupportsIndirectInputEvents: true
+        UIAppFonts: [bebas_neue.ttf, inter_variable.ttf]
+        NSLocalNetworkUsageDescription: Lets your phone find this iPad and play the watch party here.
+        NSBonjourServices: [_nuvioscreen._tcp]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        LSApplicationQueriesSchemes: [sidestore, altstore]

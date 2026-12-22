@@ -30,6 +30,9 @@ jobs:
           xcodebuild -project NuvioRemote.xcodeproj -scheme NuvioRemote -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build > build.log 2>&1 \
             || { grep -nE "error:|Undefined|ld:" build.log | head -60; exit 1; }
+          xcodebuild -project NuvioRemote.xcodeproj -scheme NuvioParty -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build > party.log 2>&1 \
+            || { grep -nE "error:|Undefined|ld:" party.log | head -60; exit 1; }
       - name: Drive it like the phone does
         working-directory: ios
         run: |
@@ -37,7 +40,11 @@ jobs:
           xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid"
           xcrun simctl install "$udid" simbuild/Build/Products/Debug-iphonesimulator/NuvioRemote.app
           mkdir -p shots
-          UDID="$udid" python3 tests/party_test.py
+          UDID="$udid" APP=dev.nuvioremote.ipad python3 tests/party_test.py
+          xcrun simctl terminate "$udid" dev.nuvioremote.ipad || true
+          # The app for older iPads, drawing the way an iPad Air 2 may have to.
+          xcrun simctl install "$udid" simbuild/Build/Products/Debug-iphonesimulator/NuvioParty.app
+          UDID="$udid" APP=dev.nuvioremote.party EXTRA="-mpv.path gl" PREFIX=old- python3 tests/party_test.py
       - name: Publish the screenshots as the ipad-shots pre-release
         if: always()
         working-directory: ios

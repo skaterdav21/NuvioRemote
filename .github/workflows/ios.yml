@@ -39,12 +39,33 @@ jobs:
             build | tee build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/Build/Products/Release-iphoneos/NuvioRemote.app || { grep -n "error:" build.log | head -60; exit 1; }
 
+      - name: Build the party screen for older iPads (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project NuvioRemote.xcodeproj -scheme NuvioParty -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="1.0.$GITHUB_RUN_NUMBER" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            build | tee party.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/NuvioParty.app || { grep -n "error:" party.log | head -60; exit 1; }
+
       - name: Package the .ipa and the SideStore / AltStore source
         working-directory: ios
         run: |
           mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/NuvioRemote.app out/Payload/
           (cd out && zip -qry ../NuvioRemote-iPad.ipa Payload)
+          mkdir -p out-party/Payload
+          cp -R build/Build/Products/Release-iphoneos/NuvioParty.app out-party/Payload/
+          (cd out-party && zip -qry ../NuvioParty-iPadOS15.ipa Payload)
+          # What the oldest iPads need: every binary inside built for iOS 15 or earlier.
+          for b in out-party/Payload/NuvioParty.app/NuvioParty out-party/Payload/NuvioParty.app/Frameworks/*.framework/*; do
+            [ -f "$b" ] && file "$b" | grep -q Mach-O || continue
+            min=$(xcrun vtool -show-build "$b" | awk '/minos|version/ {print $2; exit}'); echo "$(basename "$b") $min"
+            [ "${min%%.*}" -le 15 ] || { echo "needs iOS $min"; exit 1; }
+          done
+          partysize=$(stat -f%z NuvioParty-iPadOS15.ipa)
           size=$(stat -f%z NuvioRemote-iPad.ipa)
           repo="$GITHUB_REPOSITORY"
           cat > altstore-source.json <<EOF
@@ -69,6 +90,23 @@ jobs:
                 "minOSVersion": "17.0"
               }],
               "appPermissions": { "entitlements": [], "privacy": { "NSLocalNetworkUsageDescription": "Finds and controls your TVs and computers on this Wi-Fi." } }
+            }, {
+              "name": "Nuvio Party (older iPads)",
+              "bundleIdentifier": "dev.nuvioremote.party",
+              "developerName": "skaterdav21",
+              "subtitle": "The watch party screen, for iPadOS 15 and 16",
+              "localizedDescription": "Plays the watch party your phone runs, on iPads too old for Nuvio Remote, like the iPad Air 2.",
+              "iconURL": "https://raw.githubusercontent.com/$repo/$GITHUB_SHA/ios/NuvioRemote/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+              "tintColor": "E50914",
+              "versions": [{
+                "version": "1.0.$GITHUB_RUN_NUMBER",
+                "buildVersion": "$GITHUB_RUN_NUMBER",
+                "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+                "size": $partysize,
+                "downloadURL": "https://github.com/$repo/releases/download/ipad-latest/NuvioParty-iPadOS15.ipa",
+                "minOSVersion": "15.0"
+              }],
+              "appPermissions": { "entitlements": [], "privacy": { "NSLocalNetworkUsageDescription": "Lets your phone find this iPad and play the watch party here." } }
             }],
             "news": []
           }
@@ -84,7 +122,7 @@ jobs:
         run: |
           gh release delete ipad-latest --yes || true
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/ipad-latest" || true
-          gh release create ipad-latest NuvioRemote-iPad.ipa altstore-source.json version-ios.txt --prerelease --target "$GITHUB_SHA" \
+          gh release create ipad-latest NuvioRemote-iPad.ipa NuvioParty-iPadOS15.ipa altstore-source.json version-ios.txt --prerelease --target "$GITHUB_SHA" \
             --title "Nuvio Remote iPad 1.0.$GITHUB_RUN_NUMBER (build $GITHUB_RUN_NUMBER)" \
             --notes "Built from $GITHUB_REF_NAME at ${GITHUB_SHA::7}. Install with SideStore, AltStore or Sideloadly (unsigned .ipa; they sign it with your Apple ID). SideStore / AltStore source: https://github.com/$GITHUB_REPOSITORY/releases/download/ipad-latest/altstore-source.json"
           for i in 1 2 3; do

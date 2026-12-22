@@ -355,6 +355,8 @@ final class PartyScreen: ObservableObject {
         uname(&u)
         let raw = withUnsafePointer(to: &u.machine) { $0.withMemoryRebound(to: CChar.self, capacity: 256) { String(cString: $0) } }
         let known: [String: String] = [
+            "iPad5,3": "iPad Air 2", "iPad5,4": "iPad Air 2", "iPad5,1": "iPad mini 4", "iPad5,2": "iPad mini 4",
+            "iPad6,11": "iPad 5", "iPad6,12": "iPad 5", "iPad7,5": "iPad 6", "iPad7,6": "iPad 6",
             "iPad7,11": "iPad 7", "iPad7,12": "iPad 7", "iPad11,3": "iPad Air 3", "iPad11,4": "iPad Air 3",
             "iPad13,1": "iPad Air 4", "iPad13,2": "iPad Air 4", "iPad11,6": "iPad 8", "iPad11,7": "iPad 8",
             "iPad12,1": "iPad 9", "iPad12,2": "iPad 9", "iPad13,18": "iPad 10", "iPad13,19": "iPad 10",

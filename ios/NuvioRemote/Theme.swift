@@ -23,6 +23,7 @@ enum Look {
     static let surface = Color(hex: 0x18181D)
     static let surfaceHigh = Color(hex: 0x24242D)
     static let muted = Color.white.opacity(0.6)
+    static var accent: Color { (Accent(rawValue: UserDefaults.standard.string(forKey: "accent") ?? "") ?? .red).color }
 
     static func heading(_ size: CGFloat) -> Font { .custom("Bebas Neue", size: size) }
     static func text(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .custom("Inter", size: size).weight(weight) }

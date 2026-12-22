@@ -2,19 +2,21 @@ import SwiftUI
 
 /// "Watch Party" in the sidebar: this iPad waiting to be one of the party's screens.
 struct PartyView: View {
-    @EnvironmentObject var model: AppModel
+    /// The whole app (the one for older iPads), not a page of it.
+    var alone = false
     @ObservedObject var screen = PartyScreen.shared
     @ObservedObject var player = ScreenPlayer.shared
     @State private var name = PartyScreen.shared.name
+    static let pane = "Watch Party"
     @AppStorage("startPane") private var startPane = ""
 
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
                 VStack(spacing: 14) {
-                    Image(systemName: ready ? "ipad.landscape.badge.play" : "wifi.exclamationmark")
+                    Image(systemName: ready ? Self.symbol : "wifi.exclamationmark")
                         .font(.system(size: 72, weight: .light))
-                        .foregroundStyle(ready ? model.accent.color : Look.muted)
+                        .foregroundStyle(ready ? Look.accent : Look.muted)
                     Text(headline).font(Look.heading(54)).multilineTextAlignment(.center)
                     Text(detail).font(Look.text(16)).foregroundStyle(Look.muted).multilineTextAlignment(.center).frame(maxWidth: 520)
                     if let a = screen.address, screen.enabled { Text(a).font(Look.text(13)).monospacedDigit().foregroundStyle(Look.muted) }
@@ -30,10 +32,12 @@ struct PartyView: View {
                             .onSubmit { screen.rename(name); name = screen.name }
                     }
                     Divider()
-                    row("Open the app on this page") {
-                        Toggle("", isOn: Binding(get: { startPane == Pane.party.rawValue }, set: { startPane = $0 ? Pane.party.rawValue : "" })).labelsHidden()
+                    if !alone {
+                        row("Open the app on this page") {
+                            Toggle("", isOn: Binding(get: { startPane == Self.pane }, set: { startPane = $0 ? Self.pane : "" })).labelsHidden()
+                        }
+                        Divider()
                     }
-                    Divider()
                     OffsetRow().padding(16)
                 }
                 .font(Look.text(15))
@@ -48,6 +52,11 @@ struct PartyView: View {
             screen.waiting = false
             if name != screen.name { screen.rename(name) }
         }
+    }
+
+    private static var symbol: String {
+        if #available(iOS 17, *) { return "ipad.landscape.badge.play" }
+        return "ipad.landscape"
     }
 
     private var ready: Bool { screen.enabled && screen.address != nil }
@@ -89,7 +98,6 @@ struct OffsetRow: View {
 
 /// The party's video, over everything. Pausing or jumping here takes the TVs along: the phone sees it within a second.
 struct PlayerView: View {
-    @EnvironmentObject var model: AppModel
     @ObservedObject var player = ScreenPlayer.shared
     @State private var controls = true
     @State private var hide: Task<Void, Never>?
@@ -117,9 +125,9 @@ struct PlayerView: View {
         }
         .ignoresSafeArea()
         .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
+        .modifier(QuietEdges())
         .onAppear { show() }
-        .onChange(of: player.paused) { _, _ in show() }
+        .onChange(of: player.paused) { _ in show() }
         .background {
             // Keyboard and trackpad cases, and iPads whose touch doesn't work.
             Group {
@@ -144,7 +152,7 @@ struct PlayerView: View {
                 Spacer()
                 Button { timing.toggle() } label: { Image(systemName: "metronome").font(.title3).padding(8) }
                     .accessibilityLabel("Sound timing")
-                    .popover(isPresented: $timing) { OffsetRow().padding(20).frame(width: 320).presentationCompactAdaptation(.popover) }
+                    .popover(isPresented: $timing) { OffsetRow().padding(20).frame(width: 320) }
                 menu("audio", "waveform", "Sound track")
                 menu("sub", "captions.bubble", "Subtitles")
             }
@@ -200,5 +208,12 @@ struct PlayerView: View {
     static func time(_ s: Double) -> String {
         let v = Int(max(0, s))
         return v >= 3600 ? String(format: "%d:%02d:%02d", v / 3600, v / 60 % 60, v % 60) : String(format: "%d:%02d", v / 60, v % 60)
+    }
+}
+
+/// Hides the home bar during a video, where iOS can.
+private struct QuietEdges: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16, *) { content.persistentSystemOverlays(.hidden) } else { content }
     }
 }

@@ -15,7 +15,8 @@ final class Updater: ObservableObject {
 
     static let repo = "skaterdav21/NuvioRemote"
     static let tag = "ipad-latest"
-    static let ipaName = "NuvioRemote-iPad.ipa"
+    /// Each app has its own file in the release (Info.plist), with one build number for both.
+    static let ipaName = Bundle.main.infoDictionary?["UpdateFile"] as? String ?? "NuvioRemote-iPad.ipa"
     static var ipaUrl: String { "https://github.com/\(repo)/releases/download/\(tag)/\(ipaName)" }
     static var sourceUrl: String { "https://github.com/\(repo)/releases/download/\(tag)/altstore-source.json" }
 
@@ -58,8 +59,8 @@ final class Updater: ObservableObject {
         }
         let name = o["name"] as? String ?? ""
         // Release name: "Nuvio Remote iPad 1.0 (build 12)".
-        let build = Int(Wire.match(name, #"build (\d+)"#) ?? "") ?? 0
-        let version = Wire.match(name, #"iPad ([\d.]+)"#) ?? ""
+        let build = Int(Self.first(name, #"build (\d+)"#) ?? "") ?? 0
+        let version = Self.first(name, #"iPad ([\d.]+)"#) ?? ""
         let body = o["body"] as? String ?? ""
         if build > Self.installedBuild {
             offer = Update(build: build, version: version, ipaUrl: Self.ipaUrl, notes: body)
@@ -68,6 +69,12 @@ final class Updater: ObservableObject {
             offer = nil
             lastResult = "You're on the newest build (\(Self.installedBuild))."
         }
+    }
+
+    private static func first(_ s: String, _ pattern: String) -> String? {
+        guard let m = try? NSRegularExpression(pattern: pattern).firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let r = Range(m.range(at: 1), in: s) else { return nil }
+        return String(s[r])
     }
 
     func openInSideStore() { open("sidestore://install?url=" + enc(Self.ipaUrl)) }
