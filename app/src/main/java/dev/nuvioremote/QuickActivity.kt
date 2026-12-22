@@ -109,7 +109,7 @@ private fun QuickPanel(close: () -> Unit) {
             ) {
                 NowPlayingCard(party, context)
                 UpNext(party)
-                if (party.castingTo != null && party.canQueueNext) {
+                if (party.fromCast && party.canQueueNext) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Binge mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -143,7 +143,7 @@ private fun QuickPanel(close: () -> Unit) {
                 Text(
                     when {
                         !party.active -> "Tap a TV to make it yours; Move takes what's playing there."
-                        casting -> "Tap a TV to move what's playing to it, from the same spot."
+                        casting -> "Tap a TV to move what's playing to it, from the same spot. Add keeps both going."
                         else -> "Tap a TV to add it to the party or take it out."
                     },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -182,6 +182,12 @@ private fun QuickPanel(close: () -> Unit) {
                                 }
                             }
                         },
+                        add = if (casting && !playing) {
+                            {
+                                Party.addTv(m)
+                                note = "Adding ${m.name.ifBlank { m.host }}…"
+                            }
+                        } else null,
                         moveHere = if (!party.active && m.kind == Party.Kind.Box && !mine && yourSmart == null && yourBox.isNotBlank()) {
                             {
                                 // What's on the old box: pause it there (Nuvio saves the spot to your account),
@@ -339,6 +345,7 @@ private fun TvRow(
     status: String,
     highlight: Boolean,
     onTap: () -> Unit,
+    add: (() -> Unit)?,
     moveHere: (() -> Unit)?,
     power: (Boolean) -> Unit,
 ) {
@@ -359,6 +366,7 @@ private fun TvRow(
                 Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (add != null) TextButton(onClick = add) { Text("Add") }
             if (moveHere != null) TextButton(onClick = moveHere) { Text("Move") }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(AppIcons.Power, "Power", tint = MaterialTheme.colorScheme.onSurfaceVariant) }

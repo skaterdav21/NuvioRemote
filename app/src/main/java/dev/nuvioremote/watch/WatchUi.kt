@@ -104,6 +104,8 @@ fun SendToSheet(
     onEvery: ((List<Party.Member>) -> Unit)? = null,
     /** Moving what plays: computers with Nuvio Desktop are targets too. */
     withComputers: Boolean = false,
+    /** Adding to what plays: the screens it's on already are left out, and the pick isn't "last used". */
+    adding: Set<String>? = null,
     onPick: (Party.Member) -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -116,14 +118,14 @@ fun SendToSheet(
     }
     val (tvRows, tvSeen) = targets(remote)
     val pcs = if (withComputers) Computers.found.map { Party.Member(Computers.hostOf(it), it.name) } else emptyList()
-    val rows = tvRows.filterNot { Computers.isComputer(it.host) } + pcs
+    val rows = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
     val seen = tvSeen + pcs.map { it.host }
     val last = remote.lastCast
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Play on…", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(if (adding != null) "Add a device" else "Play on…", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle.isNotBlank()) {
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -160,7 +162,7 @@ fun SendToSheet(
             }
             for (m in rows) {
                 Surface(
-                    onClick = { rememberTarget(context, m); onPick(m) },
+                    onClick = { if (adding == null) rememberTarget(context, m); onPick(m) },
                     shape = RoundedCornerShape(24.dp),
                     color = if (m.host == last?.host) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
@@ -175,7 +177,7 @@ fun SendToSheet(
                             Text(
                                 listOfNotNull(
                                     if (m.host == last?.host) "Last used" else null,
-                                    if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
+                                    if (m.screenId != null) "iPad, tablet or PC" else if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
                                     if (m.host in seen) null else "not seen right now",
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -622,10 +622,34 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     /** Casts [pick] to its one TV ([PartyPick.castTo]), the way a party plays, and remembers that TV for next time. */
     fun cast(pick: PartyPick, source: Source?, alternates: List<Source> = emptyList()) {
         val target = pick.castTo ?: return
+        if (pick.joining) return join(pick, source)
         context.getSharedPreferences("cast", Context.MODE_PRIVATE).edit()
             .putString("host", target.host).putString("name", target.name)
             .putString("kind", target.kind.name).putString("location", target.location ?: "").apply()
         startParty(pick, source, alternates)
+    }
+
+    /** Adds [PartyPick.castTo] to what's playing, with a [source] of its own when the rest is in Nuvio. */
+    private fun join(pick: PartyPick, source: Source?) {
+        val to = pick.castTo ?: return
+        partyPick = null
+        partySheet = true
+        val on = pick.from
+        if (on == null || Party.view.value.active) Party.addTv(to, source)
+        else Party.joinFrom(context, on.host, on.name, pick.item, pick.season, pick.episode, on.showing.episodeName, to, source)
+    }
+
+    /** [to] joins what a TV already plays in Nuvio ([on]); a source is picked first for a screen without Nuvio. */
+    fun addTo(on: dev.nuvioremote.party.Watching.OnTv, to: Party.Member) {
+        val item = on.item ?: return
+        val pick = PartyPick(item, on.showing.season, on.showing.episode, null, castTo = to, joining = true, from = on)
+        if (to.kind == Party.Kind.Tv) partyPick = pick else join(pick, null)
+    }
+
+    /** [to] joins the party or cast that's on. */
+    fun addToParty(m: Party.Media, to: Party.Member) {
+        if (m.inNuvio && to.kind == Party.Kind.Tv) partyPick = PartyPick(m.item, m.season, m.episode, null, castTo = to, joining = true)
+        else Party.addTv(to)
     }
 
     /** The TV cast to last time, offered first. */

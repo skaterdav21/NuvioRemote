@@ -95,6 +95,10 @@ data class PartyPick(
     val startMs: Long = 0L,
     /** Opened to pick by hand ("Other source"): never auto-picked. */
     val manual: Boolean = false,
+    /** [castTo] joins what's already playing, rather than taking it over. */
+    val joining: Boolean = false,
+    /** ... on this TV, in Nuvio, with no party on yet. */
+    val from: dev.nuvioremote.party.Watching.OnTv? = null,
 )
 
 private const val AUTO_PICK_SECONDS = 3
@@ -203,7 +207,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 "If one TV stalls on a slow link, the others pause at the same spot and all go on together",
                 party.waitForLoading,
             ) { Party.setWaitForLoading(it) }
-            if (party.castingTo == null) NextModePicker(party.nextMode)
+            if (!party.fromCast) NextModePicker(party.nextMode)
 
             Surface(
                 onClick = { remote.addonsSheet = true },
@@ -386,7 +390,8 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                     IconButton(onClick = { Party.seekBy(RemoteService.SEEK_STEP_MS) }) { Icon(AppIcons.FastForward, "Ahead 10 seconds") }
                 }
                 UpNextRow(remote, party)
-                if (party.castingTo != null && party.canQueueNext) BingeSwitch(party)
+                if (party.fromCast && party.canQueueNext) BingeSwitch(party)
+                AddDevice(remote, m, party)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { Party.resync() }) {
                         Icon(AppIcons.Sync, null, Modifier.size(18.dp))
@@ -399,6 +404,29 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
         }
     }
 }
+
+/** Another screen joins what's on, at the same spot: a TV, a box, or an iPad, tablet or PC with its party screen open. */
+@Composable
+private fun AddDevice(remote: Remote, m: Party.Media, party: Party.View) {
+    var picking by remember { mutableStateOf(false) }
+    Surface(
+        onClick = { picking = true },
+        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Spacer(Modifier.width(12.dp))
+            Text("Add a device", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+    }
+    // One that failed can be tried again; the rest are in already.
+    if (picking) dev.nuvioremote.watch.SendToSheet(
+        remote, m.item.name, "It joins at the same spot. Nothing stops on the others.", ADD_NOTE,
+        onDismiss = { picking = false }, adding = party.tvs.filter { it.tone != Party.Tone.Bad }.map { it.host }.toSet(),
+    ) { to -> picking = false; remote.addToParty(m, to) }
+}
+
+private const val ADD_NOTE = "On an iPad, tablet or PC, open Nuvio Remote's watch party screen first, then Search again."
 
 /** Casting a series: keep going, or offer the next episode when one ends. */
 @Composable
@@ -735,7 +763,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        cast?.let { "Cast to ${it.name.ifBlank { it.host }}" } ?: "Watch party on $tvNames",
+                        cast?.let { (if (pick.joining) "For " else "Cast to ") + it.name.ifBlank { it.host } } ?: "Watch party on $tvNames",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -751,7 +779,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     if (it) autoStopped = false
                 }
             }
-            if (cast != null && pick.item.series) item(key = "binge") { BingeSwitch(party) }
+            if (cast != null && !pick.joining && pick.item.series) item(key = "binge") { BingeSwitch(party) }
             // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
             if (cast?.kind != Party.Kind.Tv) item {
                 Surface(
@@ -1132,6 +1160,13 @@ fun PlayingNowCard(
     val now = rememberNow(running = on.playing)
     val others = party.members.count { it.host != on.host }
     var moving by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    if (adding && on.item != null) {
+        dev.nuvioremote.watch.SendToSheet(
+            remote, on.item.name, "It joins ${on.name}, which plays on. For a screen without Nuvio you pick a source: take the same release if you can, so the times match.",
+            ADD_NOTE, onDismiss = { adding = false }, adding = setOf(on.host),
+        ) { to -> adding = false; remote.addTo(on, to) }
+    }
     if (moving && on.item != null) {
         dev.nuvioremote.watch.SendToSheet(
             remote, on.item.name, "Continue on another TV from ${Sync.time(on.positionAt(now))}",
@@ -1196,6 +1231,11 @@ fun PlayingNowCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Move")
                 }
+                if (!party.active && !dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { adding = true }, enabled = on.item != null) {
+                    Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add")
+                }
                 Spacer(Modifier.weight(1f))
                 // A computer's player can't host a party (it has no sync helper): Move covers it.
                 if (!dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
@@ -1204,8 +1244,8 @@ fun PlayingNowCard(
                     Text(
                         when {
                             on.item == null -> "Looking it up…"
-                            others == 0 -> "Watch party: pick TVs"
-                            else -> "Watch party here"
+                            others == 0 -> "Party: pick TVs"
+                            else -> "Party"
                         },
                         fontWeight = FontWeight.Bold,
                     )

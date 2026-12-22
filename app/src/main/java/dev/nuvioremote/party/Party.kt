@@ -137,6 +137,8 @@ object Party {
         val nextQueued: Boolean = false,
         /** Casting to one TV (not a party): its name. */
         val castingTo: String? = null,
+        /** It began as a cast to one TV (others may have been added since): binge mode goes for it. */
+        val fromCast: Boolean = false,
         /** That TV itself, to go on casting there. */
         val castTarget: Member? = null,
     ) {
@@ -187,6 +189,8 @@ object Party {
     private var members = emptyList<Member>()
     /** Casting: the one TV it plays on, instead of the party's [members]. */
     private var castTo: Member? = null
+    /** Screens added to a cast while it played: with it until it ends, next episodes included. */
+    private var guests = emptyList<Member>()
     private var armed = false
     private var phase = Phase.Off
     private var media: Media? = null
@@ -218,6 +222,10 @@ object Party {
     /** One TV during a party. */
     private class Run(val member: Member) {
         val host: String get() = member.host
+        /** What it plays when that isn't the party's own (added with its own source to something on in Nuvio). */
+        var own: Media? = null
+        /** Giving the link another way after it failed: one try at a time. */
+        var retrying = false
         val track = Track()
         /** The player's package; `*` (whichever plays) in Nuvio until it plays, as Nuvio may use an external player. */
         var pkg = "*"
@@ -405,15 +413,22 @@ object Party {
 
     /**
      * Adds a TV to what's playing: it opens the same thing (at the party's spot, for a link) and joins the others
-     * once it plays. Kept in the party's TVs for next time too (not when casting).
+     * once it plays. Kept in the party's TVs for next time too; added to a cast, it's along until that ends.
+     *
+     * [source]: for a screen that can't open Nuvio itself (a smart TV, an iPad, a tablet, a PC), joining something
+     * the others play in Nuvio. One that failed can be added again.
      */
-    fun addTv(member: Member) {
+    fun addTv(member: Member, source: Source? = null) {
         scope.launch {
-            val m = media ?: return@launch
-            if (phase == Phase.Off || runs.containsKey(member.host)) return@launch
-            if (castTo == null && members.none { it.host == member.host }) setMembersNow(members + member)
+            val playing = media ?: return@launch
+            if (phase == Phase.Off || runs[member.host]?.let { it.error == null } == true) return@launch
+            val m = if (source != null) playing.copy(source = source, alternates = emptyList(), adopt = null) else playing
+            if (castTo != null) {
+                if (castTo?.host != member.host) guests = (guests.filter { it.host != member.host } + member)
+            } else if (members.none { it.host == member.host }) setMembersNow(members + member)
             val link = linkFor(member)
             val r = Run(member)
+            if (source != null) r.own = m
             runs[member.host] = r
             log(member.host, "added to what's playing")
             note("Adding ${member.name.ifBlank { member.host }}…")
@@ -421,6 +436,7 @@ object Party {
             val at = clock?.positionAt(now()) ?: 0L
             open(r, if (m.inNuvio) m else m.copy(startMs = at))
             if (link is DlnaLink || !m.inNuvio) r.launchedAt = now()
+            r.error?.let { note("${member.name.ifBlank { member.host }}: $it") }
             publish()
         }
     }
@@ -434,6 +450,12 @@ object Party {
             val r = runs.remove(host) ?: return@launch
             val link = links[host]
             log(host, "taken out of what's playing")
+            guests = guests.filter { it.host != host }
+            if (castTo?.host == host && guests.isNotEmpty()) {
+                // The TV the cast began on leaves: it goes on with the ones added.
+                castTo = guests.first()
+                guests = guests.drop(1)
+            }
             if (pause && link != null) launch { runCatching { link.pause(r.pkg) } }
             note("${r.member.name.ifBlank { host }} left")
             if (runs.values.none { it.error == null }) finish(null) else publish()
@@ -458,6 +480,7 @@ object Party {
             val oldLink = links[from.host]
             log(member.host, "moving here from ${from.name.ifBlank { from.host }} at $at ms")
             castTo = member
+            guests = emptyList()
             begin(m.copy(startMs = if (m.inNuvio) 0L else at))
             if (old != null && oldLink != null) launch { runCatching { oldLink.pause(old.pkg) } }
         }
@@ -542,7 +565,11 @@ object Party {
         init(context)
         RemoteService.party(app)
         scope.launch {
-            castTo = null
+            // A new title keeps the screens of what's playing, also when that's a cast others were added to.
+            if (phase == Phase.Off || castTo == null || guests.isEmpty()) {
+                castTo = null
+                guests = emptyList()
+            }
             begin(m)
         }
     }
@@ -557,6 +584,7 @@ object Party {
         RemoteService.party(app)
         scope.launch {
             castTo = target
+            guests = emptyList()
             begin(m)
         }
     }
@@ -571,7 +599,28 @@ object Party {
         scope.launch {
             if (members.none { it.host == host }) setMembersNow(members + Member(host, name))
             castTo = null
+            guests = emptyList()
             begin(Media(item, season, episode, episodeName, source = null, adopt = host))
+        }
+    }
+
+    /**
+     * [host] already plays this in Nuvio: goes on untouched, and [member] joins it there, with [source] when it
+     * can't open Nuvio itself. The party's saved TVs stay as they are.
+     */
+    fun joinFrom(
+        context: Context, host: String, name: String, item: Meta.Item, season: Int, episode: Int, episodeName: String?,
+        member: Member, source: Source?,
+    ) {
+        init(context)
+        RemoteService.party(app)
+        scope.launch {
+            castTo = Member(host, name)
+            guests = emptyList()
+            begin(Media(item, season, episode, episodeName, source = null, adopt = host))
+            // Once the TV that's playing is in, so there's a spot to join.
+            withTimeoutOrNull(45_000L) { while (phase == Phase.Starting) delay(200) }
+            if (phase == Phase.Playing) addTv(member, source)
         }
     }
 
@@ -706,12 +755,13 @@ object Party {
         fun moved(m: Member): Member = found[m.screenId]?.takeIf { m.screenId != null }
             ?.let { m.copy(host = it.host, name = it.name, location = it.location) } ?: m
         castTo = castTo?.let(::moved)
+        guests = guests.map(::moved)
         val now = members.map(::moved)
         if (now != members) setMembersNow(now)
     }
 
     /** The TVs a start plays on: the cast target, or the party's TVs. */
-    private fun group(): List<Member> = castTo?.let { listOf(it) } ?: members
+    private fun group(): List<Member> = castTo?.let { listOf(it) + guests } ?: members
 
     private suspend fun go(m: Media) = coroutineScope {
         runs.values.map { r -> launch { open(r, m) } }.joinAll()
@@ -880,7 +930,7 @@ object Party {
      */
     private suspend fun openTv(r: Run, m: Media, link: DlnaLink, relay: Boolean) {
         try {
-            val source = m.source ?: error("This TV plays sources picked on the phone: pick a source to include it.")
+            val source = m.source ?: error("Add it with \"Add a device\" in the party sheet, to pick a source for it")
             val given = source.url ?: error("That source has no link.")
             // Addon links (Torrentio, AIOStreams) redirect to the debrid server; TV players often won't follow a
             // redirect ("716 Resource not found"). Follow it once on the phone and hand the TVs where it lands.
@@ -1014,6 +1064,7 @@ object Party {
     /** Starting: is it playing yet? Then hold it there for the others. */
     private suspend fun waitFor(r: Run) {
         val link = links[r.host] ?: return
+        if (r.launchedAt == 0L) return          // added while starting: still being opened
         val x = link.read(r.pkg)
         val before = r.reading
         if (x?.play != before?.play || x?.pkg != before?.pkg) {
@@ -1040,7 +1091,7 @@ object Party {
                 // The TV's player couldn't open the link itself: give it the source through the phone.
                 log(r.host, "TV player ${x.play} with the direct link, trying through the phone")
                 r.frontChecked = now()
-                openTv(r, media!!, link as DlnaLink, relay = true)
+                openTv(r, r.own ?: media!!, link as DlnaLink, relay = true)
                 describe(r)
                 return
             } else if (tvFailed) {
@@ -1172,7 +1223,8 @@ object Party {
         if (!t.joined) {
             // A late one (its source picked after the others started, or a slow player): straight to the party's spot.
             // Only once it plays: in Nuvio, until then, a paused session may be anyone's.
-            if (x.play != Play.Playing || now - r.launchedAt < 1_500L) {
+            if (x.play != Play.Playing || r.launchedAt == 0L || now - r.launchedAt < 1_500L) {
+                lateTrouble(r, link, x, now)
                 describe(r)
                 return false
             }
@@ -1200,6 +1252,35 @@ object Party {
         val moved = act(r, link, step, x, now)
         describe(r)
         return moved
+    }
+
+    /**
+     * A screen added while the others play, whose player didn't take the link: once more through the phone, then
+     * it's out, saying so (adding it again tries afresh). The others never notice.
+     */
+    private fun CoroutineScope.lateTrouble(r: Run, link: TvControl, x: Reading, now: Long) {
+        val m = (r.own ?: media)?.takeIf { it.source != null } ?: return
+        if (r.away || r.retrying || r.launchedAt == 0L) return
+        val since = now - r.launchedAt
+        val failed = when {
+            x.play == Play.Error -> since > 1_000L
+            link is DlnaLink -> (x.play == Play.Stopped || x.play == Play.None) && since > 12_000L
+            else -> !x.session && since > 25_000L
+        }
+        if (!failed) return
+        if (link is DlnaLink && !r.relayed) {
+            log(r.host, "late: ${x.play} with the direct link, trying through the phone")
+            r.retrying = true
+            launch {
+                val at = clock?.positionAt(now()) ?: 0L
+                openTv(r, m.copy(startMs = at), link, relay = true)
+                r.retrying = false
+            }
+            return
+        }
+        r.error = "${r.player.ifEmpty { "Its player" }} couldn't play this source"
+        log(r.host, "late: gave up (${x.play})")
+        note("${r.member.name.ifBlank { r.host }} couldn't play this source")
     }
 
     /**
@@ -1684,8 +1765,9 @@ object Party {
             nextOffer = nextOffer,
             nextQueued = nextQueued,
             upNext = upNext,
-            castingTo = castTo?.takeIf { phase != Phase.Off }?.let { it.name.ifBlank { it.host } },
-            castTarget = castTo?.takeIf { phase != Phase.Off },
+            fromCast = castTo != null && phase != Phase.Off,
+            castingTo = castTo?.takeIf { phase != Phase.Off && guests.isEmpty() }?.let { it.name.ifBlank { it.host } },
+            castTarget = castTo?.takeIf { phase != Phase.Off && guests.isEmpty() },
         )
     }
 
