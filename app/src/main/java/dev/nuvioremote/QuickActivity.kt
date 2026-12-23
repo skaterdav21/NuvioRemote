@@ -235,7 +235,7 @@ private fun QuickPanel(close: () -> Unit) {
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         context.startActivity(
                             Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_REMOTE, true)
@@ -251,7 +251,6 @@ private fun QuickPanel(close: () -> Unit) {
                         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         close()
                     }) { Text("Open app") }
-                    Spacer(Modifier.weight(1f))
                     if (party.active) {
                         TextButton(onClick = { Party.stopAll() }) {
                             Text(if (casting) "Stop" else "Stop all", color = MaterialTheme.colorScheme.error)
@@ -338,13 +337,13 @@ private fun UpNext(party: Party.View) {
             TextButton(onClick = { Party.cancelUpNext() }) { Text("Cancel") }
         }
         offer != null -> Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (party.nextQueued) "Queued next" else "Up next", style = MaterialTheme.typography.labelMedium)
-                    Text(offer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)) {
+                Text(if (party.nextQueued) "Queued next" else "Up next", style = MaterialTheme.typography.labelMedium)
+                Text(offer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.align(Alignment.End)) {
+                    TextButton(onClick = { Party.playNextNow() }) { Text("Play now") }
+                    TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
                 }
-                TextButton(onClick = { Party.playNextNow() }) { Text("Play now") }
-                TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
             }
         }
         party.active && party.canQueueNext -> TextButton(onClick = { Party.queueNext(true) }) {

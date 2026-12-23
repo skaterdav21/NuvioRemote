@@ -178,7 +178,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
 
             // In a party: which TV the D-pad, back, home and volume go to.
             if (party.active && party.members.size > 1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (m in party.members) {
                         FilterChip(
                             selected = remote.host.trim() == m.host,
@@ -590,10 +590,10 @@ private fun VoiceSearchRow(remote: Remote) {
 @Composable
 private fun PillKey(label: String, icon: ImageVector, onPress: () -> Unit, modifier: Modifier = Modifier) {
     RemoteKey(onPress, modifier.height(56.dp), CircleShape, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.size(22.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            FitText(label, MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         }
     }
 }

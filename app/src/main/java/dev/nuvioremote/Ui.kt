@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 
 // MARK: Theme
@@ -236,10 +237,29 @@ fun GlowButton(
             Spacer(Modifier.width(10.dp))
             Text(
                 label, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
     }
+}
+
+/** A label for a small fixed space (tabs, remote keys): one line, its letters made smaller when it wouldn't fit. */
+@Composable
+fun FitText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    color: Color = androidx.compose.material3.LocalContentColor.current,
+) {
+    androidx.compose.foundation.text.BasicText(
+        text, modifier,
+        style = style.merge(color = color, fontWeight = fontWeight, textAlign = TextAlign.Center),
+        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+            minFontSize = 7.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp,
+        ),
+    )
 }
 
 /** A small round gradient play button (on cards). */
@@ -326,6 +346,7 @@ fun Pill(text: String, modifier: Modifier = Modifier, accent: Boolean = false) {
         Text(
             text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium,
             color = if (accent) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.9f),
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -385,7 +406,8 @@ fun Stepper(label: String, value: Int, onChange: (Int) -> Unit, modifier: Modifi
                 }
                 Text(
                     "$value", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
                 FilledTonalIconButton(onClick = { onChange(value + 1) }) {
                     Text("+", style = MaterialTheme.typography.titleLarge)
@@ -432,7 +454,7 @@ fun SendCard(send: Send, seconds: Int, onDismiss: () -> Unit, onRemote: () -> Un
                         is Send.Done -> "Playing on ${send.tv}"
                         is Send.Failed -> send.message
                     },
-                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 3,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 8, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     if (send is Send.Busy && seconds >= 5) "First time? Accept “Allow USB debugging?” on the TV." else send.what,

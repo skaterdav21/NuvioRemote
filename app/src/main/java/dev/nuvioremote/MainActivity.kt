@@ -1179,7 +1179,7 @@ private fun HomeScreen(
                         item {
                             RowHeader("Continue watching") {
                                 remote.account.profileName?.let {
-                                    TextButton(onClick = { remote.accountSheet = true }) { Text(it) }
+                                    TextButton(onClick = { remote.accountSheet = true }, modifier = Modifier.widthIn(max = 160.dp)) { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
                             }
                         }
@@ -1277,8 +1277,8 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(icon, label, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        FitText(
+                            label, style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                             color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1390,7 +1390,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, busy: Boolean,
                     Spacer(Modifier.width(12.dp))
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) {
-                            Text("Search movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Search movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         field()
                     }
@@ -1447,7 +1447,7 @@ private fun HeroPager(items: List<Meta.Item>, open: (Meta.Item) -> Unit, play: (
                 Row(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         TitleArt(item, height = 52.dp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxLines = 1) {
                             Pill(if (item.series) "Show" else "Movie", accent = true)
                             item.year?.let { Pill(it) }
                             item.rating?.let { Pill("★ $it") }
@@ -1524,6 +1524,7 @@ private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, f
                         else -> "WATCH AGAIN"
                     },
                     style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     e.item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
@@ -1643,7 +1644,9 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                             Text(facts.joinToString("  ·  "), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
                         }
                         if (item.genres.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (g in item.genres) Pill(g) }
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxLines = 2,
+                            ) { for (g in item.genres) Pill(g) }
                         }
                     }
                 }
@@ -1695,19 +1698,18 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                 firstEp != null -> firstEp.season to firstEp.episode
                 else -> 1 to 1
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            // Play has the whole width, for "Resume on (a long TV name) · 40 min left"; the rest go under it.
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
                 GlowButton(
                     partyLabel, onClick = go, enabled = d != null, busy = busy,
                     icon = if (party.on) AppIcons.Party else Icons.Rounded.PlayArrow,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Cast: this title to any one screen on the Wi-Fi (a smart TV's own player or a box).
-                Box(
-                    Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                Row(
+                    Modifier.weight(1f).height(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .combinedClickable(
                             enabled = d != null,
                             onLongClick = {
@@ -1716,40 +1718,45 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                                 if (last != null) remote.partyPick = PartyPick(item, castSeason, castEpisode, d, castTo = last)
                                 else remote.castFor = PartyPick(item, castSeason, castEpisode, d)
                             },
-                        ) { remote.castFor = PartyPick(item, castSeason, castEpisode, d) },
-                    contentAlignment = Alignment.Center,
+                        ) { remote.castFor = PartyPick(item, castSeason, castEpisode, d) }.padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(AppIcons.Cast, "Cast to a TV", tint = MaterialTheme.colorScheme.primary)
+                    Icon(AppIcons.Cast, "Cast to a TV", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    FitText("Cast", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 }
                 // Show on TV: opens this title's page in Nuvio on your TV (to browse it there, trailers, sources).
                 if (remote.smartTv == null && remote.host.isNotBlank()) {
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable { remote.showOnTv(item) },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        Modifier.weight(1f).height(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { remote.showOnTv(item) }.padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(AppIcons.Tv, "Show its page on the TV", tint = MaterialTheme.colorScheme.primary)
+                        Icon(AppIcons.Tv, "Show its page on the TV", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        FitText("On TV", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 // On a computer with Nuvio Desktop: its page there.
                 dev.nuvioremote.watch.Computers.found.firstOrNull()?.let { pc ->
                     val ctx = LocalContext.current
                     val sc = rememberCoroutineScope()
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    Row(
+                        Modifier.weight(1f).height(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable {
                                 val type = if (item.series) "series" else "movie"
                                 sc.launch {
                                     val ok = runCatching { dev.nuvioremote.watch.Computers.open(pc, "nuvio://meta?type=$type&id=${android.net.Uri.encode(item.id)}") }.isSuccess
                                     android.widget.Toast.makeText(ctx, if (ok) "Opened on ${pc.name}" else "Couldn't reach ${pc.name}", android.widget.Toast.LENGTH_SHORT).show()
                                 }
-                            },
-                        contentAlignment = Alignment.Center,
+                            }.padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(AppIcons.Apps, "Show its page on ${pc.name}", tint = MaterialTheme.colorScheme.primary)
+                        Icon(AppIcons.Apps, "Show its page on ${pc.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        FitText("Computer", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
+                }
                 }
             }
         }

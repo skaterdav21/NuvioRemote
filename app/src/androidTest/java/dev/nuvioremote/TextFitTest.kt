@@ -95,6 +95,7 @@ class TextFitTest {
                     .put("behaviorHints", JSONObject().put("filename", "Show.Name.S01E05.$q.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv").put("proxyHeaders", JSONObject().put("request", JSONObject().put("Referer", "https://x"))))
             } + JSONObject().put("name", "Torrentio 1080p").put("title", "Some torrent 1080p").put("infoHash", "a".repeat(40)))).toString()
             path.endsWith("sync_pull_profiles") -> 200 to """[{"profile_index":1,"name":"Dave and the whole family"},{"profile_index":2,"name":"Kids"},{"profile_index":3,"name":"Guests staying over","pin_enabled":true}]"""
+            path.contains("/token") -> 200 to """{"access_token":"a","refresh_token":"r","expires_in":3600,"user":{"id":"u","email":"a.really.long.address.for.testing@example-mail.com"}}"""
             else -> 200 to "[]"
         }
     }
@@ -178,7 +179,7 @@ class TextFitTest {
         },
         "signed-out" to host { AccountSheet(it.account) {} },
         "signed-in" to host { r ->
-            androidx.compose.runtime.LaunchedEffect(Unit) { r.account.signIn("a.really.long.address.for.testing@example-mail.com", "x") }
+            androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { r.account.signIn("a.really.long.address.for.testing@example-mail.com", "x") } }
             AccountSheet(r.account) {}
         },
         "quick-panel-party" to { partyShows(offering); quick() },

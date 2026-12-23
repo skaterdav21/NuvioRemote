@@ -299,7 +299,7 @@ private fun PartyCheckSection(party: Party.View) {
     var copied by remember { mutableStateOf(false) }
     val canCheck = party.members.isNotEmpty() && !party.active && !running
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Surface(
             onClick = {
                 running = true
@@ -396,7 +396,7 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                 UpNextRow(remote, party)
                 if (party.fromCast && party.canQueueNext) BingeSwitch(party)
                 AddDevice(remote, m, party)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { Party.resync() }) {
                         Icon(AppIcons.Sync, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -936,13 +936,12 @@ private fun SourceRow(s: Source, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().alpha(if (s.playable) 1f else 0.45f),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 s.quality?.let { Pill(it, accent = true) }
                 for (t in s.tags.take(3)) Pill(t)
                 if (s.headers.isNotEmpty()) Pill("Needs MX Player")
                 s.sizeBytes?.let { Pill(AddonParse.sizeLabel(it)) }
-                Spacer(Modifier.weight(1f))
-                Text(s.addon, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(s.addon, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
                 s.name.replace('\n', ' '), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
@@ -1088,7 +1087,7 @@ fun PartyBarRoom() = Spacer(Modifier.height(88.dp))
 private fun NextModePicker(mode: Party.NextMode) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("When an episode ends", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((m, label) in listOf(Party.NextMode.Off to "Stop", Party.NextMode.Ask to "Offer the next", Party.NextMode.Auto to "Play the next")) {
                 FilterChip(selected = mode == m, onClick = { Party.setNextMode(m) }, label = { Text(label) }, shape = CircleShape)
             }
@@ -1127,7 +1126,7 @@ private fun UpNextRow(remote: Remote, party: Party.View) {
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Text(offer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { Party.playNextNow() }) { Text("Play now") }
                     TextButton(onClick = {
                         scope.launch {
@@ -1225,7 +1224,7 @@ fun PlayingNowCard(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     remote.pick(on.host, on.name, openPending = false)
                     remote.remoteSheet = true
@@ -1247,7 +1246,6 @@ fun PlayingNowCard(
                 IconButton(onClick = {
                     stopScope.launch { Party.stopDevice(Party.Member(on.host, on.name)) }
                 }) { Icon(painterResource(R.drawable.ic_n_stop), "Stop ${on.name}", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error) }
-                Spacer(Modifier.weight(1f))
                 // A computer's player can't host a party (it has no sync helper): Move covers it.
                 if (!dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
                     Icon(AppIcons.Party, null, Modifier.size(18.dp))
