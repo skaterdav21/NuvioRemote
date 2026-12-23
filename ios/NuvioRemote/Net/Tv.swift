@@ -5,6 +5,7 @@ enum Key: Int {
     case up = 19, down = 20, left = 21, right = 22, ok = 23
     case back = 4, home = 3, menu = 82
     case playPause = 85, fastForward = 90, rewind = 89
+    case pause = 127, stop = 86
     case volumeUp = 24, volumeDown = 25, mute = 164
     case power = 26, settings = 176, search = 84
 
@@ -12,6 +13,7 @@ enum Key: Int {
     var computerCommand: String? {
         switch self {
         case .playPause, .ok: return "play_pause"
+        case .pause: return "pause"
         case .rewind, .left: return "seek_back"
         case .fastForward, .right: return "seek_forward"
         case .volumeUp, .up: return "volume_up"

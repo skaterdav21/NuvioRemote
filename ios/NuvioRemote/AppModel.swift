@@ -191,6 +191,25 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Ends what's playing on the picked screen: paused first, so Nuvio keeps the spot, then out of the player.
+    func stopPlaying() {
+        guard let d = selected else { return say("Pick a TV first.") }
+        Task {
+            do {
+                if d.kind == .computer {
+                    try await Computers.command(d.computer, "pause")
+                    try await Computers.command(d.computer, "back")
+                } else {
+                    try await TvBox.press(d.host, .pause)
+                    try await Task.sleep(nanoseconds: 700_000_000)
+                    try await TvBox.press(d.host, .stop)
+                    try await TvBox.press(d.host, .home)
+                }
+                say("Stopped on \(d.name).")
+            } catch { say(error.localizedDescription) }
+        }
+    }
+
     func longPress(_ key: Key) {
         guard let d = selected, d.kind == .tv else { return }
         Task { do { try await TvBox.longPress(d.host, key) } catch { say(error.localizedDescription) } }

@@ -26,6 +26,7 @@ final class Dimmer: NSObject, ObservableObject, UIGestureRecognizerDelegate {
 
     private override init() {
         super.init()
+        inFront = UIApplication.shared.applicationState == .active
         // The app ended while dimmed: the iPad's brightness is still down.
         restore()
         let c = NotificationCenter.default

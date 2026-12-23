@@ -60,10 +60,11 @@ struct RemotePanel: View {
     }
 
     private var mediaRow: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 16) {
             PadButton(symbol: "backward.fill", size: 58) { model.press(.rewind) }
             PadButton(symbol: model.nowPlaying?.playing == true ? "pause.fill" : "playpause.fill", size: 74, tint: model.accent.color) { model.press(.playPause) }
             PadButton(symbol: "forward.fill", size: 58) { model.press(.fastForward) }
+            PadButton(symbol: "stop.fill", size: 58) { model.stopPlaying() }
         }
     }
 

@@ -481,7 +481,10 @@ final class ScreenPlayer: ObservableObject {
         DispatchQueue.main.async {
             if self.phase != p { self.phase = p }
             if self.title != n { self.title = n }
-            if self.paused != pa { self.paused = pa }
+            if self.paused != pa {
+                self.paused = pa
+                if !pa, self.showing { Dimmer.shared.wake() }       // playing again
+            }
             if self.loading != l { self.loading = l }
             if self.position != at { self.position = at }
             if self.duration != len { self.duration = len }
