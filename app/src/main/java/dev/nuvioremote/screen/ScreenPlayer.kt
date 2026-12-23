@@ -123,6 +123,11 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
 
     override fun level(percent: Int) { main.post { level = percent; loud() } }
     override fun volume(step: Int) { main.post { volume = (volume + step).coerceIn(0, 100); loud() } }
+    /** The screen dimmer of the activity. */
+    var onDim: (Boolean) -> Unit = {}
+    /** Stopped by the phone: nobody is watching here. */
+    var onStopped: () -> Unit = {}
+    override fun dim(on: Boolean) { main.post { onDim(on) } }
     private fun loud() { exo.volume = volume / 100f * (level / 100f) }
 
     /** Brings the party's sound to this screen: the phone does it when it next asks. */
@@ -138,6 +143,7 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
             exo.clearMediaItems()
             url = ""
             hideAfter(2_500)            // often the next video follows right away
+            onStopped()
         }
     }
 

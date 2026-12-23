@@ -136,6 +136,11 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
 
     override suspend fun pause(pkg: String): Boolean = ok { action("Pause", emptyList()) }
 
+    override suspend fun stop(pkg: String): Boolean = ok { action("Stop", emptyList()) }
+
+    /** An iPad's or tablet's screen: down to nearly off (it stays in reach of the phone), or back up. */
+    suspend fun dim(on: Boolean): Boolean = ok { action("X_Dim", listOf("On" to if (on) "1" else "0")) }
+
     override suspend fun seek(pkg: String, positionMs: Long): Boolean {
         phase.reset()
         if (msSeek) {

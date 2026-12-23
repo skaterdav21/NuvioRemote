@@ -121,4 +121,10 @@ soap("Stop"); time.sleep(4); check("stop", info() == "NO_MEDIA_PRESENT"); shot("
 log = adb("logcat", "-d").stdout
 check("sound the device can't decode goes through FFmpeg", "FfmpegAudioRenderer" in log)
 for l in [l for l in log.splitlines() if "AndroidRuntime" in l or "ExoPlayer" in l or "fmpeg" in l or "CCodec" in l and " E " in l][:40]: print("  ", l[:200])
+def bright():
+    m = re.findall(r"sbrt=([0-9.]+)|screenBrightness=([0-9.]+)", adb("shell", "dumpsys", "window", "windows").stdout); return m
+soap("X_Dim", On="1"); time.sleep(2); on = bright(); shot("8-dimmed"); check("the phone dims the screen", any(float(a or b) == 0 for a, b in on), on)
+check("and still reaches it", info() == "NO_MEDIA_PRESENT")
+soap("SetAVTransportURI", CurrentURI=f"http://10.0.2.2:{FILES}/movie.mkv", CurrentURIMetaData=meta); wait("PLAYING"); time.sleep(1)
+check("a video brings it back up", not any(float(a or b) == 0 for a, b in bright()), bright()); soap("Stop"); time.sleep(1)
 print(f"{len(failures)} failed", failures); sys.exit(bool(failures))

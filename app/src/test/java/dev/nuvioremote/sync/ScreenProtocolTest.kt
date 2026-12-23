@@ -20,6 +20,7 @@ class ScreenProtocolTest {
         override fun speed(rate: Float) { calls += "speed $rate" }
         override fun level(percent: Int) { calls += "level $percent" }
         override fun volume(step: Int) { calls += "volume $step" }
+        override fun dim(on: Boolean) { calls += "dim $on" }
         override fun state(forState: Boolean) = state
     })
 

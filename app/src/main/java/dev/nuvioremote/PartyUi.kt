@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Checkbox
@@ -63,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,7 +151,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (party.active) TextButton(onClick = { Party.end() }) { Text("End", fontWeight = FontWeight.Bold) }
+                if (party.active) TextButton(onClick = { Party.stopAll() }) { Text("Stop all", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }
             }
 
             if (!party.active) {
@@ -164,7 +164,8 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 party.media?.let { NowPlaying(remote, it, party) }
                 SoundCard(party)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (tv in party.tvs) TvStatusRow(tv, remove = if (party.tvs.size > 1) ({ Party.removeTv(tv.host) }) else null)
+                    for (tv in party.tvs) TvStatusRow(tv) { Party.removeTv(tv.host, stop = true) }
+                    TextButton(onClick = { Party.end() }) { Text("Let go: end the party, screens play on") }
                 }
                 if (party.canStartNow) {
                     GlowButton(
@@ -462,7 +463,7 @@ private fun NextEpisodeButton(remote: Remote, m: Party.Media) {
 }
 
 @Composable
-private fun TvStatusRow(tv: Party.TvView, remove: (() -> Unit)?) {
+private fun TvStatusRow(tv: Party.TvView, stop: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(toneColor(tv.tone)))
         Spacer(Modifier.width(12.dp))
@@ -479,8 +480,8 @@ private fun TvStatusRow(tv: Party.TvView, remove: (() -> Unit)?) {
                 maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (remove != null) IconButton(onClick = remove) {
-            Icon(Icons.Rounded.Close, "Take ${tv.name} out", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        IconButton(onClick = stop) {
+            Icon(painterResource(R.drawable.ic_n_stop), "Stop ${tv.name}", Modifier.size(24.dp), tint = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -1165,6 +1166,7 @@ fun PlayingNowCard(
     val s = on.showing
     val now = rememberNow(running = on.playing)
     val others = party.members.count { it.host != on.host }
+    val stopScope = rememberCoroutineScope()
     var moving by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     if (adding && on.item != null) {
@@ -1242,6 +1244,9 @@ fun PlayingNowCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Add")
                 }
+                IconButton(onClick = {
+                    stopScope.launch { Party.stopDevice(Party.Member(on.host, on.name)) }
+                }) { Icon(painterResource(R.drawable.ic_n_stop), "Stop ${on.name}", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.weight(1f))
                 // A computer's player can't host a party (it has no sync helper): Move covers it.
                 if (!dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {

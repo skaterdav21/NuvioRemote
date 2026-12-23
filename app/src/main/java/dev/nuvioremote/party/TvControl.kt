@@ -18,6 +18,8 @@ interface TvControl {
     suspend fun read(pkg: String): Reading?
     suspend fun play(pkg: String): Boolean
     suspend fun pause(pkg: String): Boolean
+    /** Ends the video and closes its player. */
+    suspend fun stop(pkg: String): Boolean
     suspend fun seek(pkg: String, positionMs: Long): Boolean
     /** False when the player can't change speed (the party then fixes drift with a short pause or a jump). */
     suspend fun speed(pkg: String, rate: Float): Boolean

@@ -21,6 +21,7 @@ class ScreenProtocol(private val id: String, private val model: String, private 
         /** Its part of the party's sound, 0 to 100, on top of its own volume ([volume], in steps of 5). */
         fun level(percent: Int)
         fun volume(step: Int)
+        fun dim(on: Boolean)
         /** [forState]: asked for the state, which uses up the one-time "was away" answer. */
         fun state(forState: Boolean): State
     }
@@ -80,6 +81,7 @@ class ScreenProtocol(private val id: String, private val model: String, private 
                 Dlna.value(body, "Speed")?.toFloatOrNull()?.coerceIn(0.5f, 2f) ?: return Out(fault = 717 to "Play speed not supported"),
             )
             "X_SetLevel" -> player.level(Dlna.value(body, "Level")?.toIntOrNull()?.coerceIn(0, 100) ?: return Out(fault = 402 to "Invalid Args"))
+            "X_Dim" -> player.dim(Dlna.value(body, "On") == "1")
             "X_Volume" -> player.volume(Dlna.value(body, "Step")?.toIntOrNull()?.coerceIn(-100, 100) ?: return Out(fault = 402 to "Invalid Args"))
             "GetTransportInfo" -> {
                 val s = player.state(forState = true)

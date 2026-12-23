@@ -139,6 +139,9 @@ import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/** The open app's dimmer, for its setting in the remote. */
+internal var openDim by mutableStateOf<AutoDim?>(null)
+
 class MainActivity : ComponentActivity() {
     /** The last IMDb page shared to us, read by the screen (null = nothing new). */
     private var shared by mutableStateOf<Title.Shared?>(null)
@@ -156,9 +159,15 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         dev.nuvioremote.party.Watching.start(this)
+        dim.start()
     }
 
+    /** "Keep the remote open": off unless asked for. */
+    private val dim by lazy { AutoDim(this, "remoteDim", 0) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean = dim.touched(ev) || super.dispatchTouchEvent(ev)
+
     override fun onStop() {
+        dim.stop()
         dev.nuvioremote.party.Watching.stop()
         super.onStop()
     }
@@ -174,11 +183,13 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && dev.nuvioremote.screen.PartyScreenActivity.opensHere(this)) {
             dev.nuvioremote.screen.PartyScreenActivity.open(this)
         }
+        openDim = dim
         setContent {
             AppTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                     RemoteApp(shared, onSharedUsed = { shared = null }, openRemote, onRemoteOpened = { openRemote = false }, resumes)
                 }
+                DimCover(dim)
             }
         }
     }

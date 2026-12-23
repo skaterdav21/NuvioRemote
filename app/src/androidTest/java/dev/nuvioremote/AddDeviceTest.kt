@@ -74,6 +74,9 @@ class AddDeviceTest {
         @Synchronized override fun speed(rate: Float) { settle(); this.rate = rate }
         override fun level(percent: Int) { level = percent }
         override fun volume(step: Int) {}
+        @Volatile var dimmed = false
+        override fun dim(on: Boolean) { dimmed = on }
+        val stopped: Boolean @Synchronized get() = url.isEmpty()
         @Synchronized override fun state(forState: Boolean) = ScreenProtocol.State(
             when {
                 url.isEmpty() -> "NO_MEDIA_PRESENT"
@@ -166,7 +169,7 @@ class AddDeviceTest {
         assertEquals(3, Party.view.value.tvs.size)
         assertEquals(saved, Party.view.value.members)
         Party.removeTv(b.host)
-        until("one taken out by hand") { !b.on && Party.view.value.tvs.size == 2 }
+        until("one paused out by hand") { !b.on && Party.view.value.tvs.size == 2 }
         assertTrue(together(a, c))
         Party.addTv(b.member)
         until("and put back") { together(a, b, c) }
@@ -190,6 +193,32 @@ class AddDeviceTest {
         until("each with its sound") { a.level == 100 && b.level == 100 && c.level == 0 }
         Party.end()
         until("all get their sound back") { c.level == 100 }
+    }
+
+    @Test
+    fun stopMeansStopped() {
+        val a = screen(14, "A"); val b = screen(15, "B"); val c = screen(16, "C")
+        Party.group(context, movie, listOf(a.member, b.member))
+        until("both together") { Party.view.value.phase == Party.Phase.Playing && together(a, b) }
+        // One alone; the other never notices.
+        Party.removeTv(a.host, stop = true)
+        until("A stopped") { a.stopped }
+        assertTrue(b.on)
+        Party.addTv(a.member)
+        until("A is back") { together(a, b) }
+        Party.stopAll()
+        until("everything stopped") { a.stopped && b.stopped && !Party.view.value.active }
+        // A screen that isn't in any party, and its dimmer.
+        c.open("http://x/y.mkv", "Left playing", emptyMap())
+        assertTrue(kotlinx.coroutines.runBlocking { Party.stopDevice(c.member) })
+        assertTrue(c.stopped)
+        assertTrue(kotlinx.coroutines.runBlocking { Party.dimDevice(c.member, true) })
+        assertTrue(c.dimmed)
+        // The last one stopped ends the party.
+        Party.cast(context, movie, a.member)
+        until("cast") { Party.view.value.phase == Party.Phase.Playing && a.on }
+        Party.removeTv(a.host, stop = true)
+        until("over") { a.stopped && !Party.view.value.active }
     }
 
     @Test

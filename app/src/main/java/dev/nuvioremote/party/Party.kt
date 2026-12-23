@@ -447,7 +447,7 @@ object Party {
             val here = runs.values.filter { it.error == null }.map { it.member.key }.toSet()
             for (m in g.members) if (m.key !in here) addTv(m)
             val leaving = runs.values.filter { it.member.key !in keys }.map { it.host }
-            scope.launch { for (h in leaving) removeTv(h) }
+            scope.launch { for (h in leaving) removeTv(h, stop = true) }
             if (castTo == null) setMembersNow(g.members)
         }
     }
@@ -539,10 +539,11 @@ object Party {
 
     /**
      * Takes a TV out of what's playing; [pause] pauses it there. The last one out ends it. A party keeps the TV in
-     * its list (untick it in the party sheet to drop it for good).
+     * its list (untick it in the party sheet to drop it for good). [stop]: ends the video there instead of pausing.
      */
-    fun removeTv(host: String, pause: Boolean = true) {
+    fun removeTv(host: String, pause: Boolean = true, stop: Boolean = false) {
         scope.launch {
+            if (stop && host in runs && runs.values.none { it.host != host && it.error == null }) return@launch finish("Stopped", stop = true)
             val r = runs.remove(host) ?: return@launch
             val link = links[host]
             log(host, "taken out of what's playing")
@@ -553,8 +554,9 @@ object Party {
                 guests = guests.drop(1)
             }
             if (host in quieted) soundLink(r)?.let { s -> quieted -= host; launch { runCatching { s.level(100) } } }
-            if (pause && link != null) launch { runCatching { link.pause(r.pkg) } }
-            note("${r.member.name.ifBlank { host }} left")
+            if (stop && link != null) launch { stopOne(r.host, link, r.pkg) }
+            else if (pause && link != null) launch { runCatching { link.pause(r.pkg) } }
+            note("${r.member.name.ifBlank { host }} " + if (stop) "stopped" else "left")
             if (runs.values.none { it.error == null }) finish(null) else publish()
         }
     }
@@ -806,6 +808,47 @@ object Party {
     /** The TVs keep playing, each on its own. */
     fun end() {
         scope.launch { finish(null) }
+    }
+
+    /** Ends it and stops the video on every screen ([end] only lets go: they play on by themselves). */
+    fun stopAll() {
+        scope.launch { if (phase != Phase.Off) finish("Stopped", stop = true) }
+    }
+
+    /** Stops whatever [m] plays, in the party or not. */
+    suspend fun stopDevice(m: Member): Boolean {
+        if (view.value.tvs.any { it.host == m.host }) {
+            removeTv(m.host, stop = true)
+            return true
+        }
+        val computers = dev.nuvioremote.watch.Computers
+        if (computers.isComputer(m.host)) {
+            val c = computers.fromHost(m.host) ?: return false
+            return runCatching { computers.command(c, "pause"); computers.command(c, "back") }.getOrDefault(false)
+        }
+        return withLink(m) { it.stop("*") }
+    }
+
+    /** Dims [m]'s screen or brings it back: an iPad or tablet with this app. */
+    suspend fun dimDevice(m: Member, on: Boolean): Boolean = withLink(m) { (it as? DlnaLink)?.dim(on) == true }
+
+    private suspend fun withLink(m: Member, act: suspend (TvControl) -> Boolean): Boolean {
+        val link: TvControl = if (m.kind == Kind.Tv) DlnaLink(m.host, m.location) else PartyLink(app, m.host)
+        return try {
+            withTimeoutOrNull(20_000L) { link.connect(); act(link) } ?: false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(m.host, "no answer: ${e.message}")
+            false
+        } finally {
+            link.close()
+        }
+    }
+
+    private suspend fun stopOne(host: String, link: TvControl, pkg: String) {
+        val ok = withTimeoutOrNull(12_000L) { runCatching { link.stop(pkg) }.getOrDefault(false) } ?: false
+        log(host, if (ok) "stopped" else "didn't take the stop")
     }
 
     // MARK: Starting
@@ -1827,7 +1870,7 @@ object Party {
         messageAt = now()
     }
 
-    private fun finish(reason: String?) {
+    private fun finish(reason: String?, stop: Boolean = false) {
         log(null, "end" + (reason?.let { ": $it" } ?: ""))
         val running = job
         job = null
@@ -1847,7 +1890,8 @@ object Party {
         links.clear()
         val nudged = runs.values.filter { it.track.nudge != null }.map { it.host to it.pkg }
         // A TV held back for the others would stay paused: it plays on.
-        val held = runs.values.filter { it.holdJob?.isActive == true }.map { it.host to it.pkg }
+        val stopping = if (stop) runs.values.map { it.host to it.pkg } else emptyList()
+        val held = runs.values.filter { !stop && it.holdJob?.isActive == true }.map { it.host to it.pkg }
         val hushed = runs.values.filter { it.host in quieted }.mapNotNull { r ->
             (SoundPrefs.via[r.member.key]?.let { soundLinks[it.host] } ?: old[r.host])
         }
@@ -1865,6 +1909,7 @@ object Party {
         messageAt = now()
         publish()
         scope.launch {
+            coroutineScope { for ((h, pkg) in stopping) old[h]?.let { l -> launch { stopOne(h, l, pkg) } } }
             // Back to normal speed where we were nudging, then hang up.
             for ((h, pkg) in nudged) withTimeoutOrNull(3_000L) { old[h]?.speed(pkg, 1f) }
             coroutineScope { for (l in hushed) launch { withTimeoutOrNull(6_000L) { l.level(100) } } }

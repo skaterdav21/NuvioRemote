@@ -284,6 +284,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                     listOf(15 to "15 min", 30 to "30 min", 60 to "1 hour", 0 to "Never"),
                     remote.idleMinutes, remote::changeIdle, enabled = remote.notifyOn,
                 )
+                openDim?.let { DimSettings(it, "Keep the app open, and dim it when left alone", "Off") }
             }
         }
     }

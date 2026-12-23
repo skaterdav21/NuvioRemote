@@ -173,8 +173,8 @@ private fun QuickPanel(close: () -> Unit) {
                                     note = "Moving to ${m.name.ifBlank { m.host }}…"
                                 }
                                 party.active && !casting -> {
-                                    if (playing) Party.removeTv(m.host) else Party.addTv(m)
-                                    note = (if (playing) "Taking out " else "Adding ") + m.name.ifBlank { m.host } + "…"
+                                    if (playing) Party.removeTv(m.host, stop = true) else Party.addTv(m)
+                                    note = (if (playing) "Stopping " else "Adding ") + m.name.ifBlank { m.host } + "…"
                                 }
                                 !party.active -> {
                                     setYourTv(context, m)
@@ -201,6 +201,19 @@ private fun QuickPanel(close: () -> Unit) {
                                 close()
                             }
                         } else null,
+                        stop = {
+                            note = "Stopping ${m.name.ifBlank { m.host }}…"
+                            scope.launch { note = m.name.ifBlank { m.host } + if (Party.stopDevice(m)) ": stopped" else ": didn't answer" }
+                        },
+                        dim = if (m.screenId != null) ({ on ->
+                            scope.launch {
+                                note = m.name.ifBlank { m.host } + when {
+                                    !Party.dimDevice(m, on) -> ": can't dim it from here (update the app there)"
+                                    on -> ": screen dimmed"
+                                    else -> ": screen back on"
+                                }
+                            }
+                        }) else null,
                         power = { on ->
                             scope.launch {
                                 val ok = when {
@@ -239,8 +252,8 @@ private fun QuickPanel(close: () -> Unit) {
                     }) { Text("Open app") }
                     Spacer(Modifier.weight(1f))
                     if (party.active) {
-                        TextButton(onClick = { Party.end() }) {
-                            Text(if (casting) "Stop casting" else "End party", color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { Party.stopAll() }) {
+                            Text(if (casting) "Stop" else "Stop all", color = MaterialTheme.colorScheme.error)
                         }
                     } else if (ready.size > 1) {
                         // Bedtime: every box asleep at once (paused first, so Nuvio keeps the spot).
@@ -349,6 +362,8 @@ private fun TvRow(
     onTap: () -> Unit,
     add: (() -> Unit)?,
     moveHere: (() -> Unit)?,
+    stop: () -> Unit,
+    dim: ((Boolean) -> Unit)?,
     power: (Boolean) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -370,10 +385,14 @@ private fun TvRow(
             }
             if (add != null) TextButton(onClick = add) { Text("Add") }
             if (moveHere != null) TextButton(onClick = moveHere) { Text("Move") }
+            IconButton(onClick = stop) { Icon(painterResource(R.drawable.ic_n_stop), "Stop ${m.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(AppIcons.Power, "Power", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Turn on") }, onClick = { menu = false; power(true) })
+                    if (dim != null) {
+                        DropdownMenuItem(text = { Text("Dim its screen") }, onClick = { menu = false; dim(true) })
+                        DropdownMenuItem(text = { Text("Brighten it") }, onClick = { menu = false; dim(false) })
+                    } else DropdownMenuItem(text = { Text("Turn on") }, onClick = { menu = false; power(true) })
                     if (m.kind == Party.Kind.Box) DropdownMenuItem(text = { Text("Turn off") }, onClick = { menu = false; power(false) })
                 }
             }

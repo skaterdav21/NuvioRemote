@@ -266,6 +266,26 @@ class PartyLink(context: Context, override val host: String) : TvControl {
 
     override suspend fun pause(pkg: String): Boolean = ask("pause $pkg") == "ok" || key(KEY_PAUSE)
 
+    /**
+     * Pauses first, so Nuvio keeps the spot. A player that was handed a link is closed (what was behind it shows);
+     * anything else goes to the home screen.
+     */
+    override suspend fun stop(pkg: String): Boolean {
+        val p = if (pkg != "*") pkg else read("*")?.takeIf { it.session }?.pkg.orEmpty()
+        if (p.isNotEmpty() && p != "*") {
+            pause(p)
+            delay(700)
+        }
+        return try {
+            shell("input keyevent $KEY_STOP; " + if (Wire.urlPlayers.any { it.pkg == p }) "am force-stop $p" else "input keyevent $KEY_HOME")
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** Exact seek; false without the helper. */
     override suspend fun seek(pkg: String, positionMs: Long): Boolean = ask("seek $pkg ${positionMs.coerceAtLeast(0L)}") == "ok"
 
@@ -326,6 +346,8 @@ class PartyLink(context: Context, override val host: String) : TvControl {
     private companion object {
         const val KEY_PLAY = 126      // KEYCODE_MEDIA_PLAY: plays, never toggles
         const val KEY_PAUSE = 127     // KEYCODE_MEDIA_PAUSE
+        const val KEY_STOP = 86
+        const val KEY_HOME = 3
         const val KEY_LOUDER = 24
         const val KEY_QUIETER = 25
         const val KEY_MUTE = 164

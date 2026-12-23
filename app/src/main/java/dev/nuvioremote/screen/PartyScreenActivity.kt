@@ -57,6 +57,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import dev.nuvioremote.AppIcons
 import dev.nuvioremote.AppTheme
+import dev.nuvioremote.AutoDim
+import dev.nuvioremote.DimCover
 import dev.nuvioremote.Look
 import java.util.UUID
 
@@ -69,6 +71,7 @@ class PartyScreenActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private lateinit var player: ScreenPlayer
     private var server: ScreenServer? = null
+    private lateinit var dim: AutoDim
     private var problem by mutableStateOf<String?>(null)
     private var name by mutableStateOf("")
 
@@ -79,11 +82,16 @@ class PartyScreenActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         name = prefs.getString("name", null) ?: defaultName()
         player = ScreenPlayer(applicationContext, prefs.getInt("offset", 0))
+        dim = AutoDim(this, PREFS, 60) { player.showing && player.exo.isPlaying }
+        player.onDim = { if (it) dim.dimNow() else dim.wake() }
+        player.onStopped = { dim.rest(soon = true) }
         setContent {
+            LaunchedEffect(player.opened) { dim.wake() }        // a video starts: full brightness
             AppTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                     if (player.showing) Video() else Ready()
                 }
+                DimCover(dim)
             }
         }
     }
@@ -92,14 +100,19 @@ class PartyScreenActivity : ComponentActivity() {
         super.onStart()
         listen()
         player.unhide()
+        dim.start()
     }
 
     override fun onStop() {
+        dim.stop()
         player.hide()
         server?.stop()
         server = null
         super.onStop()
     }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean = dim.touched(ev) || super.dispatchTouchEvent(ev)
+    override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean { dim.wake(); return super.dispatchKeyEvent(e) }
 
     override fun onDestroy() {
         player.release()
@@ -203,6 +216,7 @@ class PartyScreenActivity : ComponentActivity() {
                         },
                     )
                 }
+                dev.nuvioremote.DimSettings(dim, "Dim the screen when it's left alone", "Never")
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Always open the app on this page", Modifier.weight(1f))
                     Switch(first, { first = it; prefs.edit().putBoolean(OPEN_HERE, it).apply() })
