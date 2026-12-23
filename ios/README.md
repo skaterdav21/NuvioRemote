@@ -33,6 +33,12 @@ The iPad can be one of the screens in the Android app's watch party, next to the
 - **Sound timing** shifts one iPad earlier or later, for TVs whose sound comes late.
 - `tests/party_test.py` runs all of this in the simulator on an MKV, on every push.
 
+## Nuvio Party (iPadOS 15 and 16)
+
+A second app, `NuvioParty`, is only the watch party screen, for iPads too old for this one (iPad Air 2, mini 4). It's in the same release
+(`NuvioParty-iPadOS15.ipa`) and the same SideStore source. If the graphics chip can't draw the usual way it switches to OpenGL by itself.
+These iPads have no HEVC decoder: 1080p H.264 sources play best.
+
 ## Install
 
 Every push under `ios/` builds an unsigned `.ipa` on GitHub Actions and publishes it to the `ipad-latest` release:
