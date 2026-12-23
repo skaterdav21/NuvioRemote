@@ -591,6 +591,22 @@ object Party {
     }
 
     /**
+     * Plays [m] together on [tvs], picked for this once: a party with all of its handling, while the party's saved
+     * TVs stay as they are. More can be added, or taken out, while it plays.
+     */
+    fun group(context: Context, m: Media, tvs: List<Member>) {
+        val list = tvs.distinctBy { it.host }
+        if (list.isEmpty()) return
+        init(context)
+        RemoteService.party(app)
+        scope.launch {
+            castTo = list.first()
+            guests = list.drop(1)
+            begin(m)
+        }
+    }
+
+    /**
      * A party from what [host] already plays in Nuvio ([item], [season] and [episode]): that TV goes on playing, and
      * the party's other TVs open it in Nuvio (pick the same source on each) and join it at its spot.
      */

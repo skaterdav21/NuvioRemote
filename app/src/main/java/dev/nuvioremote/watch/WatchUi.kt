@@ -101,7 +101,9 @@ private fun rememberTarget(context: Context, m: Party.Member) {
 @Composable
 fun SendToSheet(
     remote: Remote, title: String, subtitle: String, note: String, onDismiss: () -> Unit,
-    onEvery: ((List<Party.Member>) -> Unit)? = null,
+    /** Offers "Several screens": the ones ticked, and whether to keep them in step (asked when [stepNote] is given). */
+    onGroup: ((List<Party.Member>, Boolean) -> Unit)? = null,
+    stepNote: String? = null,
     /** Moving what plays: computers with Nuvio Desktop are targets too. */
     withComputers: Boolean = false,
     /** Adding to what plays: the screens it's on already are left out, and the pick isn't "last used". */
@@ -121,6 +123,16 @@ fun SendToSheet(
     val rows = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
     val seen = tvSeen + pcs.map { it.host }
     val last = remote.lastCast
+    // The list picked last time is ticked again; screens not on the Wi-Fi now stay in it for next time.
+    val prefs = remember { context.getSharedPreferences("cast", Context.MODE_PRIVATE) }
+    var several by remember { mutableStateOf(onGroup != null && prefs.getBoolean("several", false)) }
+    var ticked by remember { mutableStateOf(prefs.getStringSet("group", emptySet()).orEmpty().toSet()) }
+    var inStep by remember { mutableStateOf(prefs.getBoolean("inStep", true)) }
+    fun key(m: Party.Member) = m.screenId ?: m.host
+    fun tick(set: Set<String>) {
+        ticked = set
+        prefs.edit().putStringSet("group", set).apply()
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -141,30 +153,33 @@ fun SendToSheet(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            // Everywhere at once: every TV seen on the Wi-Fi now (same channel or video in every room).
             val seenRows = rows.filter { it.host in seen }
-            if (onEvery != null && seenRows.size > 1) {
-                Surface(
-                    onClick = { onEvery(seenRows) },
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(AppIcons.Party, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Every TV (${seenRows.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(seenRows.joinToString(", ") { it.name.ifBlank { it.host } }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+            if (onGroup != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for ((label, on) in listOf("One screen" to false, "Several screens" to true)) {
+                        FilterChip(
+                            selected = several == on, shape = CircleShape, label = { Text(label) },
+                            onClick = { several = on; prefs.edit().putBoolean("several", on).apply() },
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (several && seenRows.isNotEmpty()) {
+                        val all = seenRows.all { key(it) in ticked }
+                        TextButton(onClick = {
+                            val keys = seenRows.map(::key).toSet()
+                            tick(if (all) ticked - keys else ticked + keys)
+                        }) { Text(if (all) "None" else "All") }
                     }
                 }
             }
             for (m in rows) {
                 Surface(
-                    onClick = { if (adding == null) rememberTarget(context, m); onPick(m) },
+                    onClick = {
+                        if (several) tick(if (key(m) in ticked) ticked - key(m) else ticked + key(m))
+                        else { if (adding == null) rememberTarget(context, m); onPick(m) }
+                    },
                     shape = RoundedCornerShape(24.dp),
-                    color = if (m.host == last?.host) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (if (several) key(m) in ticked else m.host == last?.host) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -176,15 +191,37 @@ fun SendToSheet(
                             Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
                                 listOfNotNull(
-                                    if (m.host == last?.host) "Last used" else null,
+                                    if (!several && m.host == last?.host) "Last used" else null,
                                     if (m.screenId != null) "iPad, tablet or PC" else if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
                                     if (m.host in seen) null else "not seen right now",
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (several) androidx.compose.material3.Checkbox(checked = key(m) in ticked, onCheckedChange = null, modifier = Modifier.padding(8.dp))
                     }
                 }
+            }
+            if (several && onGroup != null) {
+                if (stepNote != null) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                            .clickable { inStep = !inStep; prefs.edit().putBoolean("inStep", inStep).apply() }.padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Watch party: keep them in sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(stepNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        androidx.compose.material3.Switch(checked = inStep, onCheckedChange = null)
+                    }
+                }
+                val go = seenRows.filter { key(it) in ticked }
+                dev.nuvioremote.GlowButton(
+                    when (go.size) { 0 -> "Tick the screens to play on"; 1 -> "Play on ${go[0].name.ifBlank { go[0].host }}"; else -> "Play on ${go.size} screens" },
+                    onClick = { onGroup(go, inStep) }, enabled = go.isNotEmpty(), modifier = Modifier.fillMaxWidth(),
+                )
             }
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
         }
@@ -502,14 +539,11 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
             remote, c.name, guide ?: listOf(c.group, c.playlist).distinct().joinToString(" · "),
             "On a box with Nuvio Launcher or Notflix Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player, passed along by the phone when needed.",
             onDismiss = { picking = null },
-            onEvery = { tvs ->
+            onGroup = { tvs, _ ->
                 picking = null
                 recent = LiveLocal.played(context, c.key)
-                note = "Sending to ${tvs.size} TVs…"
-                scope.launch {
-                    val done = tvs.count { tv -> runCatching { Beam.channel(context, c, tv) }.isSuccess }
-                    note = "${c.name} on $done of ${tvs.size} TVs"
-                }
+                note = "Sending to ${tvs.size} screens…"
+                scope.launch { note = runCatching { Beam.channel(context, c, tvs) }.getOrElse { "Couldn't play it: ${it.message}" } }
             },
         ) { tv ->
             picking = null
@@ -683,12 +717,14 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
             remote, v.title, v.channel,
             "Boxes open it in SmartTube or YouTube, smart TVs in their own YouTube app. Without either, it plays in the TV's player (YouTube gives up to 720p that way).",
             onDismiss = { picking = null },
-            onEvery = { tvs ->
+            stepNote = "On: every screen plays the same second, up to 720p, with the party's controls. Off: each opens its own YouTube app, in full quality, on its own.",
+            onGroup = { tvs, together ->
                 picking = null
-                note = "Sending to ${tvs.size} TVs…"
+                note = "Sending to ${tvs.size} screens…"
                 scope.launch {
-                    val done = tvs.count { tv -> runCatching { Beam.video(context, v, tv) }.isSuccess }
-                    note = "Playing on $done of ${tvs.size} TVs"
+                    note = runCatching { Beam.video(context, v, tvs, together) }
+                        .onSuccess { if (together) remote.partySheet = true }
+                        .getOrElse { "Couldn't play it: ${it.message}" }
                 }
             },
         ) { tv ->

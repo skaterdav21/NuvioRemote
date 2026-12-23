@@ -9,6 +9,9 @@ import dev.nuvioremote.addons.Source
 import dev.nuvioremote.party.Party
 import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -39,44 +42,87 @@ object Beam {
 
     private fun packages(d: Dadb): Set<String> = Wire.parsePackages(d.shell("pm list packages").output)
 
+    /** Opens [c] in a box's Nuvio Launcher or Notflix Launcher; false when it has neither. */
+    private suspend fun inLauncher(context: Context, c: LiveTv.Channel, target: Party.Member): Boolean {
+        if (target.kind != Party.Kind.Box) return false
+        return runCatching {
+            adb(context, target.host) { d ->
+                val pkg = packages(d).let { p -> Wire.launcherPackages.firstOrNull { it in p } } ?: return@adb false
+                val link = "nuvio://livetv/channel/" + Uri.encode(c.key)
+                val r = d.shell("am start -a android.intent.action.VIEW -d ${q(link)} -f 0x14000000 $pkg")
+                r.exitCode == 0 && !r.allOutput.contains("Error")
+            }
+        }.getOrDefault(false)
+    }
+
+    /** Opens [v] in the screen's own YouTube app; which one, or null when it has none. */
+    private suspend fun inYouTube(context: Context, v: Tube.Video, target: Party.Member): String? {
+        if (target.screenId != null) return null        // an iPad, tablet or PC with this app: it takes links
+        if (target.kind != Party.Kind.Box) return if (Dial.youTube(target.host, v.id)) "the TV's YouTube" else null
+        val app = runCatching {
+            adb(context, target.host) { d ->
+                val pkg = packages(d).let { p -> tubeApps.firstOrNull { it in p } } ?: return@adb null
+                val r = d.shell("am start -a android.intent.action.VIEW -d ${q("https://www.youtube.com/watch?v=${v.id}")} -f 0x14000000 $pkg")
+                if (r.exitCode == 0 && !r.allOutput.contains("Error")) pkg else null
+            }
+        }.getOrNull() ?: return null
+        return if (app.contains("smarttube") || app.contains("videomanager")) "SmartTube" else "YouTube"
+    }
+
+    private fun media(c: LiveTv.Channel) =
+        Party.Media(item = Meta.Item("live:" + c.key, c.name, false, poster = c.logo), source = Source("Live TV", c.name, c.group, c.url, c.headers))
+
+    private suspend fun media(v: Tube.Video): Party.Media {
+        val (url, live) = Tube.playable(v) ?: error("YouTube didn't give a link for that video.")
+        // The links say nothing about the file; TVs want to know what it is before they take it.
+        val hls = live || url.contains(".m3u8") || url.contains("/manifest/")
+        return Party.Media(
+            item = Meta.Item("yt:" + v.id, v.title, false, poster = v.thumb),
+            source = Source("YouTube", v.title, v.channel, url, filename = v.id + if (hls) ".m3u8" else ".mp4"),
+        )
+    }
+
     /** What happened, in a line for the screen. */
     suspend fun channel(context: Context, c: LiveTv.Channel, target: Party.Member): String {
-        if (target.kind == Party.Kind.Box) {
-            val opened = runCatching {
-                adb(context, target.host) { d ->
-                    val pkg = packages(d).let { p -> Wire.launcherPackages.firstOrNull { it in p } } ?: return@adb false
-                    val link = "nuvio://livetv/channel/" + Uri.encode(c.key)
-                    val r = d.shell("am start -a android.intent.action.VIEW -d ${q(link)} -f 0x14000000 $pkg")
-                    r.exitCode == 0 && !r.allOutput.contains("Error")
-                }
-            }.getOrDefault(false)
-            if (opened) return "${c.name} is on in Nuvio Launcher"
-        }
-        cast(context, target, Meta.Item("live:" + c.key, c.name, false, poster = c.logo), Source("Live TV", c.name, c.group, c.url, c.headers))
+        if (inLauncher(context, c, target)) return "${c.name} is on in Nuvio Launcher"
+        cast(context, media(c), listOf(target))
         return "Playing ${c.name}"
     }
 
     suspend fun video(context: Context, v: Tube.Video, target: Party.Member): String {
-        val link = "https://www.youtube.com/watch?v=${v.id}"
-        if (target.kind == Party.Kind.Box) {
-            val app = runCatching {
-                adb(context, target.host) { d ->
-                    val pkg = packages(d).let { p -> tubeApps.firstOrNull { it in p } } ?: return@adb null
-                    val r = d.shell("am start -a android.intent.action.VIEW -d ${q(link)} -f 0x14000000 $pkg")
-                    if (r.exitCode == 0 && !r.allOutput.contains("Error")) pkg else null
-                }
-            }.getOrNull()
-            if (app != null) return "Playing in " + if (app.contains("smarttube") || app.contains("videomanager")) "SmartTube" else "YouTube"
-        } else if (Dial.youTube(target.host, v.id)) {
-            return "Playing in the TV's YouTube"
-        }
-        val (url, _) = Tube.playable(v) ?: error("YouTube didn't give a link for that video.")
-        cast(context, target, Meta.Item("yt:" + v.id, v.title, false, poster = v.thumb), Source("YouTube", v.title, v.channel, url))
+        inYouTube(context, v, target)?.let { return "Playing in $it" }
+        cast(context, media(v), listOf(target))
         return "Playing on the TV's player"
     }
 
-    private fun cast(context: Context, target: Party.Member, item: Meta.Item, source: Source) {
-        Party.init(context)
-        Party.cast(context, Party.Media(item = item, source = source), target)
+    /** A channel on several screens: each in its own Live TV where it has one, the rest as one party. */
+    suspend fun channel(context: Context, c: LiveTv.Channel, tvs: List<Party.Member>): String {
+        val rest = apart(tvs) { inLauncher(context, c, it) }
+        if (rest.isNotEmpty()) cast(context, media(c), rest)
+        return "${c.name} on ${count(tvs)}"
     }
+
+    /**
+     * A video on several screens. [together]: a watch party, the same second everywhere, from one plain link (YouTube
+     * gives those up to 720p). Otherwise each opens its own YouTube app, in full quality but on its own; screens
+     * without one play the link, together.
+     */
+    suspend fun video(context: Context, v: Tube.Video, tvs: List<Party.Member>, together: Boolean): String {
+        if (together) {
+            cast(context, media(v), tvs)
+            return "Watch party on ${count(tvs)}"
+        }
+        val rest = apart(tvs) { inYouTube(context, v, it) != null }
+        if (rest.isNotEmpty()) cast(context, media(v), rest)
+        return "Playing on ${count(tvs)}"
+    }
+
+    private fun count(tvs: List<Party.Member>) = tvs.singleOrNull()?.let { it.name.ifBlank { it.host } } ?: "${tvs.size} screens"
+
+    /** Opens it on every one of [tvs] at the same time; those that couldn't. */
+    private suspend fun apart(tvs: List<Party.Member>, open: suspend (Party.Member) -> Boolean): List<Party.Member> = coroutineScope {
+        tvs.map { tv -> async { tv.takeUnless { open(tv) } } }.awaitAll().filterNotNull()
+    }
+
+    private fun cast(context: Context, m: Party.Media, tvs: List<Party.Member>) = Party.group(context, m, tvs)
 }

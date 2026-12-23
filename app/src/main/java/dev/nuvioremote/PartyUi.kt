@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Checkbox
@@ -162,7 +163,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
             if (party.active) {
                 party.media?.let { NowPlaying(remote, it, party) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (tv in party.tvs) TvStatusRow(tv)
+                    for (tv in party.tvs) TvStatusRow(tv, remove = if (party.tvs.size > 1) ({ Party.removeTv(tv.host) }) else null)
                 }
                 if (party.canStartNow) {
                     GlowButton(
@@ -459,7 +460,7 @@ private fun NextEpisodeButton(remote: Remote, m: Party.Media) {
 }
 
 @Composable
-private fun TvStatusRow(tv: Party.TvView) {
+private fun TvStatusRow(tv: Party.TvView, remove: (() -> Unit)?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(toneColor(tv.tone)))
         Spacer(Modifier.width(12.dp))
@@ -475,6 +476,9 @@ private fun TvStatusRow(tv: Party.TvView) {
                 color = if (tv.tone == Party.Tone.Bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (remove != null) IconButton(onClick = remove) {
+            Icon(Icons.Rounded.Close, "Take ${tv.name} out", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -154,6 +154,21 @@ class AddDeviceTest {
     }
 
     @Test
+    fun screensPickedByHandPlayTogetherAndTheSavedPartyStays() {
+        val a = screen(8, "A"); val b = screen(9, "B"); val c = screen(10, "C")
+        val saved = Party.view.value.members
+        Party.group(context, movie, listOf(a.member, b.member, c.member, a.member))
+        until("all three together") { Party.view.value.phase == Party.Phase.Playing && together(a, b, c) }
+        assertEquals(3, Party.view.value.tvs.size)
+        assertEquals(saved, Party.view.value.members)
+        Party.removeTv(b.host)
+        until("one taken out by hand") { !b.on && Party.view.value.tvs.size == 2 }
+        assertTrue(together(a, c))
+        Party.addTv(b.member)
+        until("and put back") { together(a, b, c) }
+    }
+
+    @Test
     fun aScreenThatFailsDoesntTouchTheOthersAndCanTryAgain() {
         val tv = screen(5, "TV"); val picky = screen(6, "Picky", refusesDirect = true); val broken = screen(7, "Broken", refusesAll = true)
         Party.cast(context, movie, tv.member)
