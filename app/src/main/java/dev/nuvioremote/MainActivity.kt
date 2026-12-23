@@ -1266,11 +1266,11 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth()
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(32.dp)),
     ) {
-        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             for ((key, label, icon) in tabs) {
                 val on = current == key || (key == "apps" && (current == "home" || current == "settings"))
                 Box(
-                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
+                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(20.dp))
                         .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         .clickable { onSelect(key) },
                     contentAlignment = Alignment.Center,
@@ -1278,7 +1278,8 @@ private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(icon, label, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
                         FitText(
-                            label, style = MaterialTheme.typography.labelSmall,
+                            label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                            modifier = Modifier.padding(horizontal = 4.dp),
                             fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                             color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1390,7 +1391,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, busy: Boolean,
                     Spacer(Modifier.width(12.dp))
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) {
-                            Text("Search movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         field()
                     }
@@ -1516,9 +1517,8 @@ private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, f
                     when {
                         e.hasNext -> "UP NEXT · S${e.nextSeason} E${e.nextEpisode}"
                         e.resuming -> listOfNotNull(
-                            "RESUME",
                             if (e.item.series) "S${e.season} E${e.episode}" else null,
-                            if (e.minutesLeft > 0) "${e.minutesLeft} MIN LEFT" else null,
+                            if (e.minutesLeft > 0) "${e.minutesLeft} MIN LEFT" else "RESUME",
                         ).joinToString(" · ")
                         e.item.series -> "LAST PLAYED · S${e.season} E${e.episode}"
                         else -> "WATCH AGAIN"

@@ -288,8 +288,12 @@ fun PosterCard(item: Meta.Item, onClick: () -> Unit, modifier: Modifier = Modifi
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                item.name, Modifier.padding(10.dp), textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                item.name, Modifier.padding(6.dp), textAlign = TextAlign.Center,
+                // The tile doesn't grow with the phone's text size, so neither does this.
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toSp() }, letterSpacing = 0.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 4, overflow = TextOverflow.Ellipsis,
             )
             if (item.poster != null) {

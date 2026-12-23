@@ -221,19 +221,19 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
                         )
                     }
                 }
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true, shape = CircleShape,
                         placeholder = { Text("Search apps") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = showSystem, onClick = { showSystem = !showSystem; showDisabled = false }, label = { Text("System") }, shape = CircleShape)
-                    Spacer(Modifier.width(6.dp))
                     FilterChip(
                         selected = showDisabled, onClick = { showDisabled = !showDisabled },
                         label = { Text(if (disabled.isEmpty()) "Disabled" else "Disabled ${disabled.size}") }, shape = CircleShape,
                     )
+                    }
                 }
                 busy?.let { b ->
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {

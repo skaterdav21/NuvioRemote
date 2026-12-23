@@ -40,6 +40,9 @@ episode once one is finished. Pick the profile you watch as if the account has m
   it runs out, and each new refresh token is saved at once, so the app stays signed in across restarts and updates.
 - The row is pulled on launch, each time the app comes back to the front, and 1.5 and 10 minutes after you send
   something; the last row is kept on the phone, so it shows at once (and offline).
+- **Parties and casts count too** (3.45). A source picked on the phone plays outside Nuvio, so the phone saves the spot to the
+  account the way Nuvio does: every minute, on a pause, at the end, and as watched from 90%. What can't be sent waits on the
+  phone and goes later ([WatchSaver.kt](app/src/main/java/dev/nuvioremote/account/WatchSaver.kt)).
 - Titles sent from the phone show straight away, until Nuvio on the TV has saved progress for them.
 - Removing a card hides it on the phone until you watch that title again; the TV's row isn't changed.
 - Code: [account/](app/src/main/java/dev/nuvioremote/account), [AccountSync.kt](app/src/main/java/dev/nuvioremote/AccountSync.kt).

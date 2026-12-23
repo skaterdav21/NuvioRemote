@@ -153,7 +153,6 @@ class TextFitTest {
         start(i)
     }
     private fun start(i: Intent) = context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-    private fun section(name: String): () -> Unit = { fresh(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_SECTION, name)) }
     private fun title(id: String, name: String): () -> Unit = {
         fresh(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, "https://www.imdb.com/title/$id/").putExtra(Intent.EXTRA_SUBJECT, name))
@@ -166,9 +165,13 @@ class TextFitTest {
         "show-page" to { partyShows(Party.View()); title("tt0903747", "Breaking Bad (TV Series 2008–2013) - IMDb")() },
         "movie-page" to title("tt0133093", "The Matrix (1999) - IMDb"),
         "show-page-in-party-mode" to { partyShows(idle); title("tt0944947", "Game of Thrones (TV Series 2011–2019) - IMDb")() },
-        "live" to { partyShows(Party.View()); section("live")() },
-        "youtube" to section("tube"), "apps" to section("apps"), "home-setup" to section("home"),
-        "sports" to section("sports"), "tv-settings" to section("settings"), "torbox" to section("cloud"),
+        "live" to { partyShows(Party.View()); host { dev.nuvioremote.watch.LiveTvScreen(it) {} }() },
+        "youtube" to host { dev.nuvioremote.watch.TubeScreen(it, "") {} },
+        "apps" to host { dev.nuvioremote.watch.AppsScreen(it, {}) },
+        "home-setup" to host { dev.nuvioremote.watch.HomeSetupScreen(it) {} },
+        "sports" to host { dev.nuvioremote.watch.SportsScreen(it) {} },
+        "tv-settings" to host { dev.nuvioremote.watch.TvSettingsScreen(it) {} },
+        "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },
         "party-idle" to host { PartySheet(it, idle) },
         "party-playing" to host { PartySheet(it, playing) },
         "party-next-offered" to host { PartySheet(it, offering) },
