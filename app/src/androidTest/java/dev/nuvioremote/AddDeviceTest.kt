@@ -36,6 +36,8 @@ class AddDeviceTest {
         private var playing = false
         private var readyAt = 0L
         private var failed = false
+        @Volatile var level = 100
+        @Volatile var askSound = false
         private val protocol = ScreenProtocol(id, "Test", { name }, this)
         private val server = ServerSocket(7300, 50, InetAddress.getByName(host))
 
@@ -70,6 +72,8 @@ class AddDeviceTest {
         @Synchronized override fun stop() { url = ""; playing = false; failed = false; settle(0) }
         @Synchronized override fun seek(positionMs: Long) { readyAt = SystemClock.elapsedRealtime() + 300; settle(positionMs) }
         @Synchronized override fun speed(rate: Float) { settle(); this.rate = rate }
+        override fun level(percent: Int) { level = percent }
+        override fun volume(step: Int) {}
         @Synchronized override fun state(forState: Boolean) = ScreenProtocol.State(
             when {
                 url.isEmpty() -> "NO_MEDIA_PRESENT"
@@ -78,7 +82,7 @@ class AddDeviceTest {
                 playing -> "PLAYING"
                 else -> "PAUSED_PLAYBACK"
             },
-            failed, position(), 3_600_000L, rate, url,
+            failed, position(), 3_600_000L, rate, url, (forState && askSound).also { if (it) askSound = false },
         )
         val on: Boolean @Synchronized get() = playing && url.isNotEmpty() && !failed
         fun close() = server.close()
@@ -166,6 +170,26 @@ class AddDeviceTest {
         assertTrue(together(a, c))
         Party.addTv(b.member)
         until("and put back") { together(a, b, c) }
+    }
+
+    @Test
+    fun theSoundWalksFromRoomToRoomAndGroupsSwitch() {
+        val a = screen(11, "Living"); val b = screen(12, "Bedroom"); val c = screen(13, "Kitchen")
+        Party.group(context, movie, listOf(a.member, b.member))
+        until("both together") { Party.view.value.phase == Party.Phase.Playing && together(a, b) }
+        Party.soundOnly(b.id)
+        until("sound in the bedroom only") { a.level == 0 && b.level == 100 && Party.view.value.soundIn == "Bedroom" }
+        Party.nextSound()
+        until("next room") { a.level == 100 && b.level == 0 }
+        // Tapped on the bedroom's own screen.
+        b.askSound = true
+        until("sound here") { a.level == 0 && b.level == 100 }
+        // A saved group with another room: it comes in silent, the living room leaves with its sound back.
+        Party.useGroup(dev.nuvioremote.party.Groups.Group("g", "Back rooms", listOf(b.member, c.member)))
+        until("the group is on") { together(b, c) && !a.on && Party.view.value.tvs.size == 2 }
+        until("each with its sound") { a.level == 100 && b.level == 100 && c.level == 0 }
+        Party.end()
+        until("all get their sound back") { c.level == 100 }
     }
 
     @Test

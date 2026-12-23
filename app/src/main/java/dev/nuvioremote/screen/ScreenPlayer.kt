@@ -67,6 +67,11 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
     private var tellAwayOnce = false
     private var hidden = false
     private var retries = 0
+    private var volume = 100
+    private var askSound = false
+    /** This screen's part of the party's sound: 0 when it's in another room. */
+    var level by mutableIntStateOf(100)
+        private set
 
     init {
         // English sound when there's a choice; subtitles are off unless the film marks them as forced.
@@ -101,6 +106,8 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
             ended = false
             http.setDefaultRequestProperties(headers)
             exo.setPlaybackSpeed(1f)
+            level = 100         // a new video has sound until the phone says otherwise
+            loud()
             exo.setMediaItem(MediaItem.Builder().setUri(url).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build())
             exo.prepare()
             exo.playWhenReady = !hidden
@@ -113,6 +120,17 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
     override fun pause() { main.post { exo.pause() } }
     override fun speed(rate: Float) { main.post { exo.setPlaybackSpeed(rate) } }
     override fun seek(positionMs: Long) { main.post { exo.seekTo((positionMs - offset).coerceAtLeast(0L)) } }
+
+    override fun level(percent: Int) { main.post { level = percent; loud() } }
+    override fun volume(step: Int) { main.post { volume = (volume + step).coerceIn(0, 100); loud() } }
+    private fun loud() { exo.volume = volume / 100f * (level / 100f) }
+
+    /** Brings the party's sound to this screen: the phone does it when it next asks. */
+    fun soundHere() {
+        askSound = true
+        level = 100
+        loud()
+    }
 
     override fun stop() {
         main.post {
@@ -146,6 +164,7 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
             positionMs = if (url.isEmpty()) 0L else (exo.currentPosition + offset).coerceAtLeast(0L),
             durationMs = exo.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
             speed = exo.playbackParameters.speed, url = url,
+            soundHere = (forState && askSound).also { if (it) askSound = false },
         )
     }
 

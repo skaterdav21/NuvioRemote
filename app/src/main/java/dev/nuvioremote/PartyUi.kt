@@ -162,6 +162,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
 
             if (party.active) {
                 party.media?.let { NowPlaying(remote, it, party) }
+                SoundCard(party)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (tv in party.tvs) TvStatusRow(tv, remove = if (party.tvs.size > 1) ({ Party.removeTv(tv.host) }) else null)
                 }
@@ -175,6 +176,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
             }
 
             Text("TVs in the party", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            GroupChips(if (party.active) party.playingOn else party.members) { Party.useGroup(it) }
             PartyTvPicker(remote, party)
             PartyCheckSection(party)
             if (!party.active) ThisDeviceRow()

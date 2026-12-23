@@ -21,5 +21,9 @@ interface TvControl {
     suspend fun seek(pkg: String, positionMs: Long): Boolean
     /** False when the player can't change speed (the party then fixes drift with a short pause or a jump). */
     suspend fun speed(pkg: String, rate: Float): Boolean
+    /** Its sound: 100 as it was, 0 silent, between: turned down to that much. False when it can't. */
+    suspend fun level(percent: Int): Boolean
+    /** One step louder or quieter. */
+    suspend fun volume(up: Boolean): Boolean
     fun close()
 }

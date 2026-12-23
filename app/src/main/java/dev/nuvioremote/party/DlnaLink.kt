@@ -30,6 +30,11 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     override val helperNote: String? get() = if (seekWorks) null else "this TV's player won't jump to a spot"
     val name: String get() = renderer?.name ?: host
     val isOwn: Boolean get() = renderer?.isOwn == true
+    /** "Sound here" was tapped on that iPad, tablet or PC; read once. */
+    @Volatile private var soundAsked = false
+    fun takeSoundAsked(): Boolean = soundAsked.also { soundAsked = false }
+    /** A smart TV's own volume before it was turned down. */
+    private var usual: Int? = null
     /** An iPad that was closed, put to sleep or left the party: not to be followed, and lined up again when it's back. */
     @Volatile var away = false
         private set
@@ -102,6 +107,7 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
             val state = Dlna.value(transport, "CurrentTransportState").orEmpty()
             val status = Dlna.value(transport, "CurrentTransportStatus").orEmpty()
             away = state == Dlna.OWN_AWAY || (isOwn && state == "NO_MEDIA_PRESENT")
+            if (Dlna.value(transport, "X_SoundHere") == "1") soundAsked = true
             val rate = if (isOwn) Dlna.value(transport, "CurrentSpeed")?.toFloatOrNull() ?: 1f else 1f
             val play = when {
                 status.equals("ERROR_OCCURRED", true) -> Play.Error
@@ -149,6 +155,38 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     override suspend fun speed(pkg: String, rate: Float): Boolean =
         if (isOwn) ok { action("X_SetSpeed", listOf("Speed" to rate.toString())) } else rate == 1f
 
+    override suspend fun level(percent: Int): Boolean {
+        if (runCatching { connect() }.isFailure) return false
+        if (isOwn) return ok { action("X_SetLevel", listOf("Level" to percent.toString())) }
+        if (percent == 0) return ok { rendering("SetMute", "DesiredMute" to "1") }
+        if (percent < 100) {
+            val v = usual ?: volumeNow() ?: return false
+            usual = v
+            return ok { rendering("SetVolume", "DesiredVolume" to (v * percent / 100).toString()); rendering("SetMute", "DesiredMute" to "0") }
+        }
+        val back = usual
+        usual = null
+        return ok {
+            if (back != null) rendering("SetVolume", "DesiredVolume" to back.toString())
+            rendering("SetMute", "DesiredMute" to "0")
+        }
+    }
+
+    override suspend fun volume(up: Boolean): Boolean {
+        if (runCatching { connect() }.isFailure) return false
+        if (isOwn) return ok { action("X_Volume", listOf("Step" to if (up) "5" else "-5")) }
+        val v = volumeNow() ?: return false
+        return ok { rendering("SetVolume", "DesiredVolume" to (v + if (up) 2 else -2).coerceIn(0, 100).toString()) }
+    }
+
+    private suspend fun volumeNow(): Int? =
+        runCatching { Dlna.value(rendering("GetVolume"), "CurrentVolume")?.toIntOrNull() }.getOrNull()
+
+    private suspend fun rendering(name: String, vararg args: Pair<String, String>): String {
+        val url = renderer?.rendering ?: throw IOException("This TV's volume can't be set from the phone")
+        return action(name, listOf("InstanceID" to "0", "Channel" to "Master") + args, service = Dlna.RENDERING, url = url)
+    }
+
     override fun close() {}
 
     private suspend fun ok(block: suspend () -> Unit): Boolean = try {
@@ -159,21 +197,21 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     }
 
     /** One AVTransport action; the answer's XML, or an IOException with the TV's error. */
-    private suspend fun action(name: String, args: List<Pair<String, String>>, timeoutMs: Int = 6_000): String {
+    private suspend fun action(name: String, args: List<Pair<String, String>>, timeoutMs: Int = 6_000, service: String = Dlna.AV_TRANSPORT, url: String? = null): String {
         connect()
         val r = renderer ?: throw IOException("Not connected")
         val all = if (args.none { it.first == "InstanceID" }) listOf("InstanceID" to "0") + args else args
-        val body = Dlna.envelope(name, all)
+        val body = Dlna.envelope(name, all, service)
         return lock.withLock {
             withContext(Dispatchers.IO) {
-                val c = URL(r.avTransport).openConnection() as HttpURLConnection
+                val c = URL(url ?: r.avTransport).openConnection() as HttpURLConnection
                 try {
                     c.requestMethod = "POST"
                     c.connectTimeout = 3_000
                     c.readTimeout = timeoutMs
                     c.doOutput = true
                     c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
-                    c.setRequestProperty("SOAPACTION", "\"${Dlna.AV_TRANSPORT}#$name\"")
+                    c.setRequestProperty("SOAPACTION", "\"$service#$name\"")
                     c.outputStream.use { it.write(body.toByteArray()) }
                     val code = c.responseCode
                     val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()

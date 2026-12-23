@@ -127,6 +127,7 @@ class PartyScreenActivity : ComponentActivity() {
     private fun Video() {
         LaunchedEffect(Unit) { bars(false) }
         BackHandler { player.leave() }
+        var controls by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             // Media3's own controls: play, time line, 10 back, 30 ahead, sound track, subtitles. Using them moves the TVs too.
             AndroidView(
@@ -138,12 +139,19 @@ class PartyScreenActivity : ComponentActivity() {
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                         controllerShowTimeoutMs = 4_000
                         controllerAutoShow = false
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
                         this.player = this@PartyScreenActivity.player.exo
                     }
                 },
                 onRelease = { it.player = null },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (controls && player.problem == null && !player.ended) {
+                Button(onClick = { player.soundHere() }, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(16.dp)) {
+                    Icon(if (player.level == 0) AppIcons.VolumeOff else AppIcons.VolumeUp, null, Modifier.size(20.dp))
+                    Text("  Sound here")
+                }
+            }
             val text = player.problem ?: if (player.ended) "The end. Waiting for the phone." else null
             if (text != null) {
                 Column(

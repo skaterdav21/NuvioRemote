@@ -272,6 +272,19 @@ class PartyLink(context: Context, override val host: String) : TvControl {
     /** Playback speed; false when the TV can't (no helper, or Android 9). */
     override suspend fun speed(pkg: String, rate: Float): Boolean = ask("speed $pkg $rate") == "ok"
 
+    @Volatile private var silent = false
+
+    /** A box is silent or not. Without the helper only the mute key is left, which flips: pressed only for a change. */
+    override suspend fun level(percent: Int): Boolean {
+        val off = percent < 50
+        val a = ask("mute ${if (off) 1 else 0}")
+        val done = a == "ok" || a == "unsure" || (a == null && (off == silent || key(KEY_MUTE)))
+        if (done) silent = off
+        return done
+    }
+
+    override suspend fun volume(up: Boolean): Boolean = key(if (up) KEY_LOUDER else KEY_QUIETER)
+
     private suspend fun key(code: Int): Boolean = try {
         shell("input keyevent $code", 8_000)
         true
@@ -313,6 +326,9 @@ class PartyLink(context: Context, override val host: String) : TvControl {
     private companion object {
         const val KEY_PLAY = 126      // KEYCODE_MEDIA_PLAY: plays, never toggles
         const val KEY_PAUSE = 127     // KEYCODE_MEDIA_PAUSE
+        const val KEY_LOUDER = 24
+        const val KEY_QUIETER = 25
+        const val KEY_MUTE = 164
 
         private val pushLocks = HashMap<String, Mutex>()
         fun pushLock(host: String): Mutex = synchronized(pushLocks) { pushLocks.getOrPut(host.trim()) { Mutex() } }

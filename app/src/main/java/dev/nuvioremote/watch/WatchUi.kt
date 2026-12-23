@@ -173,6 +173,7 @@ fun SendToSheet(
                     }
                 }
             }
+            if (several) dev.nuvioremote.GroupChips(rows.filter { key(it) in ticked }) { g -> tick(g.members.map { key(it) }.toSet()) }
             for (m in rows) {
                 Surface(
                     onClick = {

@@ -33,6 +33,7 @@ import java.net.URLEncoder
  *     seek <pkg> <ms>  ok
  *     speed <pkg> <x>  ok (or: unsupported, before Android 10)
  *     list             list <pkg>,<pkg>,…
+ *     mute <1|0>       ok, or "unsure" when the TV or receiver does the volume (then it was passed on over HDMI-CEC)
  *     ping             pong <elapsedRealtime>
  *     app <pkg>        app <b|i|-> <system 0|1> <label> <version> <png, base64 or ->   (the app manager: its name, and
  *                      its TV banner, else its icon, drawn here from its APK)
@@ -85,6 +86,7 @@ object TvAgent {
         when (w.getOrNull(0)) {
             "ping" -> return "pong ${SystemClock.elapsedRealtime()}"
             "list" -> return "list " + sessions().joinToString(",") { packageOf(it) }
+            "mute" -> return mute(w[1] == "1")
             "app" -> return app(w.getOrNull(1) ?: return "err no package")
             null -> return "err empty"
         }
@@ -159,6 +161,38 @@ object TvAgent {
         } ?: return 0L
         val live = s.state == PlaybackState.STATE_PLAYING || s.state == PlaybackState.STATE_BUFFERING
         return (if (live) 1L shl 60 else 0L) + s.lastPositionUpdateTime.coerceAtLeast(0L)
+    }
+
+    // MARK: Sound
+
+    private const val MUSIC = 3
+    private const val ADJUST_MUTE = -100
+    private const val ADJUST_UNMUTE = 100
+
+    /** Silences the TV's media sound, or brings it back: a state, not a toggle, so asking twice does no harm. */
+    private fun mute(on: Boolean): String {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "audio") as IBinder?
+            ?: return "err no audio service"
+        val audio = Class.forName("android.media.IAudioService\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
+        val isMute = audio.javaClass.methods.firstOrNull { it.name == "isStreamMute" && it.parameterTypes.size == 1 }
+        fun muted() = isMute?.invoke(audio, MUSIC) as? Boolean
+        if (muted() == on) return "ok"
+        val m = audio.javaClass.methods.filter { it.name == "adjustStreamVolume" }.minByOrNull { it.parameterTypes.size } ?: return "unsupported"
+        var n = 0
+        val numbers = listOf(MUSIC, if (on) ADJUST_MUTE else ADJUST_UNMUTE, 0)
+        val args = m.parameterTypes.map<Class<*>, Any?> { t ->
+            when (t) {
+                Int::class.javaPrimitiveType -> numbers.getOrElse(n++) { 0 }
+                String::class.java -> CALLER
+                else -> null
+            }
+        }.toTypedArray()
+        try {
+            m.invoke(audio, *args)
+        } catch (e: InvocationTargetException) {
+            throw e.targetException
+        }
+        return if (muted() == on) "ok" else "unsure"
     }
 
     // MARK: Apps

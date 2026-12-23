@@ -120,7 +120,7 @@ class RemoteService : Service() {
             Party.view
                 .map { v -> v.takeIf { it.active } }
                 .distinctUntilChangedBy { v ->
-                    v?.let { listOf(it.media, it.summary, it.paused, it.upNext, it.nextOffer, it.nextQueued, it.castingTo, it.durationMs > 0, it.positionMs / 15_000) }
+                    v?.let { listOf(it.media, it.summary, it.paused, it.upNext, it.nextOffer, it.nextQueued, it.castingTo, it.soundIn, it.tvs.size, it.durationMs > 0, it.positionMs / 15_000) }
                 }
                 .collect { v -> onParty(v) }
         }
@@ -247,6 +247,7 @@ class RemoteService : Service() {
         when (action) {
             A_BACK -> if (p != null) Party.seekBy(-SEEK_STEP_MS) else key(TvKeys.REWIND)
             A_AHEAD -> if (p != null) Party.seekBy(AHEAD_MS) else key(TvKeys.FAST_FORWARD)
+            A_SOUND -> Party.nextSound()
             A_NEXT -> Party.playNextNow()
             A_QUEUE -> Party.queueNext(true)
             A_UNQUEUE -> Party.cancelUpNext()
@@ -267,6 +268,7 @@ class RemoteService : Service() {
             p.nextQueued -> list += Triple(A_UNQUEUE, "Unqueue next", R.drawable.ic_n_queue)
             p.canQueueNext -> list += Triple(A_QUEUE, "Queue next", R.drawable.ic_n_queue)
         }
+        if (p != null && p.tvs.size > 1) list += Triple(A_SOUND, p.soundIn?.let { "Sound: $it" } ?: "Sound: all", R.drawable.ic_n_vol_up)
         list += Triple(A_TVS, "TVs", R.drawable.ic_n_tv)
         return list
     }
@@ -315,6 +317,11 @@ class RemoteService : Service() {
         if (toTv) {
             session.setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
                 override fun onAdjustVolume(direction: Int) {
+                    // In a party the keys go to the rooms where the sound is.
+                    if (party != null && (direction == 1 || direction == -1)) {
+                        Party.volume(direction == 1)
+                        return
+                    }
                     when (direction) {
                         1 -> TvKeys.press(this@RemoteService, host, TvKeys.VOLUME_UP)
                         -1 -> TvKeys.press(this@RemoteService, host, TvKeys.VOLUME_DOWN)
@@ -546,6 +553,7 @@ class RemoteService : Service() {
         private const val A_UNQUEUE = "unqueue"
         private const val A_TVS = "tvs"
         private const val A_REMOTE = "remote"
+        private const val A_SOUND = "sound"
         private const val AHEAD_MS = 30_000L
         const val SEEK_STEP_MS = 10_000L
         private const val EXTRA_KEY = "key"

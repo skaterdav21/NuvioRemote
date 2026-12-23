@@ -40,6 +40,8 @@ object Dlna {
         val location: String,
         val avTransport: String,     // absolute control URL
         val udn: String,
+        /** Where its volume is set (RenderingControl), when it can be. */
+        val rendering: String? = null,
     ) {
         val isLg: Boolean get() = manufacturer.contains("LG", ignoreCase = true)
         /** An iPad, or an Android phone or tablet, with Nuvio Remote open as a party screen, playing the party in the app's own player. */
@@ -91,6 +93,8 @@ object Dlna {
             location = location,
             avTransport = resolve(base, control),
             udn = tag(xml, "UDN").orEmpty(),
+            rendering = services.firstOrNull { tag(it, "serviceType")?.startsWith("urn:schemas-upnp-org:service:RenderingControl:") == true }
+                ?.let { tag(it, "controlURL") }?.let { resolve(base, it) },
         )
     }
 

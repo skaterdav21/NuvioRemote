@@ -108,6 +108,7 @@ private fun QuickPanel(close: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 NowPlayingCard(party, context)
+                SoundCard(party)
                 UpNext(party)
                 if (party.fromCast && party.canQueueNext) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -148,6 +149,7 @@ private fun QuickPanel(close: () -> Unit) {
                     },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (dev.nuvioremote.party.Groups.all.isNotEmpty()) GroupChips(if (party.active) party.playingOn else party.members) { Party.useGroup(it) }
                 for (m in rows) {
                     val playing = m.host in playingOn
                     val mine = if (m.kind == Party.Kind.Tv) yourSmart == m.host else yourSmart == null && yourBox == m.host

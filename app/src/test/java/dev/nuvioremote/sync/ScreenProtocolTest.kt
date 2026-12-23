@@ -18,6 +18,8 @@ class ScreenProtocolTest {
         override fun stop() { calls += "stop" }
         override fun seek(positionMs: Long) { calls += "seek $positionMs" }
         override fun speed(rate: Float) { calls += "speed $rate" }
+        override fun level(percent: Int) { calls += "level $percent" }
+        override fun volume(step: Int) { calls += "volume $step" }
         override fun state(forState: Boolean) = state
     })
 
