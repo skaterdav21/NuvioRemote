@@ -316,10 +316,10 @@ fun PosterCard(item: Meta.Item, onClick: () -> Unit, modifier: Modifier = Modifi
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        Text(
+        FitText(
             listOfNotNull(if (item.series) "Show" else "Movie", item.year).joinToString(" · "),
-            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            MaterialTheme.typography.labelMedium, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

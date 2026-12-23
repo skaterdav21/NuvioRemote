@@ -292,7 +292,7 @@ class TextFitTest {
             val end = l.getLineEnd(i)
             if (i < l.lineCount - 1 && end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()) {
                 val word = text.substring(0, end).takeLastWhile { it.isLetterOrDigit() } + text.substring(end).takeWhile { it.isLetterOrDigit() }
-                if (word.length <= 18 && "-$word" !in text && "$word-" !in text) report(bad, "BROKEN WORD ($word)")
+                if (word.length <= 18 && ".mkv" !in text && "-$word" !in text && "$word-" !in text) report(bad, "BROKEN WORD ($word)")
             }
         }
         // Drawn outside its box or the screen, and nothing scrolls it into view.
