@@ -87,6 +87,8 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
                 hideAfter(20_000)
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) onDim(false) }
+
             override fun onPlaybackStateChanged(state: Int) {
                 ended = state == Player.STATE_ENDED
                 if (ended) hideAfter(90_000)        // the phone may be about to start the next episode
