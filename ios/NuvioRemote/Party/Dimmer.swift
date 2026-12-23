@@ -7,7 +7,7 @@ final class Dimmer: NSObject, ObservableObject, UIGestureRecognizerDelegate {
     static let shared = Dimmer()
 
     /// Dims after this many seconds without a touch; 0: never.
-    @Published var after: Int = UserDefaults.standard.object(forKey: "dim.after") as? Int ?? 60 {
+    @Published var after: Int = UserDefaults.standard.object(forKey: "dim.after") == nil ? 60 : UserDefaults.standard.integer(forKey: "dim.after") {
         didSet { UserDefaults.standard.set(after, forKey: "dim.after"); rest() }
     }
     /// All black with a faint clock, instead of a dark version of the page.
