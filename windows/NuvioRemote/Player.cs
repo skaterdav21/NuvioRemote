@@ -13,7 +13,7 @@ namespace NuvioRemote;
 public enum Phase { Idle, Opening, Ready, Ended, Failed }
 
 /// <summary>What the party's phone asks about once a second.</summary>
-public sealed record Snapshot(string State, bool Failed, long PositionMs, long DurationMs, double Speed, string Url);
+public sealed record Snapshot(string State, bool Failed, long PositionMs, long DurationMs, double Speed, string Url, bool SoundHere);
 
 /// <summary>
 /// The PC's own video player: mpv, drawing in a child window, with its own controls (time line, sound, subtitles).
@@ -39,7 +39,8 @@ public sealed class Player
     private bool paused, stalled, seeking, away;
     private double length, last;
     private double? pendingSeek;
-    private int retries, offset;
+    private int retries, offset, volume = 100, part = 100;
+    private bool askSound;
 
     public Player(IntPtr window, int offsetMs)
     {
@@ -72,7 +73,9 @@ public sealed class Player
         Title = title;
         headers = with;
         retries = 0;
+        part = 100;         // a new video has sound until the phone says otherwise
         Load(0);
+        Loud();
         Opened?.Invoke();
     });
 
@@ -80,7 +83,25 @@ public sealed class Player
     public void Pause() => Do(() => Set("pause", "yes"));
     public void Toggle() => Do(() => Set("pause", paused ? "no" : "yes"));
     public void Speed(double rate) => Do(() => Set("speed", N(Math.Clamp(rate, 0.5, 2))));
-    public void Volume(int percent) => Do(() => Set("volume", Math.Clamp(percent, 0, 100).ToString(CultureInfo.InvariantCulture)));
+    public void Volume(int percent) => Do(() => { volume = Math.Clamp(percent, 0, 100); Loud(); });
+    public void VolumeStep(int step) => Do(() => { volume = Math.Clamp(volume + step, 0, 100); Loud(); });
+    /// <summary>This PC's part of the party's sound, set by the phone as it moves between rooms, on top of the volume.</summary>
+    public void Level(int percent) => Do(() => { part = Math.Clamp(percent, 0, 100); Loud(); });
+
+    /// <summary>Brings the party's sound to this PC: the phone does it when it next asks.</summary>
+    public void SoundHere() => Do(() =>
+    {
+        askSound = true;
+        part = 100;
+        Loud();
+        if (mpv != IntPtr.Zero) Mpv.Command(mpv, "show-text", "Sound here", "1500");
+    });
+
+    private void Loud()
+    {
+        Set("volume", (volume * part / 100).ToString(CultureInfo.InvariantCulture));
+        Set("mute", part == 0 ? "yes" : "no");
+    }
     /// <summary>To a spot on the party's clock (this PC's own offset is added here).</summary>
     public void SeekParty(long ms) => Do(() => Jump(Math.Max(0, ms - offset) / 1000.0));
     public void Skip(double seconds) => Do(() => Jump(Math.Max(0, Now() + seconds)));
@@ -105,7 +126,8 @@ public sealed class Player
         Changed?.Invoke();
     }
 
-    public Snapshot Read()
+    /// <param name="forState">Asked for the state, which uses up "sound here".</param>
+    public Snapshot Read(bool forState)
     {
         var t = new TaskCompletionSource<Snapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         Do(() =>
@@ -119,7 +141,8 @@ public sealed class Player
             };
             var at = (long)(Now() * 1000) + (Phase == Phase.Ready ? offset : 0);
             var speed = mpv == IntPtr.Zero ? 1 : Mpv.Get(mpv, "speed") ?? 1;
-            t.SetResult(new Snapshot(s, Phase == Phase.Failed, Math.Max(0, at), (long)(length * 1000), speed, url));
+            t.SetResult(new Snapshot(s, Phase == Phase.Failed, Math.Max(0, at), (long)(length * 1000), speed, url, forState && askSound));
+            if (forState) askSound = false;
         });
         return t.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
     }
@@ -130,7 +153,7 @@ public sealed class Player
     private const string Keys =
         "ESC script-message leave\nq script-message leave\nQ script-message leave\nCTRL+c script-message leave\nCLOSE_WIN script-message leave\n" +
         "POWER script-message leave\nSTOP script-message leave\nf script-message fullscreen\nMBTN_LEFT_DBL script-message fullscreen\n" +
-        "MBTN_LEFT cycle pause\nMBTN_RIGHT ignore\nLEFT seek -10 exact\nRIGHT seek 30 exact\n" +
+        "MBTN_LEFT cycle pause\nMBTN_RIGHT script-message sound\ns script-message sound\nLEFT seek -10 exact\nRIGHT seek 30 exact\n" +
         "[ ignore\n] ignore\n{ ignore\n} ignore\nBS ignore\nl ignore\nL ignore\n< ignore\n> ignore\nENTER ignore\nMBTN_BACK ignore\nMBTN_FORWARD ignore\nPREV ignore\nNEXT ignore\n";
 
     private bool Start()
@@ -211,6 +234,7 @@ public sealed class Player
                     var m = Marshal.PtrToStructure<Mpv.ClientMessage>(e.Data);
                     var what = m.Count > 0 ? Mpv.Text(Marshal.ReadIntPtr(m.Args)) : "";
                     if (what == "leave") LeaveAsked?.Invoke();
+                    if (what == "sound") SoundHere();
                     if (what == "fullscreen") ToggleFullScreen?.Invoke();
                     break;
                 case Mpv.EvLog:

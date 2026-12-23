@@ -52,17 +52,26 @@ public sealed class Protocol
                 if (!double.TryParse(Tag(body, "Speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out var rate)) return Fault(717, "Play speed not supported");
                 player.Speed(rate);
                 break;
+            case "X_SetLevel":
+                if (!int.TryParse(Tag(body, "Level"), out var level)) return Fault(402, "Invalid Args");
+                player.Level(level);
+                break;
+            case "X_Volume":
+                if (!int.TryParse(Tag(body, "Step"), out var step)) return Fault(402, "Invalid Args");
+                player.VolumeStep(Math.Clamp(step, -100, 100));
+                break;
             case "SetVolume":
                 if (int.TryParse(Tag(body, "DesiredVolume"), out var v)) player.Volume(v);
                 break;
             case "GetTransportInfo":
-                var s = player.Read();
+                var s = player.Read(true);
                 values.Add(("CurrentTransportState", s.State));
                 values.Add(("CurrentTransportStatus", s.Failed ? "ERROR_OCCURRED" : "OK"));
                 values.Add(("CurrentSpeed", s.Speed == 1 ? "1" : s.Speed.ToString("0.000", CultureInfo.InvariantCulture)));
+                values.Add(("X_SoundHere", s.SoundHere ? "1" : "0"));
                 break;
             case "GetPositionInfo":
-                var p = player.Read();
+                var p = player.Read(false);
                 values.AddRange(new[]
                 {
                     ("Track", "1"), ("TrackDuration", Time(p.DurationMs)), ("TrackMetaData", ""), ("TrackURI", p.Url),

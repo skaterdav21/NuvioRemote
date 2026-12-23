@@ -40,7 +40,7 @@
           <StackPanel>
             <DockPanel Margin="0,12"><TextBox x:Name="NameBox" DockPanel.Dock="Right" Width="240" MaxLength="40" Background="#24242D" Foreground="White" CaretBrush="White" BorderThickness="0" Padding="10,7" LostFocus="OnName" KeyDown="OnNameKey"/>
               <TextBlock Text="Name in the phone's list" VerticalAlignment="Center"/></DockPanel>
-            <CheckBox x:Name="FullBox" Content="Open videos full screen" Margin="0,12" Click="OnOption"/>
+            <CheckBox x:Name="FullBox" Content="Open videos full screen (right-click or S: sound here)" Margin="0,12" Click="OnOption"/>
             <CheckBox x:Name="BackgroundBox" Content="Start with Windows and wait in the tray" Margin="0,12" Click="OnOption"/>
             <DockPanel Margin="0,12">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Content="−" Padding="14,4" AutomationProperties.Name="Earlier" Click="OnEarlier"/><Button Content="+" Padding="14,4" Margin="8,0,0,0" AutomationProperties.Name="Later" Click="OnLater"/></StackPanel>

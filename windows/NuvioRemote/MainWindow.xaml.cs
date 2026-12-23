@@ -157,6 +157,7 @@ public partial class MainWindow : Window
             case Key.Left: player.Skip(-10); break;
             case Key.Right: player.Skip(30); break;
             case Key.F: Full(!full); break;
+            case Key.S: player.SoundHere(); break;
             case Key.Escape: if (full) Full(false); else player.Leave(); break;
             default: return;
         }
