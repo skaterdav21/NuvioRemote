@@ -53,6 +53,17 @@ jobs:
       - name: Package the .ipa and the SideStore / AltStore source
         working-directory: ios
         run: |
+          # The player's libraries are linked into the app itself; Xcode still packs an empty placeholder of each, marked as
+          # needing iOS 100. The app doesn't load them (checked here), and without them there's less to sign.
+          for app in build/Build/Products/Release-iphoneos/Nuvio{Remote,Party}.app; do
+            exe="$app/$(basename "$app" .app)"
+            for f in "$app"/Frameworks/*.framework; do
+              [ -d "$f" ] || continue
+              if otool -L "$exe" | grep -q "/$(basename "$f")/"; then echo "loaded: $(basename "$f")"; else rm -r "$f"; fi
+            done
+            ls "$app/Frameworks" 2>/dev/null || true
+            otool -L "$exe" | grep -v "/usr/lib\|/System/" | tail -n +2
+          done
           mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/NuvioRemote.app out/Payload/
           (cd out && zip -qry ../NuvioRemote-iPad.ipa Payload)

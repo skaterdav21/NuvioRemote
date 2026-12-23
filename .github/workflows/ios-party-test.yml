@@ -3,7 +3,7 @@ name: Test iPad watch party
 # Runs the app in the iPad simulator and drives it with the messages the phone sends, on a real MKV.
 on:
   push:
-    branches: [ipad, ipad-party]
+    branches: [ipad-party]       # what goes to ipad was tested here
     paths:
       - "ios/**"
       - ".github/workflows/ios-party-test.yml"
