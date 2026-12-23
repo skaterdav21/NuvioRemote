@@ -34,6 +34,8 @@ final class ScreenPlayer: ObservableObject {
 
     // For the screen (main thread).
     @Published private(set) var showing = false
+    /// A video is running here (not paused, not over): no dimming.
+    var watching: Bool { showing && !paused && (phase == .ready || phase == .opening) }
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var title = ""
     @Published private(set) var paused = false
@@ -121,7 +123,8 @@ final class ScreenPlayer: ObservableObject {
             }
             self.showing = true
             self.problem = nil
-            UIApplication.shared.isIdleTimerDisabled = true
+            Dimmer.shared.stayAwake()
+            Dimmer.shared.wake()
         }
         q.async {
             guard self.start() else {
@@ -195,6 +198,7 @@ final class ScreenPlayer: ObservableObject {
             self.state = .idle
             self.publish()
             self.hideSoon(after: 2.5)
+            DispatchQueue.main.async { Dimmer.shared.rest(soon: true) }
         }
     }
 
@@ -452,7 +456,7 @@ final class ScreenPlayer: ObservableObject {
             guard self.url == was, self.state != .ready, self.state != .opening else { return }
             DispatchQueue.main.async {
                 self.showing = false
-                UIApplication.shared.isIdleTimerDisabled = PartyScreen.shared.waiting
+                Dimmer.shared.stayAwake()
             }
         }
     }

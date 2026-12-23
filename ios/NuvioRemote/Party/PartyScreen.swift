@@ -22,7 +22,7 @@ final class PartyScreen: ObservableObject {
     @Published private(set) var lastHeard: Date?
     /// The Watch Party page is open: keep the iPad awake for the phone.
     var waiting = false {
-        didSet { UIApplication.shared.isIdleTimerDisabled = waiting || ScreenPlayer.shared.showing }
+        didSet { Dimmer.shared.stayAwake() }
     }
 
     @Published var enabled: Bool = UserDefaults.standard.object(forKey: "party.enabled") as? Bool ?? true {
@@ -237,6 +237,10 @@ final class PartyScreen: ObservableObject {
             guard let s = Double(Self.tag(body, "Speed") ?? "") else { return Out(error: (717, "Play speed not supported")) }
             player.speed(s)
             return Out()
+        case "X_Dim":
+            let on = Self.tag(body, "On") == "1"
+            DispatchQueue.main.async { on ? Dimmer.shared.dimNow() : Dimmer.shared.wake() }
+            return Out()
         case "X_SetLevel":
             guard let l = Int(Self.tag(body, "Level") ?? "") else { return Out(error: (402, "Invalid Args")) }
             player.level(l)
@@ -249,7 +253,8 @@ final class PartyScreen: ObservableObject {
             let s = player.snapshot()
             return Out(values: [("CurrentTransportState", s.state), ("CurrentTransportStatus", s.failed ? "ERROR_OCCURRED" : "OK"),
                                 ("CurrentSpeed", s.speed == 1 ? "1" : String(format: "%.3f", s.speed)),
-                                ("X_SoundHere", s.soundHere ? "1" : "0")])
+                                ("X_SoundHere", s.soundHere ? "1" : "0"),
+                                ("X_Dimmed", DispatchQueue.main.sync { Dimmer.shared.dimmed } ? "1" : "0")])
         case "GetPositionInfo":
             let s = player.snapshotPosition()
             return Out(values: [("Track", "1"), ("TrackDuration", Self.formatTime(s.durationMs)), ("TrackMetaData", ""), ("TrackURI", s.url),

@@ -209,6 +209,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            SwiftUI.Section("Screen") { DimRows() }
             SwiftUI.Section {
                 LabeledContent("Installed", value: "\(Updater.installedVersion) (build \(Updater.installedBuild))")
                 Toggle("Check for updates automatically", isOn: Binding(get: { updater.auto }, set: { updater.auto = $0 }))

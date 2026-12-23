@@ -43,6 +43,12 @@ struct PartyView: View {
                 .font(Look.text(15))
                 .background(RoundedRectangle(cornerRadius: 14).fill(Look.surface))
                 .frame(maxWidth: 620)
+
+                VStack(spacing: 14) { DimRows() }
+                    .font(Look.text(15))
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Look.surface))
+                    .frame(maxWidth: 620)
             }
             .padding(24)
         }

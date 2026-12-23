@@ -53,8 +53,10 @@ struct RootView: View {
         ZStack {
             browser
             if player.showing { PlayerView().transition(.opacity) }
+            DimCover()
         }
         .animation(.easeInOut(duration: 0.25), value: player.showing)
+        .onAppear { _ = Dimmer.shared }
     }
 
     private var browser: some View {
