@@ -91,7 +91,7 @@ class WatchSaveTest {
         assertEquals("tt0903747_s1e1", first.getString("progress_key"))
         assertEquals("tt0903747:1:1", first.getString("video_id"))
         assertEquals("series", first.getString("content_type"))
-        assertEquals(3_600_000, first.getLong("duration"))
+        assertTrue("a player may round it", kotlin.math.abs(first.getLong("duration") - 3_600_000) < 1_000)
         assertTrue(first.getLong("position") in 600_000..700_000)
         assertEquals("the profile it was started in", 2, calls[0].getInt("p_profile_id"))
 
