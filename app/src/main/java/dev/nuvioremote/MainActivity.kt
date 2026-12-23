@@ -134,6 +134,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -256,6 +257,10 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         // A cast that went on to the next episode by itself put it in Continue watching: show that.
         scope.launch {
             Party.view.map { it.media }.distinctUntilChanged().collect { if (it != null) local = history.load() }
+        }
+        // A party or cast saved a finished episode, or where it stopped: Continue watching shows it.
+        scope.launch {
+            dev.nuvioremote.account.WatchSaver.saved.drop(1).collect { account.refresh(force = true) }
         }
     }
 
@@ -1875,7 +1880,7 @@ private fun EpisodeRow(ep: Meta.Episode, tag: String?, enabled: Boolean, onClick
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TvSheet(remote: Remote) {
+internal fun TvSheet(remote: Remote) {
     val appContext = LocalContext.current
     LaunchedEffect(Unit) {
         Party.init(appContext)

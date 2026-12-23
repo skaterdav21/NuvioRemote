@@ -1,0 +1,285 @@
+package dev.nuvioremote
+
+import android.app.Instrumentation
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.nuvioremote.account.NuvioAccount
+import dev.nuvioremote.addons.Addon
+import dev.nuvioremote.addons.AddonStore
+import dev.nuvioremote.addons.Source
+import dev.nuvioremote.party.Party
+import dev.nuvioremote.party.Watching
+import dev.nuvioremote.sync.Showing
+import dev.nuvioremote.watch.SendToSheet
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * Opens every screen at several phone widths and text sizes, with long names, and measures each text as Android laid
+ * it out. Fails when one is cut off, broken in the middle of a word, squeezed to nothing, or runs out of its box.
+ * Texts shortened with "…" are listed too (SHORT): fine for a file name, not for a button.
+ */
+@RunWith(AndroidJUnit4::class)
+class TextFitTest {
+    private val inst: Instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = inst.targetContext
+    private val out = File(context.getExternalFilesDir(null), "fit").apply { deleteRecursively(); mkdirs() }
+    private val bad = linkedMapOf<String, MutableSet<String>>()
+    private val short = linkedMapOf<String, MutableSet<String>>()
+
+    private data class Phone(val label: String, val width: Int, val font: Float)
+    private val phones = listOf(
+        Phone("384dp-x1.0", 384, 1f), Phone("384dp-x1.3", 384, 1.3f), Phone("360dp-x1.15", 360, 1.15f),
+        Phone("320dp-x1.0", 320, 1f), Phone("384dp-x1.6", 384, 1.6f), Phone("820dp-x1.0", 820, 1f),
+    )
+
+    // MARK: What the screens show
+
+    private val show = Meta.Item("tt0903747", "The Extraordinarily Long Adventures of Somebody", true, year = "2008–2013", rating = "9.5", genres = listOf("Crime", "Drama", "Science Fiction", "Thriller"))
+    private val source = Source(
+        "Torrentio Real-Debrid", "Torrentio\n4k DV | HDR", "Show.Name.S01E05.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv\n👤 120 💾 14.2 GB ⚙️ ThePirateBay",
+        "https://example.com/a.mkv", headers = mapOf("A" to "b"), filename = "Show.Name.S01E05.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv",
+        sizeBytes = 15_200_000_000, quality = "2160p", tags = listOf("Dolby Vision", "HDR10+", "Atmos", "HEVC"),
+    )
+    private val members = listOf(
+        Party.Member("192.168.100.150", "Living room SHIELD Android TV"),
+        Party.Member("192.168.100.151", "[LG] webOS TV OLED65C1PUB", Party.Kind.Tv, "http://192.168.100.151:1/x.xml"),
+        Party.Member("192.168.100.152", "Bedroom Chromecast with Google TV"),
+    )
+    private val media = Party.Media(show, 1, 5, "The One Where the Episode Title Is Long", source)
+    private fun tv(m: Party.Member, status: String, detail: String?, tone: Party.Tone, sound: Boolean = true) =
+        Party.TvView(m.host, m.name, status, detail, tone, 0, "Just Player", sound = sound)
+    private val playing = Party.View(
+        members = members, playingOn = members, armed = true, phase = Party.Phase.Playing, media = media, paused = true,
+        positionMs = 3_725_000, durationMs = 7_325_000, soundIn = "Bedroom Chromecast with Google TV", binge = true,
+        tvs = listOf(
+            tv(members[0], "In sync", null, Party.Tone.Good), tv(members[1], "Loading, the others wait", null, Party.Tone.Busy, false),
+            tv(members[2], "Waiting for the TV", "First time? Accept “Allow USB debugging?” on it", Party.Tone.Bad),
+        ),
+    )
+    private val offering = playing.copy(nextOffer = "S1 E6 · The One After It With a Long Name", nextQueued = true, nextMode = Party.NextMode.Auto)
+    private val counting = playing.copy(upNext = "Next: S1 E6 · The One After It With a Long Name in 10 s", castingTo = members[0].name, fromCast = true, castTarget = members[0], tvs = playing.tvs.take(1))
+    private val starting = playing.copy(phase = Party.Phase.Starting, canStartNow = true, message = "That source didn't play: trying 1080p · Show.Name.S01E05.1080p.WEB-DL.mkv")
+    private val idle = Party.View(members = members, armed = true)
+
+    private val server = FakeServer { path, _ ->
+        when {
+            path.contains("/stream/") -> 200 to JSONObject().put("streams", JSONArray(listOf("2160p", "1080p", "720p", "480p").map { q ->
+                JSONObject().put("name", "Torrentio RD+\n$q DV | HDR10+").put("title", "Show.Name.S01E05.$q.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv\n👤 120 💾 14.2 GB ⚙️ ThePirateBay")
+                    .put("url", "https://example.com/$q.mkv")
+                    .put("behaviorHints", JSONObject().put("filename", "Show.Name.S01E05.$q.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv").put("proxyHeaders", JSONObject().put("request", JSONObject().put("Referer", "https://x"))))
+            } + JSONObject().put("name", "Torrentio 1080p").put("title", "Some torrent 1080p").put("infoHash", "a".repeat(40)))).toString()
+            path.endsWith("sync_pull_profiles") -> 200 to """[{"profile_index":1,"name":"Dave and the whole family"},{"profile_index":2,"name":"Kids"},{"profile_index":3,"name":"Guests staying over","pin_enabled":true}]"""
+            else -> 200 to "[]"
+        }
+    }
+
+    // MARK: Running
+
+    private fun shell(cmd: String) =
+        ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(cmd)).use { it.readBytes().decodeToString() }
+
+    private fun prefs(name: String) = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+
+    @Before
+    fun setUp() {
+        shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
+        prefs("remote").putString("host", "10.0.2.99").putString("tvName", "Living room SHIELD Android TV")
+            .putBoolean("followActive", false).putBoolean("askedNotify", true).commit()
+        NuvioAccount.server = server.url
+        AddonStore(context).apply {
+            add(Addon("${server.url}/manifest.json", "Torrentio Real-Debrid with a long name"))
+            add(Addon("${server.url}/b/manifest.json", "Comet"))
+        }
+        val h = History(context)
+        h.add(History.Entry(Meta.Item("tt0133093", "The Matrix", false, year = "1999"), positionMs = 3_000_000, durationMs = 8_160_000))
+        h.add(History.Entry(show, 1, 5, "The One Where the Episode Title Is Long", 1, 6, "The One After It With a Long Name"))
+        h.add(History.Entry(show.copy(id = "tt0944947"), 10, 12, "The One Where the Episode Title Is Long", positionMs = 1_000_000, durationMs = 9_000_000))
+        inst.runOnMainSync { Party.init(context) }
+    }
+
+    @After
+    fun tidy() {
+        server.close()
+        for (n in listOf("remote", "addons", "history", "account", "account_row")) prefs(n).clear().commit()
+        shell("wm size reset"); shell("wm density reset"); shell("settings put system font_scale 1.0")
+        NuvioAccount.server = "https://api.nuvio.tv"
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun partyShows(v: Party.View) =
+        (Party::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(Party) as MutableStateFlow<Party.View>).let { it.value = v }
+
+    private fun host(content: @Composable (Remote) -> Unit): () -> Unit = {
+        TestHostActivity.content = {
+            val scope = rememberCoroutineScope()
+            content(remember { Remote(context, scope) })
+        }
+        start(Intent(context, TestHostActivity::class.java))
+    }
+
+    private fun start(i: Intent) = context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    private fun section(name: String): () -> Unit = { start(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_SECTION, name)) }
+    private fun title(id: String, name: String): () -> Unit = {
+        start(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "https://www.imdb.com/title/$id/").putExtra(Intent.EXTRA_SUBJECT, name))
+    }
+    private val quick: () -> Unit = { start(Intent(context, QuickActivity::class.java)) }
+
+    private fun screens(): List<Pair<String, () -> Unit>> = listOf(
+        "home" to { start(Intent(context, MainActivity::class.java)) },
+        "home-in-a-party" to { partyShows(playing); start(Intent(context, MainActivity::class.java)) },
+        "show-page" to { partyShows(Party.View()); title("tt0903747", "Breaking Bad (TV Series 2008–2013) - IMDb")() },
+        "movie-page" to title("tt0133093", "The Matrix (1999) - IMDb"),
+        "show-page-in-party-mode" to { partyShows(idle); title("tt0944947", "Game of Thrones (TV Series 2011–2019) - IMDb")() },
+        "live" to { partyShows(Party.View()); section("live")() },
+        "youtube" to section("tube"), "apps" to section("apps"), "home-setup" to section("home"),
+        "sports" to section("sports"), "tv-settings" to section("settings"), "torbox" to section("cloud"),
+        "party-idle" to host { PartySheet(it, idle) },
+        "party-playing" to host { PartySheet(it, playing) },
+        "party-next-offered" to host { PartySheet(it, offering) },
+        "party-casting" to host { PartySheet(it, counting) },
+        "party-starting" to host { PartySheet(it, starting) },
+        "sources" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, manual = true), idle) },
+        "sources-cast" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = members[0], manual = true), idle) },
+        "cast-to" to host { CastSheet(it, PartyPick(show, 1, 5, null)) },
+        "send-to" to host { SendToSheet(it, show.name, "A subtitle that says what happens on the other TVs", "A note.", {}, onGroup = { _, _ -> }, stepNote = "On: every screen plays the same second.") {} },
+        "addons" to host { AddonsSheet(it) },
+        "tv-picker" to host { TvSheet(it) },
+        "remote" to host { RemoteSheet(it, Party.View()) },
+        "remote-in-a-party" to host { RemoteSheet(it, playing) },
+        "playing-now" to host {
+            PlayingNowCard(it, Watching.OnTv("10.0.2.99", members[0].name, Showing(show.name, 1, 5, "The One Where the Episode Title Is Long"), show, false, 1_000_000, 3_000_000, 0), Party.View(), null)
+        },
+        "signed-out" to host { AccountSheet(it.account) {} },
+        "signed-in" to host { r ->
+            androidx.compose.runtime.LaunchedEffect(Unit) { r.account.signIn("a.really.long.address.for.testing@example-mail.com", "x") }
+            AccountSheet(r.account) {}
+        },
+        "quick-panel-party" to { partyShows(offering); quick() },
+        "quick-panel-casting" to { partyShows(counting); quick() },
+        "quick-panel" to { partyShows(Party.View()); quick() },
+    )
+
+    @Test
+    fun everyTextFits() {
+        val seen = StringBuilder()
+        for (phone in phones) {
+            val px = if (phone.width > 500) 1600 to 2560 else 1080 to 2340
+            shell("wm size ${px.first}x${px.second}")
+            shell("wm density ${px.first * 160 / phone.width}")
+            shell("settings put system font_scale ${phone.font}")
+            Thread.sleep(2_500)
+            for ((name, open) in screens()) {
+                open()
+                Thread.sleep(if (name.startsWith("sources") || name.endsWith("page") || name in setOf("home", "youtube", "sports")) 5_000 else 2_500)
+                val before = bad.values.sumOf { it.size }
+                val texts = look(phone, name)
+                seen.append("${phone.label} $name: $texts texts\n")
+                if (bad.values.sumOf { it.size } > before || phone.font == 1.3f || phone.label == "384dp-x1.0") picture("${phone.label}-$name")
+                if (name.startsWith("quick")) shell("input keyevent KEYCODE_BACK")
+            }
+            partyShows(Party.View())
+        }
+        val report = buildString {
+            append("${bad.size} texts that don't fit\n")
+            for ((k, v) in bad) append("BAD   $k\n      ${v.joinToString()}\n")
+            append("\n${short.size} shortened with …\n")
+            for ((k, v) in short) append("SHORT $k\n      ${v.joinToString()}\n")
+            append("\n").append(seen)
+        }
+        File(out, "report.txt").writeText(report)
+        if (bad.isNotEmpty()) throw AssertionError(report)
+    }
+
+    /** Checks what's on screen, scrolling down through it. The number of texts looked at. */
+    private fun look(phone: Phone, name: String): Int {
+        val texts = HashSet<String>()
+        for (page in 0 until 9) {
+            var more = false
+            inst.runOnMainSync {
+                for (n in nodes()) {
+                    n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.let { get ->
+                        val r = mutableListOf<TextLayoutResult>()
+                        if (get(r)) r.firstOrNull()?.let { l -> texts += l.layoutInput.text.text; check(phone, name, n, l) }
+                    }
+                }
+                val scroller = nodes().filter { n ->
+                    n.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.let { it.value() < it.maxValue() - 1f } == true && n.size.height > 200
+                }.maxByOrNull { it.size.height }
+                if (scroller != null) more = scroller.config.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, scroller.size.height * 0.7f) == true
+            }
+            if (!more) break
+            SystemClock.sleep(700)
+        }
+        return texts.size
+    }
+
+    private fun nodes(): List<SemanticsNode> {
+        val roots = mutableListOf<RootForTest>()
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v is RootForTest) roots += v
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        for (v in WindowInspector.getGlobalWindowViews()) walk(v)
+        return roots.flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
+    }
+
+    private fun check(phone: Phone, name: String, n: SemanticsNode, l: TextLayoutResult) {
+        val text = l.layoutInput.text.text
+        if (text.isBlank() || n.config.getOrNull(SemanticsActions.SetText) != null) return
+        fun parents(p: androidx.compose.ui.semantics.SemanticsPropertyKey<*>) = generateSequence(n.parent) { it.parent }.any { p in it.config }
+        fun report(to: MutableMap<String, MutableSet<String>>, what: String) {
+            to.getOrPut("$name | $what | ${text.replace('\n', ' ').take(70)}") { linkedSetOf() } += phone.label
+        }
+        if (n.size.width < 2 || n.size.height < 2) return report(bad, "NO ROOM")
+        if (l.hasVisualOverflow && l.layoutInput.overflow != TextOverflow.Ellipsis) report(bad, "CUT OFF")
+        for (i in 0 until l.lineCount) {
+            if (l.isLineEllipsized(i)) report(short, "…")
+            val end = l.getLineEnd(i)
+            if (i < l.lineCount - 1 && end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()) {
+                val word = text.substring(0, end).takeLastWhile { it.isLetterOrDigit() } + text.substring(end).takeWhile { it.isLetterOrDigit() }
+                if (word.length <= 18) report(bad, "BROKEN WORD ($word)")
+            }
+        }
+        // Drawn outside its box or the screen, and nothing scrolls it into view.
+        val at = n.positionInRoot
+        val b = n.boundsInRoot
+        if (b.width <= 0f || b.height <= 0f) return      // scrolled away
+        if (b.width < n.size.width - 2 && !parents(SemanticsProperties.HorizontalScrollAxisRange)) report(bad, "OUT OF ITS BOX sideways (${(n.size.width - b.width).toInt()} px at ${at.x.toInt()})")
+        if (b.height < n.size.height - 2 && !parents(SemanticsProperties.VerticalScrollAxisRange)) report(bad, "OUT OF ITS BOX up or down (${(n.size.height - b.height).toInt()} px)")
+    }
+
+    private fun picture(name: String) = runCatching {
+        inst.uiAutomation.takeScreenshot()?.let { b ->
+            val small = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), b.width / 2, b.height / 2, true)
+            File(out, "$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        }
+    }
+}

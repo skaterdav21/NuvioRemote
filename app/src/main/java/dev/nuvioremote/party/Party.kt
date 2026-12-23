@@ -8,6 +8,8 @@ import dev.nuvioremote.RemoteService
 import dev.nuvioremote.Title
 import dev.nuvioremote.TvFinder
 import dev.nuvioremote.TvLink
+import dev.nuvioremote.account.WatchSaver
+import dev.nuvioremote.account.WatchTracker
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.sync.Clock
 import dev.nuvioremote.sync.EpisodeEnd
@@ -202,6 +204,8 @@ object Party {
     private var armed = false
     private var phase = Phase.Off
     private var media: Media? = null
+    /** How far [media] was watched, for Nuvio's Continue Watching; null when Nuvio itself plays it, or can't know it. */
+    private var watch: WatchTracker? = null
     private var clock: Clock? = null
     private val links = LinkedHashMap<String, TvControl>()
     private val runs = LinkedHashMap<String, Run>()
@@ -894,7 +898,9 @@ object Party {
         if (!soundSet) soundOn = SoundPrefs.start?.takeIf { k -> group.size > 1 && group.any { it.key == k } }?.let(::setOf)
         // One of the rooms with sound isn't in this party: nobody should sit in silence for it.
         if (soundOn?.none { k -> group.any { it.key == k } } == true) soundOn = null
+        leaveWatch()
         media = m
+        watch = WatchTracker().takeIf { !m.inNuvio && WatchSaver.saves(m.item.id) && WatchSaver.owner(m.owner) != null }
         clock = null
         phase = Phase.Starting
         startNow = false
@@ -1338,6 +1344,7 @@ object Party {
             }
             if (!moved) nextVideo(readings)
             if (!moved) endOfEpisode(readings)
+            watched(readings, now)
             findAhead()
             if (phase == Phase.Off) return@coroutineScope
             autoEnd(now, readings)
@@ -1654,6 +1661,40 @@ object Party {
         }
     }
 
+    /**
+     * Saves how far it is to the Nuvio account. Only from what a TV really shows (not the party's clock, which would
+     * run on past TVs that were stopped), taking the one closest to the party's spot.
+     */
+    private fun watched(readings: List<Pair<Run, Reading?>>, now: Long) {
+        val w = watch ?: return
+        val c = clock ?: return
+        val joined = readings.filter { (r, _) -> r.track.joined }
+        if (joined.isEmpty()) return
+        // The last look of each TV that is from now: one that fell back to 0:00 after the end isn't taken over there.
+        val spot = joined.mapNotNull { (r, x) -> r.lastPlaying?.takeIf { x != null && it.at == x.at && !r.other } }
+            .minByOrNull { abs(it.positionMs - c.positionAt(it.at)) }
+        val due = if (spot != null) w.look(spot.positionMs, maxOf(spot.durationMs, duration()), spot.play == Play.Playing, now)
+        else joined.all { (r, x) -> EpisodeEnd.ended(r.lastPlaying, x, if (r.loadingSince > 0L) now - r.loadingSince else 0L) } && w.ended()
+        if (due) saveWatch(w, show = w.finished || c.paused)
+    }
+
+    /** Before something else starts, or the party ends: the last spot. */
+    private fun leaveWatch() {
+        watch?.takeIf { it.leaving() }?.let { saveWatch(it, show = true) }
+        watch = null
+    }
+
+    private fun saveWatch(w: WatchTracker, show: Boolean) {
+        val m = media ?: return
+        val (email, profile) = WatchSaver.owner(m.owner) ?: return
+        w.saved(now())
+        WatchSaver.save(
+            app,
+            WatchSaver.Entry(email, profile, m.item.id, m.item.name, m.item.series, m.season, m.episode, w.positionMs, w.durationMs, System.currentTimeMillis()),
+            show,
+        )
+    }
+
     /** Near the end, when the next episode will play by itself: finds it and its source now, so nothing waits then. */
     private fun findAhead() {
         val m = media ?: return
@@ -1902,6 +1943,7 @@ object Party {
         if (castTo == null) Groups.default?.let { setMembersNow(it.members) }
         runs.values.forEach { it.holdJob?.cancel() }
         runs.clear()
+        leaveWatch()
         clock = null
         media = null
         phase = Phase.Off

@@ -2,6 +2,7 @@ package dev.nuvioremote.account
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -20,7 +21,7 @@ import java.net.URL
  * straight away, so the app stays signed in across restarts, updates and days off. Only a refresh the server rejects
  * (signed out elsewhere, password changed) signs the app out.
  */
-class NuvioAccount(context: Context) {
+class NuvioAccount private constructor(context: Context) {
     data class Session(
         val email: String,
         val userId: String,
@@ -75,6 +76,11 @@ class NuvioAccount(context: Context) {
     private suspend fun token(forceRefresh: Boolean = false): String = lock.withLock {
         val s = session ?: throw SignedOut("Not signed in.")
         if (!forceRefresh && s.expiresAt - System.currentTimeMillis() > 90_000) return@withLock s.accessToken
+        // Never cut off halfway: the old refresh token is spent as soon as the server answers with the new one.
+        withContext(NonCancellable) { renew(s) }
+    }
+
+    private suspend fun renew(s: Session): String {
         val r = try {
             call("$AUTH/token?grant_type=refresh_token", JSONObject().put("refresh_token", s.refreshToken), token = null)
         } catch (e: HttpError) {
@@ -86,7 +92,7 @@ class NuvioAccount(context: Context) {
             }
             throw e
         }
-        save(sessionFrom(r, fallbackEmail = s.email)).accessToken
+        return save(sessionFrom(r, fallbackEmail = s.email)).accessToken
     }
 
     // MARK: Data
@@ -123,6 +129,23 @@ class NuvioAccount(context: Context) {
                 lastWatched = o.optLong("last_watched"),
             )
         }
+    }
+
+    /** Saves where playback is, as Nuvio does from its own player: it's what Continue Watching is built from. */
+    suspend fun saveProgress(profileIndex: Int, entries: List<Progress>) {
+        rpc("sync_push_watch_progress", progressParams(profileIndex, entries, clientId))
+    }
+
+    /** Marks finished movies and episodes (each with its title) as watched. */
+    suspend fun saveWatched(profileIndex: Int, items: List<Pair<Progress, String>>) {
+        rpc("sync_push_watched_items", watchedParams(profileIndex, items, clientId))
+    }
+
+    /** Names this phone as the one that saved it, so every Nuvio on the TVs takes it as news. */
+    private val clientId: String by lazy {
+        val own = context.applicationContext.getSharedPreferences("sync_client", Context.MODE_PRIVATE)
+        own.getString("id", null) ?: ("nuvio-remote-" + java.util.UUID.randomUUID().toString().replace("-", ""))
+            .also { own.edit().putString("id", it).apply() }
     }
 
     /**
@@ -209,7 +232,7 @@ class NuvioAccount(context: Context) {
 
     // MARK: HTTP
 
-    private class HttpError(val code: Int, message: String) : IOException(message)
+    class HttpError(val code: Int, message: String) : IOException(message)
 
     private suspend fun call(url: String, body: JSONObject, token: String?): Any? = withContext(Dispatchers.IO) {
         val (code, text) = post(url, body, token)
@@ -266,9 +289,40 @@ class NuvioAccount(context: Context) {
     private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key) || !has(key)) null else optInt(key)
 
     companion object {
-        private const val SERVER = "https://api.nuvio.tv"
-        private const val AUTH = "$SERVER/auth/v1"
-        private const val REST = "$SERVER/rest/v1"
+        @android.annotation.SuppressLint("StaticFieldLeak")       // only keeps preferences
+        @Volatile private var instance: NuvioAccount? = null
+
+        /**
+         * One for the whole app: refresh tokens rotate, so two that each kept a session would sign each other out.
+         */
+        fun get(context: Context): NuvioAccount =
+            instance ?: synchronized(this) { instance ?: NuvioAccount(context).also { instance = it } }
+
+        fun progressParams(profileIndex: Int, entries: List<Progress>, clientId: String): JSONObject = JSONObject()
+            .put("p_entries", JSONArray(entries.map { e ->
+                JSONObject()
+                    .put("content_id", e.contentId).put("content_type", e.contentType).put("video_id", e.videoId)
+                    .apply { e.season?.let { put("season", it) }; e.episode?.let { put("episode", it) } }
+                    .put("position", e.positionMs).put("duration", e.durationMs)
+                    .put("last_watched", e.lastWatched).put("progress_key", e.key)
+            }))
+            .put("p_profile_id", profileIndex)
+            .put("p_origin_client_id", clientId)
+
+        fun watchedParams(profileIndex: Int, items: List<Pair<Progress, String>>, clientId: String): JSONObject = JSONObject()
+            .put("p_items", JSONArray(items.map { (e, title) ->
+                JSONObject()
+                    .put("content_id", e.contentId).put("content_type", e.contentType).put("title", title)
+                    .put("season", e.season ?: JSONObject.NULL).put("episode", e.episode ?: JSONObject.NULL)
+                    .put("watched_at", e.lastWatched)
+            }))
+            .put("p_profile_id", profileIndex)
+            .put("p_origin_client_id", clientId)
+
+        /** Nuvio's server; the on-device test puts its own here. */
+        @Volatile var server = "https://api.nuvio.tv"
+        private val AUTH get() = "$server/auth/v1"
+        private val REST get() = "$server/rest/v1"
         /** Nuvio One's Live TV Setup Sync service (BuildConfig.LIVETV_SYNC_URL in Nuvio Launcher). */
         private const val LIVETV_SYNC = "https://nuvioone-sync.nuviotv-sync.workers.dev"
 

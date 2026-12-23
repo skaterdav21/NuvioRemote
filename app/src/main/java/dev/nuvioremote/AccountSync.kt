@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.nuvioremote.account.ContinueRow
 import dev.nuvioremote.account.NuvioAccount
+import dev.nuvioremote.account.WatchSaver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -22,8 +23,8 @@ import org.json.JSONObject
  * row Nuvio shows on the TV. The last row pulled is kept on the phone, so it's there at once on launch (and offline),
  * then refreshed: on launch, whenever the app comes back to the front, and after sending something to the TV.
  */
-class AccountSync(context: Context, private val scope: CoroutineScope) {
-    private val account = NuvioAccount(context)
+class AccountSync(private val context: Context, private val scope: CoroutineScope) {
+    private val account = NuvioAccount.get(context)
 
     /** Nuvio Launcher's synced Live TV setup (see [NuvioAccount.liveTvSetup]). */
     suspend fun liveTvSetup() = account.liveTvSetup()
@@ -108,13 +109,18 @@ class AccountSync(context: Context, private val scope: CoroutineScope) {
 
     /** Pulls the row again (at most every 20 s unless [force]). Errors show in the account sheet, the cached row stays. */
     fun refresh(force: Boolean = false) {
-        if (account.session == null) return
+        if (account.session == null) {
+            // It ran out while a party was being saved: say so here.
+            if (email != null) { signOut(); error = "Your Nuvio sign-in ran out. Sign in again." }
+            return
+        }
         if (!force && (job?.isActive == true || System.currentTimeMillis() - lastSynced < 20_000)) return
         job?.cancel()
         job = scope.launch {
             syncing = true
             try {
                 if (profiles.isEmpty()) runCatching { account.profiles() }.getOrNull()?.let { profiles = it; saveProfiles(it) }
+                WatchSaver.flush(context)       // what a party played and couldn't be saved yet: part of the row too
                 val records = account.progress(profileIndex)
                 seen = records.groupBy { it.contentId }.mapValues { (_, r) -> r.maxOf { it.lastWatched } }
                 val hidden = loadHidden()
