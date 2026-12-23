@@ -206,7 +206,7 @@ private fun QuickPanel(close: () -> Unit) {
                             scope.launch { note = m.name.ifBlank { m.host } + if (Party.stopDevice(m)) ": stopped" else ": didn't answer" }
                         },
                         // A PC turns its own monitors off.
-                        dim = if (m.screenId != null && smart.none { it.host == m.host && it.model == "Windows PC" }) ({ on ->
+                        dim = if (m.screenId != null && DlnaFinder.renderers.none { it.host == m.host && it.model == "Windows PC" }) ({ on ->
                             scope.launch {
                                 note = m.name.ifBlank { m.host } + when {
                                     !Party.dimDevice(m, on) -> ": can't dim it from here (update the app there)"
