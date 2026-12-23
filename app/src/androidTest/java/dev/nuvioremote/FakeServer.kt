@@ -16,7 +16,7 @@ class FakeServer(private val answer: (path: String, body: String) -> Pair<Int, S
                 thread(isDaemon = true) {
                     runCatching {
                         c.use {
-                            val r = it.getInputStream().bufferedReader()
+                            val r = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)
                             val path = r.readLine().split(' ')[1]
                             var n = 0
                             while (true) {
@@ -27,7 +27,7 @@ class FakeServer(private val answer: (path: String, body: String) -> Pair<Int, S
                             val b = CharArray(n)
                             var got = 0
                             while (got < n) got += r.read(b, got, n - got).also { x -> check(x > 0) }
-                            val (code, text) = answer(path, String(b))
+                            val (code, text) = answer(path, String(String(b).toByteArray(Charsets.ISO_8859_1)))
                             val out = text.toByteArray()
                             it.getOutputStream().write(
                                 "HTTP/1.1 $code X\r\nContent-Type: application/json\r\nContent-Length: ${out.size}\r\nConnection: close\r\n\r\n".toByteArray() + out,

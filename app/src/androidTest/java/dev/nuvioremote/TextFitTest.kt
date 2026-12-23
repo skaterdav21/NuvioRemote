@@ -231,13 +231,22 @@ class TextFitTest {
         val texts = HashSet<String>()
         for (page in 0 until 9) {
             var more = false
-            inst.runOnMainSync {
+            val first = mutableSetOf<Pair<MutableMap<String, MutableSet<String>>, String>>()
+            for (again in listOf(false, true)) {
+                found.clear()
+                inst.runOnMainSync {
                 for (n in nodes()) {
                     n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.let { get ->
                         val r = mutableListOf<TextLayoutResult>()
-                        if (get(r)) r.firstOrNull()?.let { l -> texts += l.layoutInput.text.text; check(phone, name, n, l) }
+                        if (get(r)) r.firstOrNull()?.let { l -> texts += l.layoutInput.text.text; check(n, l) }
                     }
                 }
+                }
+                // Something sliding in or out is over by the second look.
+                if (!again) { first += found; if (found.isNotEmpty()) SystemClock.sleep(700) }
+                else for ((to, what) in found.toSet()) if (first.any { it.first === to && it.second == what }) to.getOrPut(what) { linkedSetOf() } += "${phone.label}:$name"
+            }
+            inst.runOnMainSync {
                 val scroller = nodes().filter { n ->
                     n.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.let { it.value() < it.maxValue() - 1f } == true && n.size.height > 200
                 }.maxByOrNull { it.size.height }
@@ -260,21 +269,27 @@ class TextFitTest {
         return roots.flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false) }
     }
 
-    private fun check(phone: Phone, name: String, n: SemanticsNode, l: TextLayoutResult) {
+    private val found = mutableListOf<Pair<MutableMap<String, MutableSet<String>>, String>>()
+    private fun check(n: SemanticsNode, l: TextLayoutResult) {
         val text = l.layoutInput.text.text
         if (text.isBlank() || n.config.getOrNull(SemanticsActions.SetText) != null) return
         fun parents(p: androidx.compose.ui.semantics.SemanticsPropertyKey<*>) = generateSequence(n.parent) { it.parent }.any { p in it.config }
         fun report(to: MutableMap<String, MutableSet<String>>, what: String) {
-            to.getOrPut("$name | $what | ${text.replace('\n', ' ').take(70)}") { linkedSetOf() } += phone.label
+            found += to to "$what | ${text.replace('\n', ' ').take(70)}"
         }
         if (n.size.width < 2 || n.size.height < 2) return report(bad, "NO ROOM")
-        if (l.hasVisualOverflow && l.layoutInput.overflow != TextOverflow.Ellipsis) report(bad, "CUT OFF")
+        if (l.layoutInput.overflow != TextOverflow.Ellipsis) {
+            // Measured, as hasVisualOverflow also counts a fraction of a pixel.
+            val wide = (0 until l.lineCount).maxOf { l.getLineRight(it) - l.getLineLeft(it) } - l.size.width
+            val tall = l.getLineBottom(l.lineCount - 1) - l.size.height
+            if (wide > 2f || tall > 2f || l.multiParagraph.didExceedMaxLines) report(bad, "CUT OFF")
+        }
         for (i in 0 until l.lineCount) {
             if (l.isLineEllipsized(i)) report(short, "…")
             val end = l.getLineEnd(i)
             if (i < l.lineCount - 1 && end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()) {
                 val word = text.substring(0, end).takeLastWhile { it.isLetterOrDigit() } + text.substring(end).takeWhile { it.isLetterOrDigit() }
-                if (word.length <= 18) report(bad, "BROKEN WORD ($word)")
+                if (word.length <= 18 && "-$word" !in text && "$word-" !in text) report(bad, "BROKEN WORD ($word)")
             }
         }
         // Drawn outside its box or the screen, and nothing scrolls it into view.

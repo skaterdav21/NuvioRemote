@@ -29,7 +29,7 @@ class TestScreen(val host: String, val name: String, val refusesDirect: Boolean 
     init { thread(isDaemon = true) { while (!server.isClosed) runCatching { server.accept() }.getOrNull()?.let { c -> thread(isDaemon = true) { runCatching { serve(c) } } } } }
 
     private fun serve(c: Socket) = c.use {
-        val r = it.getInputStream().bufferedReader()
+        val r = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)      // one char a byte, as Content-Length counts
         val first = r.readLine().split(' ')
         var n = 0; var action = ""
         while (true) {
@@ -39,7 +39,7 @@ class TestScreen(val host: String, val name: String, val refusesDirect: Boolean 
         }
         val body = CharArray(n); var got = 0
         while (got < n) got += r.read(body, got, n - got)
-        val a = protocol.answer(first[0], first[1], action, String(body))
+        val a = protocol.answer(first[0], first[1], action, String(String(body).toByteArray(Charsets.ISO_8859_1)))
         val b = a.body.toByteArray()
         it.getOutputStream().write("HTTP/1.1 ${a.code} X\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b)
     }
