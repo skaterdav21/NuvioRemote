@@ -112,6 +112,7 @@ class TextFitTest {
         shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
         prefs("remote").putString("host", "10.0.2.99").putString("tvName", "Living room SHIELD Android TV")
             .putBoolean("followActive", false).putBoolean("askedNotify", true).commit()
+        prefs("updater").putLong("checkedAt", System.currentTimeMillis()).commit()       // no update popup over the screens
         NuvioAccount.server = server.url
         AddonStore(context).apply {
             add(Addon("${server.url}/manifest.json", "Torrentio Real-Debrid with a long name"))
@@ -144,17 +145,24 @@ class TextFitTest {
         start(Intent(context, TestHostActivity::class.java))
     }
 
+    /** From a blank one, so nothing of the last screen is still there to be measured (or takes this one's section). */
+    private fun fresh(i: Intent) {
+        TestHostActivity.content = {}
+        start(Intent(context, TestHostActivity::class.java))
+        Thread.sleep(900)
+        start(i)
+    }
     private fun start(i: Intent) = context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-    private fun section(name: String): () -> Unit = { start(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_SECTION, name)) }
+    private fun section(name: String): () -> Unit = { fresh(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_SECTION, name)) }
     private fun title(id: String, name: String): () -> Unit = {
-        start(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+        fresh(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, "https://www.imdb.com/title/$id/").putExtra(Intent.EXTRA_SUBJECT, name))
     }
     private val quick: () -> Unit = { start(Intent(context, QuickActivity::class.java)) }
 
     private fun screens(): List<Pair<String, () -> Unit>> = listOf(
-        "home" to { start(Intent(context, MainActivity::class.java)) },
-        "home-in-a-party" to { partyShows(playing); start(Intent(context, MainActivity::class.java)) },
+        "home" to { fresh(Intent(context, MainActivity::class.java)) },
+        "home-in-a-party" to { partyShows(playing); fresh(Intent(context, MainActivity::class.java)) },
         "show-page" to { partyShows(Party.View()); title("tt0903747", "Breaking Bad (TV Series 2008–2013) - IMDb")() },
         "movie-page" to title("tt0133093", "The Matrix (1999) - IMDb"),
         "show-page-in-party-mode" to { partyShows(idle); title("tt0944947", "Game of Thrones (TV Series 2011–2019) - IMDb")() },
