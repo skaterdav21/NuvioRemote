@@ -135,6 +135,7 @@ struct PlayerView: View {
                 Button("") { player.skip(-10); show() }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("") { player.skip(30); show() }.keyboardShortcut(.rightArrow, modifiers: [])
                 Button("") { player.leave() }.keyboardShortcut(.escape, modifiers: [])
+                Button("") { player.soundHere(); show() }.keyboardShortcut("s", modifiers: [])
             }
             .opacity(0)
         }
@@ -150,6 +151,9 @@ struct PlayerView: View {
                     Text("Watch party").font(Look.text(12)).foregroundStyle(Look.muted)
                 }
                 Spacer()
+                Button { player.soundHere(); show() } label: {
+                    Label("Sound here", systemImage: player.level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(Look.text(14, .semibold)).padding(8)
+                }
                 Button { timing.toggle() } label: { Image(systemName: "metronome").font(.title3).padding(8) }
                     .accessibilityLabel("Sound timing")
                     .popover(isPresented: $timing) { OffsetRow().padding(20).frame(width: 320) }

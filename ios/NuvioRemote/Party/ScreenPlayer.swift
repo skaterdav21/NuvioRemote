@@ -28,6 +28,8 @@ final class ScreenPlayer: ObservableObject {
         var durationMs: Int64
         var speed: Double
         var url: String
+        /// "Sound here" was tapped: told once.
+        var soundHere: Bool
     }
 
     // For the screen (main thread).
@@ -40,6 +42,8 @@ final class ScreenPlayer: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var tracks: [Audio] = []
     @Published private(set) var problem: String?
+    /// This iPad's part of the party's sound: 0 when it's in another room.
+    @Published private(set) var level = 100
 
     /// Plays this iPad later (positive) or earlier than the party, in ms: TVs with slow sound are the usual reason.
     @Published var offsetMs: Int = UserDefaults.standard.integer(forKey: "party.offset") {
@@ -73,6 +77,9 @@ final class ScreenPlayer: ObservableObject {
     private var lastPosition: Double = 0
     private var pendingSeek: Double?
     private var retries = 0
+    private var part = 100
+    private var base = 100
+    private var askSound = false
     private var offset = Int64(UserDefaults.standard.integer(forKey: "party.offset"))
     /// Left the party, or the app is in the background: told to the phone, so this iPad doesn't hold up or pause the
     /// others. Coming back, the phone is told once more before the real state, and then puts it at the party's spot.
@@ -130,7 +137,9 @@ final class ScreenPlayer: ObservableObject {
             self.retries = 0
             self.away = false
             self.tellAwayOnce = false
+            self.part = 100         // a new video has sound until the phone says otherwise
             self.load(from: 0)
+            self.loud()
         }
     }
 
@@ -153,7 +162,26 @@ final class ScreenPlayer: ObservableObject {
         q.async { self.jump(max(0, self.now() + seconds)) }
     }
 
-    func volume(_ percent: Int) { q.async { self.set("volume", String(min(100, max(0, percent)))) } }
+    func volume(_ percent: Int) { q.async { self.base = min(100, max(0, percent)); self.loud() } }
+    func volume(step: Int) { q.async { self.base = min(100, max(0, self.base + step)); self.loud() } }
+    /// Set by the phone as the sound moves between rooms, on top of the volume.
+    func level(_ percent: Int) { q.async { self.part = min(100, max(0, percent)); self.loud() } }
+
+    /// Brings the party's sound to this iPad: the phone does it when it next asks.
+    func soundHere() {
+        q.async {
+            self.askSound = true
+            self.part = 100
+            self.loud()
+        }
+    }
+
+    private func loud() {
+        set("volume", String(base * part / 100))
+        set("mute", part == 0 ? "yes" : "no")
+        let p = part
+        DispatchQueue.main.async { self.level = p }
+    }
 
     func select(_ kind: String, _ id: Int?) {
         q.async { self.set(kind == "audio" ? "aid" : "sid", id.map(String.init) ?? "no") }
@@ -222,9 +250,10 @@ final class ScreenPlayer: ObservableObject {
             else if isPaused { s = "PAUSED_PLAYBACK" }
             else if stalled || seeking { s = "TRANSITIONING" }
         }
+        defer { if tell { askSound = false } }
         let at = Int64(now() * 1000) + (state == .ready ? offset : 0)
         return Snapshot(state: s, failed: state == .failed, positionMs: max(0, at), durationMs: Int64(length * 1000),
-                        speed: double("speed") ?? 1, url: url)
+                        speed: double("speed") ?? 1, url: url, soundHere: tell && askSound)
     }
 
     static let awayState = "X_AWAY"

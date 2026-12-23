@@ -237,10 +237,19 @@ final class PartyScreen: ObservableObject {
             guard let s = Double(Self.tag(body, "Speed") ?? "") else { return Out(error: (717, "Play speed not supported")) }
             player.speed(s)
             return Out()
+        case "X_SetLevel":
+            guard let l = Int(Self.tag(body, "Level") ?? "") else { return Out(error: (402, "Invalid Args")) }
+            player.level(l)
+            return Out()
+        case "X_Volume":
+            guard let v = Int(Self.tag(body, "Step") ?? "") else { return Out(error: (402, "Invalid Args")) }
+            player.volume(step: min(100, max(-100, v)))
+            return Out()
         case "GetTransportInfo":
             let s = player.snapshot()
             return Out(values: [("CurrentTransportState", s.state), ("CurrentTransportStatus", s.failed ? "ERROR_OCCURRED" : "OK"),
-                                ("CurrentSpeed", s.speed == 1 ? "1" : String(format: "%.3f", s.speed))])
+                                ("CurrentSpeed", s.speed == 1 ? "1" : String(format: "%.3f", s.speed)),
+                                ("X_SoundHere", s.soundHere ? "1" : "0")])
         case "GetPositionInfo":
             let s = player.snapshotPosition()
             return Out(values: [("Track", "1"), ("TrackDuration", Self.formatTime(s.durationMs)), ("TrackMetaData", ""), ("TrackURI", s.url),

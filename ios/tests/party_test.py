@@ -89,6 +89,7 @@ soap("Play", Speed=1); wait("PLAYING", 10); time.sleep(1)
 soap("X_SetSpeed", Speed="1.05"); time.sleep(.5); a, ta = pos(); time.sleep(6); b, tb = pos(); rate = (b - a) / (tb - ta)
 check("speeds up 5% to line up", 1.03 < rate < 1.07, f"{rate:.3f}"); check("says so", tag(soap("GetTransportInfo"), "CurrentSpeed").startswith("1.05"))
 soap("X_SetSpeed", Speed="1")
+soap("X_SetLevel", Level="0"); check("silent for another room", info() == "PLAYING"); soap("X_SetLevel", Level="100"); soap("X_Volume", Step="-5")
 # Away and back: the phone has to be told, so it lines this iPad up instead of following it.
 subprocess.run(["xcrun", "simctl", "launch", UDID, "com.apple.Preferences"], check=True)
 for _ in range(20):
