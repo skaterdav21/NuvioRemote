@@ -145,4 +145,21 @@ class WireTest {
         assertEquals(Play.Buffering, Play.of(8))
         assertEquals(Play.Other, Play.of(4))
     }
+
+    @Test
+    fun theNuvioThatOpens() {
+        val gone = "Starting: Intent { flg=0x14000000 cmp=com.nuvio.tv.notflixlauncher/com.nuvio.tv.MainActivity (has extras) }\nError type 3\nError: Activity class {com.nuvio.tv.notflixlauncher/com.nuvio.tv.MainActivity} does not exist."
+        fun go(apps: Set<String>, off: Set<String> = emptySet(), answers: Map<String, String> = emptyMap()) = runCatching {
+            kotlinx.coroutines.runBlocking { dev.nuvioremote.TvLink.start(apps, { off }, { answers[it] ?: "Starting: Intent { }" }) { it } }
+        }
+        val both = setOf("com.nuvio.tv.notflixlauncher", "com.nuvio.tv.launcher", "com.nuvioremote.x")
+        assertEquals("com.nuvio.tv.notflixlauncher", go(both).getOrThrow().first)
+        // The first one won't open: the next.
+        assertEquals("com.nuvio.tv.launcher", go(both, answers = mapOf("com.nuvio.tv.notflixlauncher" to gone)).getOrThrow().first)
+        val said = go(setOf("com.nuvio.tv.notflixlauncher"), answers = mapOf("com.nuvio.tv.notflixlauncher" to gone)).exceptionOrNull()!!.message!!
+        assertEquals(true, said.startsWith("Notflix Launcher didn't open") && "Intent" !in said)
+        assertEquals("Notflix Launcher is turned off on that TV. Turn it back on under Apps, Disabled.", go(emptySet(), off = setOf("com.nuvio.tv.notflixlauncher")).exceptionOrNull()!!.message)
+        assertEquals("Nuvio isn't installed on that TV.", go(setOf("com.stremio.one")).exceptionOrNull()!!.message)
+        assertEquals("Nuvio didn't open: too busy", dev.nuvioremote.TvLink.why("Starting: Intent { }\nError: too busy", "Nuvio"))
+    }
 }

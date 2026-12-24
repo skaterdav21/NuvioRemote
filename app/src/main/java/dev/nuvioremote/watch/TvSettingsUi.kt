@@ -90,7 +90,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
         settings = null
         edits.clear()
         try {
-            val installed = Wire.parsePackages(l.shell("pm list packages", 20_000))
+            val installed = Wire.parsePackages(l.shell(Wire.LIST_APPS, 20_000))
             closedApps = TvSettings.CLOSED.filterKeys { it in installed }.values.toList()
             val p = TvSettings.SUPPORTED.firstOrNull { it in installed }
             pkg = p

@@ -106,6 +106,10 @@ object TvKeys {
         return s.startsWith("PLAYING") || s == "3" || s.startsWith("BUFFERING") || s == "6"
     }
 
+    private suspend fun openNuvio(tv: String, command: (String) -> String) = TvLink.start(
+        Wire.parsePackages(shell(tv, Wire.LIST_APPS)), { Wire.parsePackages(shell(tv, Wire.LIST_OFF)) }, { shell(tv, it) }, command,
+    )
+
     /**
      * Search in Nuvio on the TV (Notflix Launcher, Nuvio Launcher, Notflix or Nuvio, whichever it has): opens its
      * Search page with [words]. Returns at once; a failure shows like a failed key press.
@@ -117,10 +121,7 @@ object TvKeys {
         scope.launch {
             try {
                 val tv = host.trim()
-                val nuvio = Wire.nuvioIn(Wire.parsePackages(shell(tv, "pm list packages")))
-                    ?: throw IllegalStateException("Nuvio isn't installed on that TV.")
-                val out = shell(tv, TvLink.searchCommand(nuvio, text))
-                if (out.contains("Error")) throw IllegalStateException(out.trim())
+                openNuvio(tv) { TvLink.searchCommand(it, text) }
                 _error.value = null
             } catch (e: Exception) {
                 _error.value = e.message ?: "Can't reach the TV."
@@ -146,10 +147,7 @@ object TvKeys {
         scope.launch {
             val why = try {
                 val tv = host.trim()
-                val nuvio = Wire.nuvioIn(Wire.parsePackages(shell(tv, "pm list packages")))
-                    ?: throw IllegalStateException("Nuvio isn't installed on that TV.")
-                val out = shell(tv, TvLink.linkCommand(nuvio, uri))
-                if (out.contains("Error")) throw IllegalStateException(out.trim())
+                openNuvio(tv) { TvLink.linkCommand(it, uri) }
                 null
             } catch (e: Exception) {
                 e.message ?: "Can't reach the TV."

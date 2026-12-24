@@ -51,6 +51,33 @@ object TvLink {
     fun searchCommand(pkg: String, words: String): String =
         "am start -n $pkg/$MAIN -f 0x14000000 -a android.intent.action.SEARCH --es query ${q(words)}"
 
+    /**
+     * Opens the TV's Nuvio with [command] for its package: the first one that starts. An app that was turned off or half
+     * removed since makes way for the next. Returns the package and the TV's answer; throws, in plain words, when none does.
+     */
+    suspend fun start(apps: Set<String>, off: suspend () -> Set<String> = { emptySet() }, shell: suspend (String) -> String, command: (String) -> String): Pair<String, String> {
+        val all = Wire.nuviosIn(apps)
+        if (all.isEmpty()) {
+            val sleeping = Wire.nuvioIn(off()) ?: error("Nuvio isn't installed on that TV.")
+            error("${Wire.nuvioName(sleeping)} is turned off on that TV. Turn it back on under Apps, Disabled.")
+        }
+        var last = ""
+        for (pkg in all) {
+            val out = shell(command(pkg)).trim()
+            if (!out.contains("Error") && !out.contains("Exception")) return pkg to out
+            last = why(out, Wire.nuvioName(pkg))
+        }
+        error(last)
+    }
+
+    /** What went wrong, without the command Android repeats first. */
+    fun why(out: String, app: String): String = when {
+        "does not exist" in out || "unable to resolve" in out -> "$app didn't open: that TV says it's turned off or not fully installed. Open it once on the TV, or install it again."
+        "Permission Denial" in out || "SecurityException" in out -> "The TV won't let $app be opened from here."
+        else -> "$app didn't open: " + (out.lines().firstOrNull { "Error" in it && !it.startsWith("Error type") } ?: out.lines().firstOrNull { "Exception" in it } ?: "the TV said no")
+            .substringAfter("Error:").trim().take(160)
+    }
+
     private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     /**
@@ -63,13 +90,11 @@ object TvLink {
         val work = CoroutineScope(Dispatchers.IO).async {
             Dadb.create(host.trim(), PORT, keyPair(context)).use { d ->
                 tv = d
-                // Whichever Nuvio it has (GitHub or Play Store build), in any profile.
-                val nuvio = Wire.nuvioIn(Wire.parsePackages(d.shell("pm list packages nuvio").output))
-                    ?: error("Nuvio isn't installed on that TV.")
-                val r = d.shell(command(t, nuvio))
-                val out = r.allOutput.trim()
-                if (r.exitCode != 0 || out.contains("Error")) error(out.ifEmpty { "The TV said no (exit ${r.exitCode})." })
-                out
+                // Whichever Nuvio opens (GitHub or Play Store build, or a launcher made from it).
+                start(
+                    Wire.parsePackages(d.shell(Wire.LIST_APPS).output), { Wire.parsePackages(d.shell(Wire.LIST_OFF).output) },
+                    { d.shell(it).allOutput },
+                ) { command(t, it) }.second
             }
         }
         return try {

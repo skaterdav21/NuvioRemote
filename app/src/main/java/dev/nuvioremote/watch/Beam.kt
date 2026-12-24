@@ -43,7 +43,7 @@ object Beam {
         }
     }
 
-    private fun packages(d: Dadb): Set<String> = Wire.parsePackages(d.shell("pm list packages").output)
+    private fun packages(d: Dadb): Set<String> = Wire.parsePackages(d.shell(Wire.LIST_APPS).output)
 
     /** Opens [c] in a box's Nuvio Launcher or Notflix Launcher; false when it has neither. */
     private suspend fun inLauncher(context: Context, c: LiveTv.Channel, target: Party.Member): Boolean {

@@ -39,6 +39,20 @@ jobs:
         run: |
           export PATH=$PATH:$ANDROID_HOME/platform-tools
           python3 tests/party_screen_test.py
+      # A turned off app is in the plain list, can't be opened, and isn't in the list the app goes by.
+      - name: Turned off apps are left out
+        run: |
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          LIST=$(grep -oP 'LIST_APPS = "\K[^"]*' app/src/main/java/dev/nuvioremote/sync/Wire.kt | sed 's/\\\$/$/g'); echo "$LIST"
+          P=com.dave.nuvioremote
+          adb shell pm list packages | grep -q "package:$P" || adb install -r $(ls app/build/outputs/apk/debug/*.apk | head -1)
+          adb shell "$LIST" | tr -d '\r' | grep -x "package:$P"
+          adb shell pm disable-user --user 0 $P
+          adb shell pm list packages | tr -d '\r' | grep -x "package:$P"
+          adb shell am start -n $P/dev.nuvioremote.MainActivity 2>&1 | tee start.txt; grep -q "does not exist" start.txt
+          if adb shell "$LIST" | tr -d '\r' | grep -x "package:$P"; then exit 1; fi
+          adb shell pm list packages -d | tr -d '\r' | grep -x "package:$P"
+          adb shell pm enable $P
       - name: The party engine, adding devices while it plays
         if: (success() || failure()) && steps.emulator.outcome == 'success'
         run: |

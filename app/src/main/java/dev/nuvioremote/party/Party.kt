@@ -1086,7 +1086,7 @@ object Party {
                     log(r.host, "already playing ${showing?.name} ${showing?.season}x${showing?.episode} at ${live.positionMs} ms: joins as it is")
                 } else {
                     val title = Title(m.item.id, m.item.name, m.item.series, m.season.coerceAtLeast(1), m.episode.coerceAtLeast(1))
-                    checkStarted(link.shell(TvLink.command(title, nuvio), 20_000).also { log(r.host, "$nuvio: " + it.trim()) })
+                    TvLink.start(installed, shell = { c -> link.shell(c, 20_000).also { log(r.host, it.trim()) } }) { TvLink.command(title, it) }
                 }
             } else {
                 val url = source.url ?: error("That source has no link.")

@@ -178,9 +178,27 @@ object Wire {
         "com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test",
     )
 
-    /** The Nuvio installed on a TV, from its packages (`pm list packages`), or null. */
-    fun nuvioIn(installed: Set<String>): String? =
-        nuvioPackages.firstOrNull { it in installed } ?: installed.sorted().firstOrNull(::looksNuvio)
+    /**
+     * The apps that can be opened on a TV: plain `pm list packages` also names ones that are turned off, or removed for
+     * the profile in use, and starting one of those says its screen "does not exist".
+     */
+    const val LIST_APPS = "u=$(am get-current-user 2>/dev/null); pm list packages -e --user \${u:-0}"
+    /** The turned off ones. */
+    const val LIST_OFF = "pm list packages -d"
+
+    /** The Nuvio to open on a TV, from its apps ([LIST_APPS]), or null. */
+    fun nuvioIn(installed: Set<String>): String? = nuviosIn(installed).firstOrNull()
+
+    /** Every Nuvio on a TV, the one to open first. */
+    fun nuviosIn(installed: Set<String>): List<String> =
+        nuvioPackages.filter { it in installed } + installed.sorted().filter { it !in nuvioPackages && looksNuvio(it) }
+
+    fun nuvioName(pkg: String): String = when {
+        pkg.startsWith("com.nuvio.tv.notflixlauncher") -> "Notflix Launcher"
+        pkg.startsWith("com.nuvio.tv.launcher") -> "Nuvio Launcher"
+        "notflix" in pkg.lowercase() -> "Notflix"
+        else -> "Nuvio"
+    }
 
     /** A Nuvio fork not in [nuvioPackages] (they keep "nuvio" or "notflix" in the name). */
     fun looksNuvio(pkg: String): Boolean {

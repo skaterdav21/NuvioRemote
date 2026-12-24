@@ -97,8 +97,8 @@ class PartyLink(context: Context, override val host: String) : TvControl {
         }
     }
 
-    /** The installed packages. */
-    suspend fun installed(): Set<String> = Wire.parsePackages(shell("pm list packages", 20_000))
+    /** The apps that can be opened. */
+    suspend fun installed(): Set<String> = Wire.parsePackages(shell(Wire.LIST_APPS, 20_000))
 
     // MARK: The helper
 
