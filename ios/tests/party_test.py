@@ -9,6 +9,13 @@ open("media/s.srt", "w").write("1\n00:00:01,000 --> 00:01:50,000\nSubtitle from 
 subprocess.run("ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=24:duration=120 -f lavfi -i sine=frequency=440:duration=120 "
                "-i media/s.srt -c:v libx265 -preset ultrafast -x265-params log-level=error:keyint=240 -pix_fmt yuv420p10le -c:a ac3 -c:s srt "
                "-metadata:s:a:0 language=eng -metadata:s:s:0 language=eng media/movie.mkv", shell=True, check=True)
+# YouTube's kind: a playlist of qualities, the sound apart. As the phone passes it on (one quality), and as it comes (24).
+for kind, opts in (("v", "-an -c:v libx264 -profile:v high -preset ultrafast -g 48"), ("a", "-vn -c:a aac")):
+    subprocess.run(f"ffmpeg -y -loglevel error -i media/movie.mkv -t 60 -sn {opts} -pix_fmt yuv420p -f hls -hls_time 5 -hls_playlist_type vod -hls_segment_filename media/{kind}%d.ts media/{kind}.m3u8", shell=True, check=True)
+sound = '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English original",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="en",URI="a.m3u8"\n'
+quality = '#EXT-X-STREAM-INF:BANDWIDTH={},CODECS="avc1.64001f,mp4a.40.2",RESOLUTION=1280x720,FRAME-RATE=24,AUDIO="a"\nv.m3u8{}\n'
+open("media/one.m3u8", "w").write("#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS\n" + sound + quality.format(2000000, ""))
+open("media/many.m3u8", "w").write("#EXTM3U\n" + sound + "".join(quality.format(2000000 + i, f"?{i}") for i in range(24)))
 seen = []
 
 class Files(http.server.BaseHTTPRequestHandler):
@@ -17,6 +24,14 @@ class Files(http.server.BaseHTTPRequestHandler):
         seen.append(dict(self.headers))
         if self.path == "/hop.mkv":                 # addons send you on to the debrid server
             self.send_response(302); self.send_header("Location", "/movie.mkv"); self.end_headers(); return
+        name = self.path[1:].split("?")[0]
+        if re.fullmatch(r"\w+\.(m3u8|ts)", name):
+            time.sleep(.25)                          # the way out to the internet and back
+            d = open("media/" + name, "rb").read()
+            self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers()
+            try: self.wfile.write(d)
+            except OSError: pass
+            return
         if self.path != "/movie.mkv": self.send_error(404); return
         d = open("media/movie.mkv", "rb").read()
         m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
@@ -105,6 +120,14 @@ soap("Seek", Unit="REL_TIME", Target="0:01:56.000"); check("stops at the end", w
 soap("SetAVTransportURI", CurrentURI=f"http://127.0.0.1:{FILES}/none.mkv", CurrentURIMetaData=""); time.sleep(5)
 check("a dead link is an error", tag(soap("GetTransportInfo"), "CurrentTransportStatus") == "ERROR_OCCURRED")
 soap("SetAVTransportURI", CurrentURI=f"http://127.0.0.1:{FILES}/movie.mkv", CurrentURIMetaData=meta); check("the next video plays after that", wait("PLAYING"))
+for name in ("one", "many"):
+    soap("SetAVTransportURI", CurrentURI=f"http://127.0.0.1:{FILES}/{name}.m3u8", CurrentURIMetaData=meta); t = time.time()
+    ok = wait("PLAYING", 60); t = time.time() - t
+    if name == "one":
+        check("a YouTube stream from the phone plays", ok, f"after {t:.1f}s")
+        time.sleep(1); a, _ = pos(); time.sleep(4); b, _ = pos(); check("and moves", 3.5 < b - a < 4.5, f"{b-a:.2f}")
+        soap("Seek", Unit="REL_TIME", Target="0:00:30.000"); time.sleep(4); a, _ = pos(); check("and jumps", 30 < a < 36, f"{a:.1f}"); shot("5b-youtube")
+    else: print(f"  the same with 24 qualities: {'plays' if ok else 'nothing'} after {t:.1f}s")
 try: soap("SetAVTransportURI", CurrentURI="file:///etc/hosts", CurrentURIMetaData=""); check("only takes web links", False)
 except urllib.error.HTTPError as e: check("only takes web links", e.code == 500)
 soap("Stop"); time.sleep(4); check("stop", info() == "NO_MEDIA_PRESENT"); shot("6-stopped")
