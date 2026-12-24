@@ -89,6 +89,8 @@ class PhonePlayerActivity : ComponentActivity() {
     private var retries = 0
     /** When it last got going: a drop long after that has all its tries again. */
     private var steady = 0L
+    /** This link did open: an error after that is a dropped connection, before it a link that doesn't work. */
+    private var opened = false
     private var problem by mutableStateOf<String?>(null)
     private var controls by mutableStateOf(false)
     private var ended by mutableStateOf(false)
@@ -113,7 +115,7 @@ class PhonePlayerActivity : ComponentActivity() {
             override fun onPlayerError(e: PlaybackException) = failed(e)
             override fun onPlaybackStateChanged(state: Int) {
                 ended = state == Player.STATE_ENDED
-                if (state == Player.STATE_READY) { problem = null; steady = SystemClock.elapsedRealtime() }
+                if (state == Player.STATE_READY) { problem = null; opened = true; steady = SystemClock.elapsedRealtime() }
                 if (ended) look()
             }
 
@@ -154,6 +156,7 @@ class PhonePlayerActivity : ComponentActivity() {
         play = p
         link = 0
         retries = 0
+        opened = false
         ended = false
         following = null
         finding = false
@@ -197,9 +200,9 @@ class PhonePlayerActivity : ComponentActivity() {
             exo.prepare()
             return
         }
-        if (SystemClock.elapsedRealtime() - steady > 60_000) retries = 0
+        if (opened && SystemClock.elapsedRealtime() - steady > 60_000) { retries = 0; steady = SystemClock.elapsedRealtime() }
         // It did play: the connection dropped. Again from the same spot, a few times.
-        if ((exo.currentPosition > 0 || exo.duration != C.TIME_UNSET) && e.errorCode in 2000..2999 && retries < 3) {
+        if (opened && e.errorCode in 2000..2999 && retries < 3) {
             retries++
             val now = p
             lifecycleScope.launch {
@@ -210,6 +213,8 @@ class PhonePlayerActivity : ComponentActivity() {
         }
         if (link < p.links.lastIndex) {
             link++
+            opened = false
+            retries = 0
             open(at)
             return
         }
@@ -355,7 +360,7 @@ class PhonePlayerActivity : ComponentActivity() {
                     modifier = Modifier.align(if (ended) Alignment.Center else Alignment.CenterEnd).navigationBarsPadding().padding(20.dp),
                 ) { Text(if (finding) "Finding a source…" else "Next · S${next.season} E${next.episode}") }
             }
-            problem?.let { PhonePlayerProblem(it, retry = { link = 0; retries = 0; open(if (p.live) 0L else exo.currentPosition) }) { finishAndRemoveTask() } }
+            problem?.let { PhonePlayerProblem(it, retry = { link = 0; retries = 0; opened = false; open(if (p.live) 0L else exo.currentPosition) }) { finishAndRemoveTask() } }
         }
     }
 }

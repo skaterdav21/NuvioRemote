@@ -31,7 +31,6 @@ rugby/180659|Six Nations|6N|Rugby|6 Nations|
 rugby/289234|Rugby Test Matches|TESTS|Rugby|Summer Tour,Rugby Union,Test Match,Lions Tour|
 rugby/244293|The Rugby Championship|TRC|Rugby|Rugby Championship|
 rugby/164205|Rugby World Cup|RWC|Rugby||
-rugby/17567|Nations Championship|NATIONS|Rugby|Autumn Nations,Autumn Internationals|
 rugby/289237|Women's Rugby World Cup|WRWC|Rugby||
 rugby/267979|Premiership Rugby|PREM|Rugby|Gallagher Prem,Gallagher Premiership|
 rugby/270557|United Rugby Championship|URC|Rugby|URC|

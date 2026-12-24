@@ -346,7 +346,7 @@ private fun DayTile(offset: Int, on: Boolean, onClick: () -> Unit) {
 internal fun HubChip(label: String, on: Boolean, onClick: () -> Unit) {
     FilterChip(
         selected = on, onClick = onClick, shape = CircleShape,
-        label = { Text(label, maxLines = 1, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium) },
+        label = { Text(label, Modifier.padding(vertical = 4.dp), maxLines = 2, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium) },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = Hub.Card, labelColor = Color.White,
             selectedContainerColor = Color.White, selectedLabelColor = Color.Black,
