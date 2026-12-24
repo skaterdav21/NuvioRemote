@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import dev.nuvioremote.screen.HereScreen
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,7 +95,8 @@ object DlnaFinder {
                 for (info in seen) {
                     val (host, port) = resolve(nsd, info) ?: continue
                     val r = withContext(Dispatchers.IO) { describe("http://$host:$port/nuvio/description.xml") } ?: continue
-                    if (!r.isOwn) continue
+                    // Not this phone itself: it's in the lists as "This phone".
+                    if (!r.isOwn || r.udn.removePrefix("uuid:") == HereScreen.id(app)) continue
                     out += r.copy(location = Dlna.ownLocation(r))
                     if (wanted.isNotEmpty() && out.mapNotNull { Dlna.ownId(it.location) }.containsAll(wanted)) break
                 }

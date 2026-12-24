@@ -11,7 +11,7 @@ import java.net.Socket
 import java.util.concurrent.Executors
 
 /** The party screen's small web server, announced on the Wi-Fi so the phone running the party finds it. */
-class ScreenServer(context: Context, private val name: String, private val protocol: ScreenProtocol) {
+class ScreenServer(context: Context, private val name: String, private val protocol: ScreenProtocol, private val announce: Boolean = true) {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val pool = Executors.newCachedThreadPool { Thread(it, "party-screen").apply { isDaemon = true } }
     private var server: ServerSocket? = null
@@ -36,7 +36,7 @@ class ScreenServer(context: Context, private val name: String, private val proto
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, code: Int) {}
         }
-        runCatching {
+        if (announce) runCatching {
             nsd.registerService(
                 NsdServiceInfo().apply { serviceName = name; serviceType = Dlna.OWN_SERVICE; port = s.localPort },
                 NsdManager.PROTOCOL_DNS_SD, listener,
@@ -100,8 +100,8 @@ class ScreenServer(context: Context, private val name: String, private val proto
         return null
     }
 
-    private companion object {
+    companion object {
         const val PORT = 7272
-        const val MAX_BODY = 262_144
+        private const val MAX_BODY = 262_144
     }
 }

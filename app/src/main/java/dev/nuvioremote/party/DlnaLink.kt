@@ -39,6 +39,13 @@ class DlnaLink(override val host: String, private var location: String?) : TvCon
     @Volatile var away = false
         private set
 
+    /** This phone's own screen listens somewhere else after it was closed. */
+    fun moved(to: String) {
+        if (to == location && renderer != null) return
+        location = to
+        renderer = null
+    }
+
     override suspend fun connect() {
         if (renderer != null) return
         val loc = location ?: DlnaFinder.find(host)?.location ?: throw IOException("No TV player answers at $host")

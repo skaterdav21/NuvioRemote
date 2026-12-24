@@ -57,6 +57,9 @@
             android:name=".screen.PartyScreenActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:taskAffinity="dev.nuvioremote.screen"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
         <!-- Plays on this phone: a film, a channel, a YouTube video. -->
         <activity

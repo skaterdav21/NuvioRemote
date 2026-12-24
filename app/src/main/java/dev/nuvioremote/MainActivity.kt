@@ -951,7 +951,8 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         // Live TV and YouTube, over Home, under the party bar.
         LaunchedEffect(MainActivity.pendingSection) {
             MainActivity.pendingSection?.let {
-                remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings") }
+                if (it == "party") remote.partySheet = true
+                else remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings") }
                 MainActivity.pendingSection = null
             }
         }

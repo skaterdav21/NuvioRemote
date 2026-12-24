@@ -9,6 +9,8 @@ import dev.nuvioremote.Title
 import dev.nuvioremote.TvFinder
 import dev.nuvioremote.TvLink
 import dev.nuvioremote.account.WatchSaver
+import dev.nuvioremote.screen.HereScreen
+import dev.nuvioremote.screen.HereScreen.isHere
 import dev.nuvioremote.account.WatchTracker
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.sync.Clock
@@ -743,6 +745,15 @@ object Party {
         }
     }
 
+    /** This phone's picture is in sight again: back in, if it was dropped while it was away. */
+    internal fun hereAgain() {
+        if (!::app.isInitialized) return
+        scope.launch {
+            val r = runs[HereScreen.HOST] ?: return@launch
+            if (phase == Phase.Playing && r.error != null) addTv(r.member)
+        }
+    }
+
     /** Go with the TVs that are ready; the others join when they play. */
     fun startNow() {
         scope.launch { startNow = true }
@@ -913,7 +924,7 @@ object Party {
     /** iPads get new addresses from the Wi-Fi now and then: finds the picked ones again by their id. */
     private suspend fun followScreens() {
         val lost = coroutineScope {
-            group().filter { it.screenId != null }.map { m -> async { m.takeIf { DlnaFinder.ownAt(it.location!!) == null } } }.awaitAll()
+            group().filter { it.screenId != null && !it.isHere }.map { m -> async { m.takeIf { DlnaFinder.ownAt(it.location!!) == null } } }.awaitAll()
         }.filterNotNull()
         if (lost.isEmpty()) return
         val found = DlnaFinder.ownScreens(2_500, lost.mapNotNull { it.screenId }.toSet()).associateBy { Dlna.ownId(it.location) }
@@ -1104,7 +1115,9 @@ object Party {
             r.status = "Connecting…"
             publish()
             val own = r.member.screenId != null
-            if (own) {
+            if (r.member.isHere) {
+                link.moved(HereScreen.open(app))
+            } else if (own) {
                 DlnaFinder.ownAt(r.member.location!!) ?: error("Open Nuvio Remote's watch party screen on it")
             } else if (DlnaFinder.renderers.none { it.host == r.host } && DlnaFinder.search().none { it.host == r.host }) {
                 // Off or asleep: Wake-on-LAN, then wait for its player to answer.
@@ -1874,7 +1887,7 @@ object Party {
         }
         when {
             r.error != null -> set(r.error.orEmpty(), Tone.Bad)
-            r.away -> set("Away, the others play on", Tone.Wait, "Open Nuvio Remote on it to catch up")
+            r.away -> set("Away, the others play on", Tone.Wait, if (r.member.isHere) "Tap to come back in" else "Open Nuvio Remote on it to catch up")
             (link as? PartyLink)?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
             r.unreachableSince > 0L -> set("Can't reach the TV", Tone.Bad)
             !t.joined -> when {

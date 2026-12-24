@@ -84,7 +84,7 @@ fun CastSheet(remote: Remote, pick: PartyPick) {
                 if (DlnaFinder.searching || remote.lookingForTvs) LoadingIndicator(Modifier.size(28.dp))
                 else TextButton(onClick = { scope.launch { remote.searchTvs(); DlnaFinder.search() } }) { Text("Search again") }
             }
-            dev.nuvioremote.watch.PhoneRow { pickTv(dev.nuvioremote.screen.OnPhone.member) }
+            dev.nuvioremote.watch.PhoneRow("Plays right here") { pickTv(dev.nuvioremote.screen.OnPhone.member) }
             if (rows.isEmpty()) {
                 Text(
                     if (DlnaFinder.searching) "Looking for screens on this Wi-Fi…"

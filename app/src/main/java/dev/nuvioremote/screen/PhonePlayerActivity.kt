@@ -109,6 +109,7 @@ class PhonePlayerActivity : ComponentActivity() {
         Look.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         exo = ScreenPlayer.build(applicationContext, http)
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setPreferredAudioLanguages("en").build()
         exo.addListener(object : Player.Listener {

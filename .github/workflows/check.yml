@@ -43,7 +43,7 @@ jobs:
           adb uninstall com.dave.nuvioremote || true; adb logcat -c
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest,dev.nuvioremote.PhonePlayerTest,dev.nuvioremote.SendToSeveralTest,dev.nuvioremote.SportsFeedTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
+          adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest,dev.nuvioremote.PhonePlayerTest,dev.nuvioremote.HereScreenTest,dev.nuvioremote.SendToSeveralTest,dev.nuvioremote.SportsFeedTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
           adb logcat -d -s SportsFeedTest PhonePlayerTest | cut -c1-1500
           grep -q "^OK (" engine.log
       - name: Publish the screenshots as the android-shots pre-release

@@ -63,6 +63,10 @@ plays. On a title's page, the switch under Play sets where Play and the episodes
 in a small window when you leave with Home, tries the next source when one is refused (and `.m3u8` when an Xtream channel's `.ts` is),
 offers the next episode, and saves the spot to Continue Watching.
 
+In a **watch party** this phone can be a screen too (3.49): tick *This phone* with the TVs, or *Join in here* while one plays. It opens
+the party screen on the phone that runs the party ([HereScreen.kt](app/src/main/java/dev/nuvioremote/screen/HereScreen.kt)), kept in
+step like any other screen, in a small window while you use the remote. Closed, it leaves and the TVs play on.
+
 ## Sports (3.47)
 
 Read the way Nuvio Launcher reads it: ESPN's public scoreboards, one request per league **and day** (ESPN refuses a range

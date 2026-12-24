@@ -76,6 +76,8 @@ import dev.nuvioremote.party.DlnaFinder
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.FilterChip
 import dev.nuvioremote.party.Party
+import dev.nuvioremote.screen.HereScreen
+import dev.nuvioremote.screen.HereScreen.isHere
 import dev.nuvioremote.party.Power
 import dev.nuvioremote.party.PartyCheck
 import kotlinx.coroutines.async
@@ -164,7 +166,17 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 party.media?.let { NowPlaying(remote, it, party) }
                 SoundCard(party)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (tv in party.tvs) TvStatusRow(tv) { Party.removeTv(tv.host, stop = true) }
+                    val context = LocalContext.current
+                    for (tv in party.tvs) TvStatusRow(
+                        tv, open = if (tv.host == HereScreen.HOST && tv.tone != Party.Tone.Bad) ({ remote.partySheet = false; dev.nuvioremote.screen.PartyScreenActivity.openHere(context) }) else null,
+                    ) { Party.removeTv(tv.host, stop = true) }
+                    val m = party.media
+                    if (m != null && party.tvs.none { it.host == HereScreen.HOST && it.tone != Party.Tone.Bad }) {
+                        dev.nuvioremote.watch.PhoneRow("Join in here, in step with the others") {
+                            remote.partySheet = false
+                            remote.addToParty(m, HereScreen.member(context))
+                        }
+                    }
                     TextButton(onClick = { Party.end() }) { Text("Let go: end the party, screens play on") }
                 }
                 if (party.canStartNow) {
@@ -297,7 +309,7 @@ private fun PartyCheckSection(party: Party.View) {
     val results = remember { androidx.compose.runtime.mutableStateMapOf<String, List<PartyCheck.Line>>() }
     var running by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
-    val canCheck = party.members.isNotEmpty() && !party.active && !running
+    val canCheck = party.members.any { !it.isHere } && !party.active && !running
 
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Surface(
@@ -305,7 +317,7 @@ private fun PartyCheckSection(party: Party.View) {
                 running = true
                 results.clear()
                 scope.launch {
-                    party.members.map { m ->
+                    party.members.filterNot { it.isHere }.map { m ->
                         async { PartyCheck.run(context, m) { lines -> results[m.host] = lines } }
                     }.awaitAll()
                     running = false
@@ -463,8 +475,8 @@ private fun NextEpisodeButton(remote: Remote, m: Party.Media) {
 }
 
 @Composable
-private fun TvStatusRow(tv: Party.TvView, stop: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun TvStatusRow(tv: Party.TvView, open: (() -> Unit)? = null, stop: () -> Unit) {
+    Row(if (open == null) Modifier else Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = open), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(toneColor(tv.tone)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -496,7 +508,9 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     val players = DlnaFinder.renderers.filter { r -> boxes.none { it.host == r.host } }
     val found = boxes.map { Party.Member(it.host, it.name) } +
         players.map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) }
-    val rows = found + party.members.filter { m -> found.none { it.host == m.host } }
+    val here = HereScreen.member(LocalContext.current)
+    val others = found + party.members.filter { m -> !m.isHere && found.none { it.host == m.host } }
+    val rows = listOf(here) + others
     val scope = rememberCoroutineScope()
     // Smart TVs: how the search went, and a way to look again (a TV just turned on).
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -521,7 +535,8 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     var waking by remember { mutableStateOf(false) }
     var macFor by remember { mutableStateOf<Party.Member?>(null) }
     var powerNote by remember { mutableStateOf<String?>(null) }
-    if (party.members.isNotEmpty()) {
+    val tvs = party.members.filterNot { it.isHere }
+    if (tvs.isNotEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 powerNote ?: "Turn on every TV in the party",
@@ -532,8 +547,8 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                 onClick = {
                     waking = true
                     scope.launch {
-                        val sent = Power.wakeAll(party.members)
-                        val missing = party.members.filter { sent[it.host] != true }
+                        val sent = Power.wakeAll(tvs)
+                        val missing = tvs.filter { sent[it.host] != true }
                         powerNote = if (missing.isEmpty()) "Turning on… (smart TVs take about 15 s)"
                         else "Couldn't wake: " + missing.joinToString { it.name.ifBlank { it.host } }
                         kotlinx.coroutines.delay(15_000)
@@ -551,18 +566,17 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
         }
     }
     macFor?.let { m -> MacDialog(m, onDone = { macFor = null }) }
-    if (rows.isEmpty()) {
+    if (others.isEmpty()) {
         Text(
             if (remote.lookingForTvs || DlnaFinder.searching) "Looking for TVs on your Wi-Fi…"
             else "No TVs found on this Wi-Fi: Android TV boxes need USB debugging on, smart TVs need to be on.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        return
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (m in rows) {
             val on = m.host in picked
-            val seen = found.any { it.host == m.host }
+            val seen = m.isHere || found.any { it.host == m.host }
             val renderer = DlnaFinder.renderers.firstOrNull { it.host == m.host }
             Surface(
                 onClick = {
@@ -578,12 +592,12 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                         checked = on, onCheckedChange = null,
                         colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
                     )
-                    Icon(AppIcons.Tv, null, Modifier.size(20.dp))
+                    Icon(if (m.isHere) AppIcons.Phone else AppIcons.Tv, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            listOfNotNull(
+                            if (m.isHere) "Plays right here, in step with the others" else listOfNotNull(
                                 if (m.screenId != null) {
                                     renderer?.model ?: "Tablet"
                                 } else if (m.kind == Party.Kind.Tv) {

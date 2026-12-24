@@ -77,6 +77,8 @@ import dev.nuvioremote.Remote
 import dev.nuvioremote.account.NuvioAccount
 import dev.nuvioremote.party.DlnaFinder
 import dev.nuvioremote.party.Party
+import dev.nuvioremote.screen.HereScreen
+import dev.nuvioremote.screen.HereScreen.isHere
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -127,13 +129,16 @@ fun SendToSheet(
     }
     val (tvRows, tvSeen) = screens?.let { s -> s to s.map { it.host }.toSet() } ?: targets(remote)
     val pcs = if (withComputers) Computers.found.map { Party.Member(Computers.hostOf(it), it.name) } else emptyList()
-    val rows = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
-    val seen = tvSeen + pcs.map { it.host }
-    val seenRows = rows.filter { it.host in seen }
-    val last = remote.lastCast
+    val here = remember { HereScreen.member(context) }
+    val others = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
+    val seen = tvSeen + pcs.map { it.host } + here.host
     // The list picked last time is ticked again; screens not on the Wi-Fi now stay in it for next time.
     val prefs = remember { context.getSharedPreferences("cast", Context.MODE_PRIVATE) }
     var several by remember { mutableStateOf(onGroup != null && prefs.getBoolean("several", false)) }
+    // With several, this phone is one of them.
+    val rows = if (several) listOf(here) + others else others
+    val seenRows = rows.filter { it.host in seen }
+    val last = remote.lastCast
     var ticked by remember { mutableStateOf(prefs.getStringSet("group", emptySet()).orEmpty().toSet()) }
     var inStep by remember { mutableStateOf(prefs.getBoolean("inStep", true)) }
     fun key(m: Party.Member) = m.screenId ?: m.host
@@ -156,8 +161,9 @@ fun SendToSheet(
                 if (DlnaFinder.searching || remote.lookingForTvs) LoadingIndicator(Modifier.size(28.dp))
                 else TextButton(onClick = { scope.launch { remote.searchTvs(); DlnaFinder.search() } }) { Text("Search again") }
             }
-            if (onHere != null) PhoneRow(onHere)
-            if (rows.isEmpty()) {
+            if (onHere != null && !several) PhoneRow("Plays right here", onHere)
+            if (adding != null && here.host !in adding) PhoneRow("Plays right here, in step with the others") { onPick(here) }
+            if (others.isEmpty()) {
                 Text(
                     "No TV on this Wi-Fi yet. Is it on, and the phone on the same Wi-Fi?",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -210,7 +216,7 @@ fun SendToSheet(
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            Icon(if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Icon(if (m.isHere) AppIcons.Phone else if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -218,7 +224,7 @@ fun SendToSheet(
                             Text(
                                 listOfNotNull(
                                     if (!several && m.host == last?.host) "Last used" else null,
-                                    if (m.screenId != null) "iPad, tablet or PC" else if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
+                                    if (m.isHere) "Plays right here" else if (m.screenId != null) "iPad, tablet or PC" else if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
                                     if (m.host in seen) null else "not seen right now",
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -243,7 +249,7 @@ fun SendToSheet(
 
 /** "This phone" among the screens. */
 @Composable
-internal fun PhoneRow(onClick: () -> Unit) {
+internal fun PhoneRow(under: String, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
@@ -252,7 +258,7 @@ internal fun PhoneRow(onClick: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("This phone", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text("Plays right here", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(under, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

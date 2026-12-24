@@ -218,6 +218,7 @@ class TextFitTest {
         "sources-phone" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = dev.nuvioremote.screen.OnPhone.member, manual = true), idle) },
         "tv-settings" to host { dev.nuvioremote.watch.TvSettingsScreen(it) {} },
         "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },
+        "add-device" to host { SendToSheet(it, show.name, "It joins at the same spot. Nothing stops on the others.", "A note.", {}, adding = setOf("10.0.0.9")) {} },
         "party-idle" to host { PartySheet(it, idle) },
         "party-playing" to host { PartySheet(it, playing) },
         "party-next-offered" to host { PartySheet(it, offering) },

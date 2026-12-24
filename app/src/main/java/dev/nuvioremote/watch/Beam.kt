@@ -7,6 +7,8 @@ import dev.nuvioremote.Meta
 import dev.nuvioremote.TvLink
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.party.Party
+import dev.nuvioremote.screen.HereScreen.isHere
+import dev.nuvioremote.screen.OnPhone
 import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -84,12 +86,14 @@ object Beam {
 
     /** What happened, in a line for the screen. */
     suspend fun channel(context: Context, c: LiveTv.Channel, target: Party.Member): String {
+        if (target.isHere) { OnPhone.channel(context, c); return "${c.name} on this phone" }
         if (inLauncher(context, c, target)) return "${c.name} is on in Nuvio Launcher"
         cast(context, media(c), listOf(target))
         return "Playing ${c.name}"
     }
 
     suspend fun video(context: Context, v: Tube.Video, target: Party.Member): String {
+        if (target.isHere) { OnPhone.video(context, v); return "Playing on this phone" }
         inYouTube(context, v, target)?.let { return "Playing in $it" }
         cast(context, media(v), listOf(target))
         return "Playing on the TV's player"
@@ -98,7 +102,9 @@ object Beam {
     /** A channel on several screens: each in its own Live TV where it has one, the rest as one party. */
     suspend fun channel(context: Context, c: LiveTv.Channel, tvs: List<Party.Member>): String {
         val rest = apart(tvs) { inLauncher(context, c, it) }
-        if (rest.isNotEmpty()) cast(context, media(c), rest)
+        // Only this phone left: nothing to keep in step, so it plays in the phone's own player.
+        if (rest.singleOrNull()?.isHere == true) OnPhone.channel(context, c)
+        else if (rest.isNotEmpty()) cast(context, media(c), rest)
         return "${c.name} on ${count(tvs)}"
     }
 
@@ -108,12 +114,14 @@ object Beam {
      * without one play the link, together.
      */
     suspend fun video(context: Context, v: Tube.Video, tvs: List<Party.Member>, together: Boolean): String {
+        tvs.singleOrNull()?.takeIf { it.isHere }?.let { return video(context, v, it) }
         if (together) {
             cast(context, media(v), tvs)
             return "Watch party on ${count(tvs)}"
         }
         val rest = apart(tvs) { inYouTube(context, v, it) != null }
-        if (rest.isNotEmpty()) cast(context, media(v), rest)
+        if (rest.singleOrNull()?.isHere == true) OnPhone.video(context, v)
+        else if (rest.isNotEmpty()) cast(context, media(v), rest)
         return "Playing on ${count(tvs)}"
     }
 
