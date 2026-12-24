@@ -48,6 +48,16 @@ class TestVideoServer private constructor(private val context: Context) {
         return base(tvHost) + "/relay/$token/$safe"
     }
 
+    private val hls = HlsRelay { lastRequest = System.currentTimeMillis() }
+
+    /** A stream that comes as a playlist, led through this phone in one quality (see [HlsRelay]). */
+    @Synchronized
+    fun streamFor(tvHost: String, url: String, headers: Map<String, String>): String {
+        streaming = true
+        return base(tvHost) + hls.add(url, headers)
+    }
+    @Volatile private var streaming = false
+
     private fun base(tvHost: String): String {
         val s = server ?: start()
         lastRequest = System.currentTimeMillis()
@@ -69,9 +79,10 @@ class TestVideoServer private constructor(private val context: Context) {
             while (!s.isClosed) {
                 Thread.sleep(30_000)
                 // A paused party can sit for a while: keep relayed sources up for hours.
-                val idle = if (relays.isEmpty()) IDLE_MS else 4 * 3600_000L
+                val idle = if (relays.isEmpty() && !streaming) IDLE_MS else 4 * 3600_000L
                 if (System.currentTimeMillis() - lastRequest > idle) {
                     relays.clear()
+                    streaming = false
                     stop(s)
                 }
             }
@@ -106,6 +117,11 @@ class TestVideoServer private constructor(private val context: Context) {
         val parts = request.split(' ')
         val out = it.getOutputStream().buffered()
         val path = parts.getOrNull(1)?.substringBefore('?').orEmpty()
+        if (hls.has(path)) {
+            // The screen closed the connection (a jump), or the source dropped: nothing to answer.
+            try { hls.answer(path, parts[0] == "HEAD", range, out) } catch (e: java.io.IOException) { }
+            return
+        }
         if (path.startsWith("/relay/")) {
             val relay = relays[path.removePrefix("/relay/").substringBefore('/')]
             if (relay == null) {

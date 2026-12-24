@@ -87,6 +87,26 @@ class HereScreenTest {
         assertTrue(tv.on && Party.view.value.active)
     }
 
+    /** What YouTube gives: many qualities, sound apart. Through the phone's relay, on the party screen a tablet has too. */
+    @Test
+    fun aYouTubeStream() {
+        val own = inst.context.assets
+        val files = own.list("yt")!!.associate { "/$it" to own.open("yt/$it").use { f -> f.readBytes() } }
+        val master = buildString {
+            append("#EXTM3U\n#EXT-X-MEDIA:URI=\"/a.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES\n")
+            for ((h, codec) in listOf(144 to "avc1.64001f", 720 to "avc1.64001f", 1080 to "vp09.00.40.08")) append("#EXT-X-STREAM-INF:BANDWIDTH=${h * 1000},CODECS=\"$codec,mp4a.40.2\",RESOLUTION=${h * 16 / 9}x$h,AUDIO=\"234\"\n${if (h == 720) "/v.m3u8" else "/none.m3u8"}\n")
+        }
+        val youtube = FakeServer(files + ("/index.m3u8" to master.toByteArray())) { _, _ -> 404 to "{}" }
+        try {
+            val url = TestVideoServer.get(context).streamFor("127.0.0.1", youtube.url + "/index.m3u8", mapOf("User-Agent" to "x"))
+            val m = Party.Media(Meta.Item("yt:abc", "A video", false), source = Source("YouTube", "A video", "", url, filename = "abc.m3u8"))
+            Party.group(context, m, listOf(tv.member, HereScreen.member(context)))
+            until("it plays with sound and picture") { together() && phone { it.videoSize.width > 0 && it.audioFormat != null } == true }
+        } finally {
+            youtube.close()
+        }
+    }
+
     @Test
     fun startsWithTheTvs() {
         Party.group(context, movie, listOf(tv.member, HereScreen.member(context)))

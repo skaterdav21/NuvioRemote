@@ -53,6 +53,7 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
     private var retries = 0
     private var volume = 100
     private var askSound = false
+    private var refused = false
     /** This screen's part of the party's sound: 0 when it's in another room. */
     var level by mutableIntStateOf(100)
         private set
@@ -89,13 +90,23 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
             tellAwayOnce = false
             retries = 0
             problem = null
+            refused = false
             ended = false
             http.setDefaultRequestProperties(headers)
             exo.setPlaybackSpeed(1f)
             level = 100         // a new video has sound until the phone says otherwise
             loud()
-            exo.setMediaItem(MediaItem.Builder().setUri(url).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build())
-            exo.prepare()
+            try {
+                exo.setMediaItem(MediaItem.Builder().setUri(url).setMediaMetadata(MediaMetadata.Builder().setTitle(title).build()).build())
+                exo.prepare()
+            } catch (e: RuntimeException) {
+                // A kind of link this player has no part for: said here and to the phone, which tries another.
+                refused = true
+                exo.stop()
+                exo.clearMediaItems()
+                problem = "This device can't play that kind of source"
+                hideAfter(20_000)
+            }
             exo.playWhenReady = !hidden
             showing = true
             opened++
@@ -140,7 +151,7 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
     }
 
     private fun read(forState: Boolean): ScreenProtocol.State {
-        val failed = exo.playerError != null
+        val failed = refused || exo.playerError != null
         val transport = when {
             away || hidden -> Dlna.OWN_AWAY
             failed -> "STOPPED"
@@ -199,7 +210,7 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
     private fun hideAfter(ms: Long) {
         val was = opened
         main.postDelayed({
-            if (opened == was && (url.isEmpty() || ended || exo.playerError != null)) showing = false
+            if (opened == was && (url.isEmpty() || ended || refused || exo.playerError != null)) showing = false
         }, ms)
     }
 

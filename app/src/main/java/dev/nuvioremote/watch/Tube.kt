@@ -99,31 +99,34 @@ object Tube {
     fun idIn(text: String): String? =
         Regex("""(?:v=|youtu\.be/|/shorts/|/live/|/embed/)([\w-]{11})""").find(text)?.groupValues?.get(1)
 
-    /**
-     * A link any player can open: the best single file with sound (YouTube offers these only up to 360p or 720p;
-     * higher qualities are split into video and sound), or the live stream's HLS. Null when there's none.
-     */
-    suspend fun playable(v: Video): Pair<String, Boolean>? = withContext(Dispatchers.IO) {
+    /** What a player says it is when it asks YouTube for the links below: the app they were given to. */
+    val headers: Map<String, String> by lazy {
+        mapOf("User-Agent" to org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(Localization("en", "US")))
+    }
+
+    /** One video's links for other screens: the playlist with every quality, and the single file (up to 360p or 720p), where there is one. */
+    data class Links(val hls: String?, val file: String?, val live: Boolean)
+
+    suspend fun sources(v: Video): Links = withContext(Dispatchers.IO) {
         init()
         val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
         val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
-        if (live) return@withContext info.hlsUrl?.takeIf { it.isNotBlank() }?.let { it to true }
-        val muxed = info.videoStreams
+        val file = info.videoStreams
             .filter { it.isUrl && !it.isVideoOnly && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-            .maxByOrNull { it.height }
-        muxed?.content?.let { it to false } ?: info.hlsUrl?.takeIf { it.isNotBlank() }?.let { it to false }
+            .maxByOrNull { it.height }?.content
+        Links(info.hlsUrl?.trimEnd('?')?.takeIf { it.isNotBlank() }, file.takeIf { !live }, live)
     }
 
     /**
-     * For playing on this phone: the best picture up to 1080p with the best sound beside it (YouTube keeps those
-     * apart), then the single file [playable] gives. A live stream has its own link.
+     * For playing on this phone: the playlist, whose quality follows the connection; then the best picture up to 1080p
+     * with the best sound beside it (YouTube keeps those apart), then the single file.
      */
     suspend fun links(v: Video): List<dev.nuvioremote.screen.OnPhone.Link> = withContext(Dispatchers.IO) {
         init()
         val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
-        fun link(url: String, audio: String? = null, hls: Boolean = false) = dev.nuvioremote.screen.OnPhone.Link(url, audioUrl = audio, hls = hls)
+        fun link(url: String, audio: String? = null, hls: Boolean = false) = dev.nuvioremote.screen.OnPhone.Link(url, headers, audioUrl = audio, hls = hls)
         val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
-        val hls = info.hlsUrl?.takeIf { it.isNotBlank() }?.let { link(it, hls = true) }
+        val hls = info.hlsUrl?.trimEnd('?')?.takeIf { it.isNotBlank() }?.let { link(it, hls = true) }
         if (live) return@withContext listOfNotNull(hls)
         fun plain(s: org.schabi.newpipe.extractor.stream.Stream) = s.isUrl && s.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
         val sound = info.audioStreams.filter(::plain).maxByOrNull { it.averageBitrate }?.content
@@ -131,7 +134,7 @@ object Tube {
             // H.264 plays on every phone; at the same size it goes first.
             .maxWithOrNull(compareBy({ it.height }, { if (it.codec.orEmpty().startsWith("avc")) 1 else 0 }))?.content
         val single = info.videoStreams.filter { plain(it) && !it.isVideoOnly }.maxByOrNull { it.height }?.content
-        listOfNotNull(if (picture != null && sound != null) link(picture, sound) else null, single?.let { link(it) }, hls)
+        listOfNotNull(hls, if (picture != null && sound != null) link(picture, sound) else null, single?.let { link(it) })
     }
 
     fun duration(seconds: Long): String {

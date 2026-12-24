@@ -7,6 +7,7 @@ import dev.nuvioremote.Meta
 import dev.nuvioremote.TvLink
 import dev.nuvioremote.addons.Source
 import dev.nuvioremote.party.Party
+import dev.nuvioremote.party.TestVideoServer
 import dev.nuvioremote.screen.HereScreen.isHere
 import dev.nuvioremote.screen.OnPhone
 import dev.nuvioremote.sync.Wire
@@ -74,13 +75,22 @@ object Beam {
     private fun media(c: LiveTv.Channel) =
         Party.Media(item = Meta.Item("live:" + c.key, c.name, false, poster = c.logo), source = Source("Live TV", c.name, c.group, c.url, c.headers))
 
-    private suspend fun media(v: Tube.Video): Party.Media {
-        val (url, live) = Tube.playable(v) ?: error("YouTube didn't give a link for that video.")
-        // The links say nothing about the file; TVs want to know what it is before they take it.
-        val hls = live || url.contains(".m3u8") || url.contains("/manifest/")
+    /**
+     * A YouTube video for [tvs], through this phone: YouTube's links are made for the device that asked, and what it gives
+     * is often a playlist that only some players manage. Those get one clean stream of it. A smart TV's own player seldom
+     * takes playlists: with one of those along, the single file goes first.
+     */
+    private suspend fun media(context: Context, v: Tube.Video, tvs: List<Party.Member>): Party.Media {
+        val l = Tube.sources(v)
+        val host = tvs.firstOrNull { !it.isHere }?.host ?: error("No screen to play on")
+        val server = TestVideoServer.get(context)
+        val hls = l.hls?.let { Source("YouTube", v.title, v.channel, withContext(Dispatchers.IO) { server.streamFor(host, it, Tube.headers) }, filename = v.id + ".m3u8") }
+        val file = l.file?.let { Source("YouTube", v.title, v.channel, withContext(Dispatchers.IO) { server.relayFor(host, it, Tube.headers, v.id + ".mp4", "video/mp4") }, filename = v.id + ".mp4") }
+        val smart = tvs.any { it.kind == Party.Kind.Tv && it.screenId == null }
+        val all = if (smart) listOfNotNull(file, hls) else listOfNotNull(hls, file)
         return Party.Media(
             item = Meta.Item("yt:" + v.id, v.title, false, poster = v.thumb),
-            source = Source("YouTube", v.title, v.channel, url, filename = v.id + if (hls) ".m3u8" else ".mp4"),
+            source = all.firstOrNull() ?: error("YouTube didn't give a link for that video."), alternates = all.drop(1),
         )
     }
 
@@ -95,7 +105,7 @@ object Beam {
     suspend fun video(context: Context, v: Tube.Video, target: Party.Member): String {
         if (target.isHere) { OnPhone.video(context, v); return "Playing on this phone" }
         inYouTube(context, v, target)?.let { return "Playing in $it" }
-        cast(context, media(v), listOf(target))
+        cast(context, media(context, v, listOf(target)), listOf(target))
         return "Playing on the TV's player"
     }
 
@@ -116,12 +126,12 @@ object Beam {
     suspend fun video(context: Context, v: Tube.Video, tvs: List<Party.Member>, together: Boolean): String {
         tvs.singleOrNull()?.takeIf { it.isHere }?.let { return video(context, v, it) }
         if (together) {
-            cast(context, media(v), tvs)
+            cast(context, media(context, v, tvs), tvs)
             return "Watch party on ${count(tvs)}"
         }
         val rest = apart(tvs) { inYouTube(context, v, it) != null }
         if (rest.singleOrNull()?.isHere == true) OnPhone.video(context, v)
-        else if (rest.isNotEmpty()) cast(context, media(v), rest)
+        else if (rest.isNotEmpty()) cast(context, media(context, v, rest), rest)
         return "Playing on ${count(tvs)}"
     }
 
