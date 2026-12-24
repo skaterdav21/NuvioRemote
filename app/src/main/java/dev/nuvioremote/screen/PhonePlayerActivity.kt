@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +102,7 @@ class PhonePlayerActivity : ComponentActivity() {
     /** The episode after this one, once known. */
     private var following by mutableStateOf<Meta.Episode?>(null)
     private var finding by mutableStateOf(false)
+    private var choosing by mutableStateOf(false)
     private var shape = Rational(16, 9)
 
     private var tracker: WatchTracker? = null
@@ -326,6 +329,8 @@ class PhonePlayerActivity : ComponentActivity() {
         if (show) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
     }
 
+    private fun canChange(p: OnPhone.Play) = p.media?.item?.id?.startsWith("tt") == true
+
     @Composable
     private fun Screen() {
         val p = play ?: return
@@ -353,7 +358,9 @@ class PhonePlayerActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxSize(),
             )
             if (small) return@Box
-            if (controls || problem != null || ended) PhonePlayerTop(p.title, p.subtitle, p.live, Modifier.align(Alignment.TopStart)) { finishAndRemoveTask() }
+            if (controls || problem != null || ended) PhonePlayerTop(
+                p.title, p.subtitle, p.live, Modifier.align(Alignment.TopStart), source = if (canChange(p)) ({ choosing = true }) else null,
+            ) { finishAndRemoveTask() }
             val next = following
             if (next != null && p.media?.source != null && problem == null && (controls || ended || closing)) {
                 Button(
@@ -361,13 +368,20 @@ class PhonePlayerActivity : ComponentActivity() {
                     modifier = Modifier.align(if (ended) Alignment.Center else Alignment.CenterEnd).navigationBarsPadding().padding(20.dp),
                 ) { Text(if (finding) "Finding a source…" else "Next · S${next.season} E${next.episode}") }
             }
-            problem?.let { PhonePlayerProblem(it, retry = { link = 0; retries = 0; opened = false; open(if (p.live) 0L else exo.currentPosition) }) { finishAndRemoveTask() } }
+            val m = p.media
+            if (choosing && m != null) dev.nuvioremote.ChangeSourceSheet(m, close = { choosing = false }) { s, more ->
+                choosing = false
+                // Not opened yet: from where it was to start.
+                val at = exo.currentPosition.takeIf { it > 0 && !ended } ?: p.startMs
+                begin(OnPhone.of(m.copy(source = s, alternates = more, startMs = at)))
+            }
+            problem?.let { PhonePlayerProblem(it, other = if (canChange(p)) ({ choosing = true }) else null, retry = { link = 0; retries = 0; opened = false; open(if (p.live) 0L else exo.currentPosition) }) { finishAndRemoveTask() } }
         }
     }
 }
 
 @Composable
-internal fun PhonePlayerTop(title: String, subtitle: String, live: Boolean, modifier: Modifier = Modifier, close: () -> Unit) {
+internal fun PhonePlayerTop(title: String, subtitle: String, live: Boolean, modifier: Modifier = Modifier, source: (() -> Unit)? = null, close: () -> Unit) {
     Row(modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close", tint = Color.White) }
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -375,18 +389,20 @@ internal fun PhonePlayerTop(title: String, subtitle: String, live: Boolean, modi
             val under = listOfNotNull("Live".takeIf { live }, subtitle.ifBlank { null }).joinToString(" · ")
             if (under.isNotBlank()) Text(under, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (source != null) TextButton(onClick = source) { Text("Source", color = Color.White, fontWeight = FontWeight.Bold) }
     }
 }
 
 @Composable
-internal fun PhonePlayerProblem(text: String, retry: () -> Unit, close: () -> Unit) {
+internal fun PhonePlayerProblem(text: String, other: (() -> Unit)? = null, retry: () -> Unit, close: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
         Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White, textAlign = TextAlign.Center)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
             Button(onClick = retry) { Text("Try again") }
+            if (other != null) Button(onClick = other) { Text("Change source") }
             OutlinedButton(onClick = close) { Text("Close", color = Color.White) }
         }
     }

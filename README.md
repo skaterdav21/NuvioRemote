@@ -67,6 +67,10 @@ In a **watch party** this phone can be a screen too (3.49): tick *This phone* wi
 the party screen on the phone that runs the party ([HereScreen.kt](app/src/main/java/dev/nuvioremote/screen/HereScreen.kt)), kept in
 step like any other screen, in a small window while you use the remote. Closed, it leaves and the TVs play on.
 
+**Change source** (3.50), in the party sheet and as *Source* in the phone's player, lists your addons' sources again and goes on from the
+same spot. YouTube on several screens goes through the phone as one clean stream
+([HlsRelay.kt](app/src/main/java/dev/nuvioremote/party/HlsRelay.kt)).
+
 ## Sports (3.47)
 
 Read the way Nuvio Launcher reads it: ESPN's public scoreboards, one request per league **and day** (ESPN refuses a range

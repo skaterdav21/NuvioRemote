@@ -417,6 +417,14 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                     NextEpisodeButton(remote, m)
                 }
             }
+            // Also while it starts: a source that won't open is when it's wanted most.
+            var changing by remember { mutableStateOf(false) }
+            if (m.item.id.startsWith("tt")) TextButton(onClick = { changing = true }) {
+                Icon(AppIcons.Link, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Change source")
+            }
+            if (changing) ChangeSourceSheet(m, close = { changing = false }) { s, more -> changing = false; Party.changeSource(s, more) }
         }
     }
 }
@@ -940,18 +948,74 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
     }
 }
 
+/** Another source for what's playing, from your addons. It goes on from the same spot. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ChangeSourceSheet(m: Party.Media, close: () -> Unit, pick: (Source, List<Source>) -> Unit) {
+    val context = LocalContext.current
+    val addons = remember { dev.nuvioremote.addons.AddonStore(context).load() }
+    val type = if (m.item.series) "series" else "movie"
+    val id = Title(m.item.id, m.item.name, m.item.series, m.season, m.episode).videoId
+    val asking = addons.filter { it.serves(type, id) }
+    val answers = remember { mutableStateListOf<AddonClient.Answer>() }
+    LaunchedEffect(Unit) { for (a in asking) launch { answers += AddonClient.streams(a, type, id) } }
+    val loading = answers.size < asking.size
+    val sources = asking.flatMap { a -> answers.firstOrNull { it.addon == a }?.sources.orEmpty() }.sortedBy { !it.playable }
+    var quality by remember { mutableStateOf<String?>(null) }
+    val qualities = sources.mapNotNull { it.quality }.distinct()
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        LazyColumn(
+            Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Change source", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("It goes on from the same spot.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (loading) LoadingIndicator(Modifier.size(28.dp))
+                }
+            }
+            if (qualities.size > 1) item {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = quality == null, onClick = { quality = null }, label = { Text("All ${sources.size}") }, shape = CircleShape)
+                    for (q in qualities) FilterChip(
+                        selected = quality == q, onClick = { quality = if (quality == q) null else q },
+                        label = { Text("$q ${sources.count { it.quality == q }}") }, shape = CircleShape,
+                    )
+                }
+            }
+            if (!loading && sources.isEmpty()) item {
+                Text(
+                    if (addons.isEmpty()) "No addons yet: add yours under Addons for sources in the party sheet."
+                    else if (answers.any { it.error != null }) "Your addons didn't answer. Try again in a moment." else "None of your addons has a source for this.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            items(sources.filter { quality == null || it.quality == quality }) { s ->
+                // The links change each time they're asked for; the file's name stays.
+                val current = m.source?.let { it.url == s.url || it.filename != null && it.filename == s.filename && it.addon == s.addon } == true
+                SourceRow(s, current) { pick(s, SourceMatch.rank(s, sources).take(3)) }
+            }
+        }
+    }
+}
+
 /** A source: quality and badges, its label, the addon's description (file, size), the addon. */
 @Composable
-private fun SourceRow(s: Source, onClick: () -> Unit) {
+private fun SourceRow(s: Source, current: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         enabled = s.playable,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth().alpha(if (s.playable) 1f else 0.45f),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                if (current) Pill("Playing now", accent = true)
                 s.quality?.let { Pill(it, accent = true) }
                 for (t in s.tags.take(3)) Pill(t)
                 if (s.headers.isNotEmpty()) Pill("Needs MX Player")

@@ -70,6 +70,18 @@ class PhonePlayerTest {
     }
     private fun saved() = WatchSaver.decode(context.getSharedPreferences("watch_saver", Context.MODE_PRIVATE).getString("pending", "[]"))
 
+    /** What the Source button does with the pick: the same player goes on with it, from the spot. */
+    @Test
+    fun anotherSourceFromTheSameSpot() {
+        val m = Party.Media(Meta.Item("tt0133093", "The Matrix", false), source = dev.nuvioremote.addons.Source("A", "A", "", "x"), owner = "")
+        OnPhone.open(context, OnPhone.Play("The Matrix", "Movie", listOf(OnPhone.Link(film)), startMs = 50_000, media = m))
+        plays(50_000)
+        val at = player { it.currentPosition }!!
+        OnPhone.open(context, OnPhone.Play("The Matrix", "Movie", listOf(OnPhone.Link("$film?other")), startMs = at, media = m))
+        until("the other link") { player { it.currentMediaItem?.localConfiguration?.uri?.query == "other" } == true }
+        plays(at)
+    }
+
     @Test
     fun aLiveChannelEitherWay() {
         fun ch(path: String) = LiveTv.Channel(path, "P", "ESPN", "Sports", null, null, server.url + path, mapOf("User-Agent" to "UA/1"))

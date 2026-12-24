@@ -745,6 +745,19 @@ object Party {
         }
     }
 
+    /** The same film or episode from another source, on the same screens, from the spot it's at. */
+    fun changeSource(source: Source, alternates: List<Source>) {
+        scope.launch {
+            val m = media ?: return@launch
+            // Still starting (a source that won't open): where it was to start.
+            val at = clock?.positionAt(now())?.minus(2_000)?.coerceAtLeast(0L) ?: m.startMs
+            log(null, "another source at $at ms: ${source.label}")
+            begin(m.copy(source = source, alternates = alternates, startMs = at, adopt = null))
+            note("Changing the source…")
+            publish()
+        }
+    }
+
     /** This phone's picture is in sight again: back in, if it was dropped while it was away. */
     internal fun hereAgain() {
         if (!::app.isInitialized) return

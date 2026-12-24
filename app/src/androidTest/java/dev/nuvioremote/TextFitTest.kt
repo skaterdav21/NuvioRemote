@@ -211,10 +211,11 @@ class TextFitTest {
         "sports-teams" to host { dev.nuvioremote.watch.TeamsSheet(listOf(portland), dev.nuvioremote.watch.Sports.MAIN, {}) {} },
         "phone-player" to host {
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
-                dev.nuvioremote.screen.PhonePlayerProblem("The provider turned this channel away. It may be off the air, or your login may be in use on another screen.", {}) {}
-                dev.nuvioremote.screen.PhonePlayerTop("US: ESPN FHD (Backup) with a long name", "Sports", true) {}
+                dev.nuvioremote.screen.PhonePlayerProblem("The provider turned this channel away. It may be off the air, or your login may be in use on another screen.", other = {}, retry = {}) {}
+                dev.nuvioremote.screen.PhonePlayerTop("US: ESPN FHD (Backup) with a long name", "Sports", true, source = {}) {}
             }
         },
+        "sources-change" to host { ChangeSourceSheet(media, {}) { _, _ -> } },
         "sources-phone" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = dev.nuvioremote.screen.OnPhone.member, manual = true), idle) },
         "tv-settings" to host { dev.nuvioremote.watch.TvSettingsScreen(it) {} },
         "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },

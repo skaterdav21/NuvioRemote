@@ -45,6 +45,22 @@ class AddDeviceTest {
     }
 
     @Test
+    fun anotherSourceGoesOnFromTheSameSpot() {
+        val a = screen(12, "A"); val b = screen(13, "B")
+        Party.group(context, movie, listOf(a.member, b.member))
+        until("both play") { Party.view.value.phase == Party.Phase.Playing && together(a, b) }
+        Party.seekTo(600_000)
+        until("moved") { together(a, b) && a.position() > 600_000 }
+        val other = Source("Other", "Other", "", "http://127.0.0.1:9/other.mkv", filename = "other.mkv")
+        Party.changeSource(other, emptyList())
+        until("the other source, on both, from there") {
+            listOf(a, b).all { it.opened.last().endsWith("other.mkv") && it.position() in 595_000..660_000 } && together(a, b) && Party.view.value.phase == Party.Phase.Playing
+        }
+        assertEquals(other, Party.view.value.media?.source)
+        assertEquals(2, Party.view.value.playingOn.size)
+    }
+
+    @Test
     fun aCastTakesMoreScreensAndTheFirstNeverStops() {
         val tv = screen(2, "TV"); val ipad = screen(3, "iPad"); val pc = screen(4, "PC")
         Party.cast(context, movie, tv.member)
