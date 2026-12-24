@@ -79,7 +79,8 @@ class HereScreenTest {
         // Home: it carries on, small, and the party doesn't notice.
         shell("input keyevent KEYCODE_HOME")
         Thread.sleep(3_000)
-        assertTrue("small window", main { activity()!!.isInPictureInPictureMode })
+        val a = activity()!!
+        assertTrue("small window", main { a.isInPictureInPictureMode })
         until("still in step") { together() }
         // Out: the TV plays on.
         Party.removeTv(HereScreen.HOST, stop = true)
@@ -112,7 +113,13 @@ class HereScreenTest {
         Party.group(context, movie, listOf(tv.member, HereScreen.member(context)))
         until("in step") { Party.view.value.phase == Party.Phase.Playing && together() }
         // The phone's own controls take the TV along.
+        Thread.sleep(3_000)
+        phone { it.pause() }
+        until("the TV pauses") { !tv.on && Party.view.value.paused }
+        Thread.sleep(3_000)
         phone { it.seekTo(70_000) }
-        until("the TV follows") { tv.position() > 68_000 && together() }
+        until("the TV jumps too") { abs(tv.position() - 70_000) < 1_000 }
+        phone { it.play() }
+        until("both go on") { tv.position() > 71_000 && together() }
     }
 }
