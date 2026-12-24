@@ -165,14 +165,13 @@ fun SendToSheet(
                 )
             }
             if (onGroup != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     for ((label, on) in listOf("One screen" to false, "Several screens" to true)) {
                         FilterChip(
                             selected = several == on, shape = CircleShape, label = { Text(label) },
                             onClick = { several = on; prefs.edit().putBoolean("several", on).apply() },
                         )
                     }
-                    Spacer(Modifier.weight(1f))
                     if (several && seenRows.isNotEmpty()) {
                         val all = seenRows.all { key(it) in ticked }
                         TextButton(onClick = {
