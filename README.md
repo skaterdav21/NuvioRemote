@@ -55,11 +55,14 @@ Pick the screen, then the source; it plays the way a party does on one TV: resum
 phone's relay for links the TV can't open, Wake-on-LAN, and the remote and notification controls. The party's saved
 TVs aren't touched. The last screen cast to is offered first.
 
-## Sports (3.37)
+## Sports (3.46)
 
-The **Sports** tab mirrors Notflix Launcher's hub: the same ESPN scoreboards and event ids, live games first, then
-upcoming by day, then finals, for the leagues you follow (**+ Leagues**). Tap a game, pick a TV, **Watch on TV**: it
-sends `nuvio://livetv/game/espn:<league>:<id>`, and Notflix plays the channel carrying it (or opens its hub at it).
+Read the way Nuvio Launcher reads it: ESPN's public scoreboards, one request per league **and day** (ESPN refuses a range
+of days), with the launcher project's shared copy when ESPN doesn't answer. A league that can't be loaded says why.
+
+A strip of days, live games on top, then each league you follow (**+ Leagues**). Each game is matched to your own channels
+(from Nuvio Launcher's Setup Sync): a channel named after the game first, then the team's, then the networks showing it.
+Tap a game, a channel, then any screen: a box with the launcher opens it in its Live TV, anything else plays the stream.
 
 ## TV app settings (3.37)
 
