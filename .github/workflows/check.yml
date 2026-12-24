@@ -18,10 +18,13 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      # The library servers turn GitHub away now and then: get everything first, with another try.
+      - run: ./gradlew help --no-daemon -q || { sleep 60; ./gradlew help --no-daemon -q; }
       - run: ./gradlew testReleaseUnitTest assembleRelease assembleDebug assembleDebugAndroidTest --no-daemon 2>&1 | tee out.log; exit ${PIPESTATUS[0]}
         shell: bash
       # The party screen in an emulator, on the shrunk release APK, driven like the phone running a party does.
       - name: Start an emulator
+        id: emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
@@ -37,7 +40,7 @@ jobs:
           export PATH=$PATH:$ANDROID_HOME/platform-tools
           python3 tests/party_screen_test.py
       - name: The party engine, adding devices while it plays
-        if: success() || failure()
+        if: (success() || failure()) && steps.emulator.outcome == 'success'
         run: |
           export PATH=$PATH:$ANDROID_HOME/platform-tools
           adb uninstall com.dave.nuvioremote || true; adb logcat -c
