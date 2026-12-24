@@ -333,7 +333,7 @@ private fun TeamRow(s: Sports.Side, state: Sports.State, lost: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
             if (s.logo != null) AsyncImage(s.logo, null, Modifier.size(24.dp), contentScale = ContentScale.Fit)
-            else Text(s.abbr.take(3), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            else dev.nuvioremote.FitText(s.abbr.take(3), MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp), Modifier.padding(horizontal = 3.dp), FontWeight.Bold, Color.White)
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
