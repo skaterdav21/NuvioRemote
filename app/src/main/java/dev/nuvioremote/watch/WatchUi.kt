@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -111,6 +113,8 @@ fun SendToSheet(
     adding: Set<String>? = null,
     /** Playing it on this phone, offered first. */
     onHere: (() -> Unit)? = null,
+    /** These screens rather than the ones found on the Wi-Fi (the checks give a long list). */
+    screens: List<Party.Member>? = null,
     onPick: (Party.Member) -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -121,7 +125,7 @@ fun SendToSheet(
         remote.searchTvs()
         DlnaFinder.search()
     }
-    val (tvRows, tvSeen) = targets(remote)
+    val (tvRows, tvSeen) = screens?.let { s -> s to s.map { it.host }.toSet() } ?: targets(remote)
     val pcs = if (withComputers) Computers.found.map { Party.Member(Computers.hostOf(it), it.name) } else emptyList()
     val rows = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
     val seen = tvSeen + pcs.map { it.host }
@@ -137,7 +141,9 @@ fun SendToSheet(
         prefs.edit().putStringSet("group", set).apply()
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The list scrolls; the button for several screens stays under it, always in sight.
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (adding != null) "Add a device" else "Play on…", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -177,6 +183,22 @@ fun SendToSheet(
                 }
             }
             if (several) dev.nuvioremote.GroupChips(rows.filter { key(it) in ticked }) { g -> tick(g.members.map { key(it) }.toSet()) }
+            if (several && onGroup != null) {
+                if (stepNote != null) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                            .clickable { inStep = !inStep; prefs.edit().putBoolean("inStep", inStep).apply() }.padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Watch party: keep them in sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(stepNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        androidx.compose.material3.Switch(checked = inStep, onCheckedChange = null)
+                    }
+                }
+            }
             for (m in rows) {
                 Surface(
                     onClick = {
@@ -207,28 +229,15 @@ fun SendToSheet(
                     }
                 }
             }
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+            }
             if (several && onGroup != null) {
-                if (stepNote != null) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                            .clickable { inStep = !inStep; prefs.edit().putBoolean("inStep", inStep).apply() }.padding(horizontal = 4.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Watch party: keep them in sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(stepNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        androidx.compose.material3.Switch(checked = inStep, onCheckedChange = null)
-                    }
-                }
                 val go = seenRows.filter { key(it) in ticked }
                 dev.nuvioremote.GlowButton(
-                    when (go.size) { 0 -> "Tick the screens to play on"; 1 -> "Play on ${go[0].name.ifBlank { go[0].host }}"; else -> "Play on ${go.size} screens" },
+                    when (go.size) { 0 -> if (rows.any { key(it) in ticked }) "Those screens aren't on the Wi-Fi now" else "Tick the screens to play on"; 1 -> "Play on ${go[0].name.ifBlank { go[0].host }}"; else -> "Play on ${go.size} screens" },
                     onClick = { onGroup(go, inStep) }, enabled = go.isNotEmpty(), modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
         }
     }
 }

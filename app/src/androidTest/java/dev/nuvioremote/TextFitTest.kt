@@ -227,7 +227,12 @@ class TextFitTest {
         "sources-cast" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = members[0], manual = true), idle) },
         "cast-to" to host { CastSheet(it, PartyPick(show, 1, 5, null)) },
         "send-to" to host { SendToSheet(it, show.name, "A subtitle that says what happens on the other TVs", "A note.", {}, onHere = {}, onGroup = { _, _ -> }, stepNote = "On: every screen plays the same second.") {} },
-        "addons" to host { AddonsSheet(it) },
+        "send-to-several" to {
+            prefs("cast").putBoolean("several", true).putStringSet("group", setOf("10.0.0.1", "10.0.0.2")).commit()
+            host { SendToSheet(it, show.name, "A channel", "Boxes open it in SmartTube or YouTube, smart TVs in their own YouTube app.", {}, onHere = {}, onGroup = { _, _ -> }, stepNote = "On: every screen plays the same second, up to 720p, with the party's controls. Off: each opens its own YouTube app.",
+                screens = (1..9).map { n -> Party.Member("10.0.0.$n", "Living room SHIELD Android TV $n") }) {} }()
+        },
+        "addons" to { prefs("cast").clear().commit(); host { AddonsSheet(it) }() },
         "tv-picker" to host { TvSheet(it) },
         "remote" to host { RemoteSheet(it, Party.View()) },
         "remote-in-a-party" to host { RemoteSheet(it, playing) },
