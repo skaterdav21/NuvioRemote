@@ -8,7 +8,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: write     # screenshots only, to the android-shots pre-release
     steps:
@@ -42,7 +42,7 @@ jobs:
           adb uninstall com.dave.nuvioremote || true
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
+          adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest,dev.nuvioremote.SportsFeedTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
           grep -q "^OK (" engine.log
       - name: Publish the screenshots as the android-shots pre-release
         if: always()

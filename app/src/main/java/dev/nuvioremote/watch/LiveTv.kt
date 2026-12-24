@@ -324,6 +324,15 @@ object LiveTv {
         file(context).writeText(o.toString())
     }
 
+    /** The channels, for screens that only look them up: the saved list, loaded anew when there's none or it's over a day old. */
+    suspend fun lineup(context: Context, account: dev.nuvioremote.AccountSync): Lineup? {
+        val saved = cached(context)
+        if (saved != null && saved.channels.isNotEmpty() && System.currentTimeMillis() - saved.loadedAt < 24 * 3_600_000L) return saved
+        if (!account.signedIn) return saved
+        val setup = try { account.liveTvSetup() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        return setup?.let { load(context, it) }?.takeIf { it.channels.isNotEmpty() } ?: saved
+    }
+
     suspend fun cached(context: Context): Lineup? = withContext(Dispatchers.IO) {
         runCatching {
             val o = JSONObject(file(context).readText())

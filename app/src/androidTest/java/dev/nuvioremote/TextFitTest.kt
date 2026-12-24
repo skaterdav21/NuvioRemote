@@ -87,6 +87,15 @@ class TextFitTest {
     private val starting = playing.copy(phase = Party.Phase.Starting, canStartNow = true, message = "That source didn't play: trying 1080p · Show.Name.S01E05.1080p.WEB-DL.mkv")
     private val idle = Party.View(members = members, armed = true)
 
+    private fun side(place: String, name: String, color: Int) = dev.nuvioremote.watch.Sports.Side(name, "ABC", null, "104", "21-7", false, listOf("$place $name", name), place, color)
+    private val game = dev.nuvioremote.watch.Sports.Game(
+        "espn:basketball/nba:1", dev.nuvioremote.watch.Sports.LEAGUES.first { it.id == "basketball/nba" }, 0, dev.nuvioremote.watch.Sports.State.LIVE, "4th - 10:42",
+        side("Portland", "Trail Blazers", 0xE03A3E), side("Minnesota", "Timberwolves", 0x266092), "POR @ MIN", listOf("ESPN", "NBA League Pass", "FanDuel SN North"), null,
+    )
+    private val gameChannels = dev.nuvioremote.watch.SportsChannels(listOf("NBA 03: Portland Trail Blazers vs Minnesota Timberwolves @ 7:30 PM ET", "NBA: Minnesota Timberwolves", "US: ESPN FHD", "US: ESPN HD (Backup)").map {
+        dev.nuvioremote.watch.LiveTv.Channel(it, "My playlist", it, "Sports", null, null, "http://x", emptyMap())
+    })
+
     private val server = FakeServer { path, _ ->
         when {
             path.contains("/stream/") -> 200 to JSONObject().put("streams", JSONArray(listOf("2160p", "1080p", "720p", "480p").map { q ->
@@ -170,6 +179,7 @@ class TextFitTest {
         "apps" to host { dev.nuvioremote.watch.AppsScreen(it, {}) },
         "home-setup" to host { dev.nuvioremote.watch.HomeSetupScreen(it) {} },
         "sports" to host { dev.nuvioremote.watch.SportsScreen(it) {} },
+        "sports-game" to host { dev.nuvioremote.watch.GameSheet(it, game, gameChannels) {} },
         "tv-settings" to host { dev.nuvioremote.watch.TvSettingsScreen(it) {} },
         "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },
         "party-idle" to host { PartySheet(it, idle) },
@@ -209,7 +219,7 @@ class TextFitTest {
             Thread.sleep(2_500)
             for ((name, open) in screens()) {
                 open()
-                Thread.sleep(if (name.startsWith("sources") || name.endsWith("page") || name in setOf("home", "youtube", "sports")) 5_000 else 2_500)
+                Thread.sleep(if (name.startsWith("sources") || name.endsWith("page") || name in setOf("home", "youtube", "sports", "sports-game")) 5_000 else 2_500)
                 val before = bad.values.sumOf { it.size }
                 val texts = look(phone, name)
                 seen.append("${phone.label} $name: $texts texts\n")

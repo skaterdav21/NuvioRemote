@@ -302,10 +302,10 @@ private const val FAVORITES = "Favorites"
 private const val RECENT = "Recent"
 private const val ALL = "All channels"
 
-private enum class Sort(val label: String) { PROVIDER("Provider order"), NAME("Name A–Z"), NUMBER("Channel number") }
+internal enum class Sort(val label: String) { PROVIDER("Provider order"), NAME("Name A–Z"), NUMBER("Channel number") }
 
 /** This phone's Live TV extras: favorites added here, and the channels played lately (newest first). */
-private object LiveLocal {
+internal object LiveLocal {
     private fun p(c: Context) = c.getSharedPreferences("livetv", Context.MODE_PRIVATE)
     fun favorites(c: Context): Set<String> = p(c).getStringSet("fav", emptySet()).orEmpty()
     fun toggle(c: Context, key: String): Set<String> {
