@@ -55,14 +55,29 @@ Pick the screen, then the source; it plays the way a party does on one TV: resum
 phone's relay for links the TV can't open, Wake-on-LAN, and the remote and notification controls. The party's saved
 TVs aren't touched. The last screen cast to is offered first.
 
-## Sports (3.46)
+## Playing on this phone (3.47)
+
+**This phone** is one of the screens: in *Play on…* for live channels, games and YouTube, in Cast, and when moving what a TV
+plays. On a title's page, the switch under Play sets where Play and the episodes go: your TV or this phone.
+[PhonePlayerActivity.kt](app/src/main/java/dev/nuvioremote/screen/PhonePlayerActivity.kt) plays with Media3 and FFmpeg sound, goes on
+in a small window when you leave with Home, tries the next source when one is refused (and `.m3u8` when an Xtream channel's `.ts` is),
+offers the next episode, and saves the spot to Continue Watching.
+
+## Sports (3.47)
 
 Read the way Nuvio Launcher reads it: ESPN's public scoreboards, one request per league **and day** (ESPN refuses a range
 of days), with the launcher project's shared copy when ESPN doesn't answer. A league that can't be loaded says why.
+**+ Leagues** has about 200, with a search.
 
-A strip of days, live games on top, then each league you follow (**+ Leagues**). Each game is matched to your own channels
-(from Nuvio Launcher's Setup Sync): a channel named after the game first, then the team's, then the networks showing it.
-Tap a game, a channel, then any screen: a box with the launcher opens it in its Live TV, anything else plays the stream.
+- **What's really on a channel.** The TV guides of your playlists (Xtream's, the ones linked in an M3U, and any added in the
+  launcher) are read every 8 hours on Wi-Fi, keeping only the sport on your channels
+  ([Guide.kt](app/src/main/java/dev/nuvioremote/watch/Guide.kt)). A channel whose programme is the game is under **Showing it**; one
+  found only by its name, team or network is a **Maybe**; one with another game on is left out. Opening a game also asks an Xtream
+  provider about the Maybes.
+- **The right channel.** The pin on a channel uses it from now on for this game, a team's games or a network, or hides it from the game.
+- **My teams.** Their games go first, with when they play next, and a notification 15 minutes before. Any other game has its own
+  *Remind me*. Teams and channel picks made in the launcher come along with its Setup Sync.
+- **Scoring, Stats, Table** on a game's page, and each league's table from its heading.
 
 ## TV app settings (3.37)
 
