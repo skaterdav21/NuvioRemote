@@ -129,6 +129,7 @@ fun SendToSheet(
     val pcs = if (withComputers) Computers.found.map { Party.Member(Computers.hostOf(it), it.name) } else emptyList()
     val rows = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
     val seen = tvSeen + pcs.map { it.host }
+    val seenRows = rows.filter { it.host in seen }
     val last = remote.lastCast
     // The list picked last time is ticked again; screens not on the Wi-Fi now stay in it for next time.
     val prefs = remember { context.getSharedPreferences("cast", Context.MODE_PRIVATE) }
@@ -163,7 +164,6 @@ fun SendToSheet(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            val seenRows = rows.filter { it.host in seen }
             if (onGroup != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     for ((label, on) in listOf("One screen" to false, "Several screens" to true)) {
