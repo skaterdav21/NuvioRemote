@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Game reminders are set again after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- A watch party keeps the TVs in sync with the phone in your pocket: CPU and Wi-Fi awake while it lasts. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -55,6 +57,16 @@
             android:name=".screen.PartyScreenActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- Plays on this phone: a film, a channel, a YouTube video. -->
+        <activity
+            android:name=".screen.PhonePlayerActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.nuvioremote.player"
+            android:excludeFromRecents="true"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
         <service
             android:name=".QuickTile"
@@ -109,6 +121,13 @@
         </service>
         <!-- The sleep timer: puts the TV box to sleep when it's up. -->
         <receiver android:name=".SleepReceiver" android:exported="false" />
+        <!-- Game reminders; set again after a restart or an update, which clear alarms. -->
+        <receiver android:name=".watch.GameAlarm" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- The remote widget: home screen, and the lock screen where Android allows widgets there. -->
         <receiver
             android:name=".RemoteWidget"

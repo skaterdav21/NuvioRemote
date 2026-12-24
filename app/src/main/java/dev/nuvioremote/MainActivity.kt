@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Look.init(this)
         openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
+        intent?.getStringExtra(EXTRA_GAME)?.let { pendingGame = it }
         intent?.getStringExtra(EXTRA_SECTION)?.let { if (it == "remote") openRemote = true else pendingSection = it }
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         shared = sharedTitle(intent)
@@ -200,6 +201,7 @@ class MainActivity : ComponentActivity() {
         sharedTitle(intent)?.let { shared = it }
         sharedTube(intent)
         if (intent.getBooleanExtra(EXTRA_REMOTE, false)) openRemote = true
+        intent.getStringExtra(EXTRA_GAME)?.let { pendingGame = it }
         intent.getStringExtra(EXTRA_SECTION)?.let { if (it == "remote") openRemote = true else pendingSection = it }
     }
 
@@ -219,6 +221,9 @@ class MainActivity : ComponentActivity() {
         /** App shortcuts: "live", "tube" or "apps" opens that section. */
         const val EXTRA_SECTION = "section"
         var pendingSection by mutableStateOf<String?>(null)
+        /** With "sports": the game to open there (from its reminder). */
+        const val EXTRA_GAME = "game"
+        var pendingGame by mutableStateOf<String?>(null)
         /** Set while the remote is open: sends a key to the TV, true when taken. */
         @Volatile var remoteKeys: ((Int) -> Boolean)? = null
         /** Set by the quick panel's Move: play the last thing on the (new) TV when the app comes up. */
@@ -316,6 +321,15 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     val tvReady: Boolean
         get() = smartTv?.let { t -> dev.nuvioremote.party.DlnaFinder.renderers.any { it.host == t.host } }
             ?: (host.isNotBlank() && tvs.any { it.ready && it.host == host.trim() })
+    /** Play buttons play on this phone rather than your TV. */
+    var here by mutableStateOf(prefs.getBoolean("playHere", false))
+        private set
+    fun playHere(on: Boolean) {
+        here = on
+        prefs.edit().putBoolean("playHere", on).apply()
+    }
+    /** Where the play buttons play: "this phone", or your TV by name. */
+    val playLabel: String get() = if (here) "this phone" else tvLabel
     /** Something is picked to play on: a box or a smart TV. */
     val hasTv: Boolean get() = smartTv != null || host.isNotBlank()
 
@@ -341,6 +355,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     }
 
     fun pickSmart(tv: Party.Member) {
+        playHere(false)
         smartTv = tv
         prefs.edit().putString("smartTv.host", tv.host).putString("smartTv.name", tv.name)
             .putString("smartTv.location", tv.location ?: "").apply()
@@ -534,6 +549,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             partyPick = PartyPick(item, season, episode, null, castTo = to, startMs = atMs)
             return
         }
+        playHere(false)
         if (smartTv != null) {
             smartTv = null
             prefs.edit().remove("smartTv.host").remove("smartTv.name").remove("smartTv.location").apply()
@@ -638,6 +654,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     /** Casts [pick] to its one TV ([PartyPick.castTo]), the way a party plays, and remembers that TV for next time. */
     fun cast(pick: PartyPick, source: Source?, alternates: List<Source> = emptyList()) {
         val target = pick.castTo ?: return
+        if (target.host == dev.nuvioremote.screen.OnPhone.HOST) return startParty(pick, source, alternates)
         if (pick.joining) return join(pick, source)
         context.getSharedPreferences("cast", Context.MODE_PRIVATE).edit()
             .putString("host", target.host).putString("name", target.name)
@@ -682,7 +699,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
 
     fun startParty(pick: PartyPick, source: Source?, alternates: List<Source> = emptyList()) {
         partyPick = null
-        partySheet = true
+        val phone = pick.castTo?.host == dev.nuvioremote.screen.OnPhone.HOST
+        if (!phone) partySheet = true
         // Resuming something from Continue watching: start every TV where you stopped.
         val resume = recents.firstOrNull {
             it.item.id == pick.item.id && it.resuming && (!pick.item.series || (it.season == pick.season && it.episode == pick.episode))
@@ -704,7 +722,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                     owner = owner,
                 )
             val target = pick.castTo
-            if (target != null) Party.cast(context, media, target) else Party.start(context, media)
+            if (phone) dev.nuvioremote.screen.OnPhone.media(context, media)
+            else if (target != null) Party.cast(context, media, target) else Party.start(context, media)
         }
     }
 
@@ -746,6 +765,10 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     fun play(item: Meta.Item, season: Int = 1, episode: Int = 1, details: Meta.Details? = null) {
         if (Party.view.value.on) {
             partyPick = PartyPick(item, season, episode, details)
+            return
+        }
+        if (here) {
+            partyPick = PartyPick(item, season, episode, details, castTo = dev.nuvioremote.screen.OnPhone.member)
             return
         }
         // A smart TV is "your TV": cast to it (its source is picked first, best pick on top).
@@ -1673,10 +1696,10 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
             val (label, go) = when {
                 d == null -> "Loading…" to {}
                 !series && entry?.resuming == true ->
-                    "Resume on ${remote.tvLabel}" + (if (entry.minutesLeft > 0) " · ${entry.minutesLeft} min left" else "") to {
+                    "Resume on ${remote.playLabel}" + (if (entry.minutesLeft > 0) " · ${entry.minutesLeft} min left" else "") to {
                         remote.play(item, details = d)
                     }
-                !series -> "Play on ${remote.tvLabel}" to { remote.play(item, details = d) }
+                !series -> "Play on ${remote.playLabel}" to { remote.play(item, details = d) }
                 entry?.hasNext == true -> "Play next · S${entry.nextSeason} E${entry.nextEpisode}" to {
                     remote.play(item, entry.nextSeason, entry.nextEpisode, d)
                 }
@@ -1688,7 +1711,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
             }
             // In party mode the same button picks a source for the party's TVs.
             val partyLabel = if (!party.on || d == null) label
-            else "Watch party · " + label.removePrefix("Play on ${remote.tvLabel}").removePrefix("Play ").ifBlank { "${party.members.size} TVs" }
+            else "Watch party · " + label.removePrefix("Play on ${remote.playLabel}").removePrefix("Play ").ifBlank { "${party.members.size} TVs" }
             // What the big button plays, for Cast.
             val (castSeason, castEpisode) = when {
                 !series -> 1 to 1
@@ -1705,6 +1728,17 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                     icon = if (party.on) AppIcons.Party else Icons.Rounded.PlayArrow,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // Where the button above, and the episodes below, play.
+                if (!party.on) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((onPhone, name) in listOf(false to if (remote.hasTv) remote.tvLabel else "Your TV", true to "This phone")) {
+                        androidx.compose.material3.FilterChip(
+                            selected = remote.here == onPhone, onClick = { remote.playHere(onPhone) }, shape = CircleShape,
+                            label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(if (onPhone) AppIcons.Phone else AppIcons.Tv, null, Modifier.size(18.dp)) },
+                            modifier = if (onPhone) Modifier else Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Cast: this title to any one screen on the Wi-Fi (a smart TV's own player or a box).

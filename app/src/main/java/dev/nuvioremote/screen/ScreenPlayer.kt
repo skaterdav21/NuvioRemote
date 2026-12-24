@@ -32,24 +32,8 @@ import java.util.concurrent.TimeUnit
 @OptIn(UnstableApi::class)
 class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.Player {
     private val main = Handler(Looper.getMainLooper())
-    private val http = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(true)       // addons send you on to the debrid server
-        .setConnectTimeoutMs(15_000).setReadTimeoutMs(45_000)
-        .setUserAgent("Mozilla/5.0 (Linux; Android) NuvioRemote")
-
-    val exo: ExoPlayer = ExoPlayer.Builder(
-        context,
-        DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true),
-    )
-        .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-        .setHandleAudioBecomingNoisy(true)
-        .setWakeMode(C.WAKE_MODE_NETWORK)
-        .setSeekParameters(SeekParameters.EXACT)
-        .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(30_000)
-        .build()
+    private val http = httpFactory()
+    val exo: ExoPlayer = build(context, http)
 
     /** A video is on (or loading): the player covers the page. */
     var showing by mutableStateOf(false)
@@ -217,5 +201,29 @@ class ScreenPlayer(context: Context, private var offset: Int) : ScreenProtocol.P
         main.postDelayed({
             if (opened == was && (url.isEmpty() || ended || exo.playerError != null)) showing = false
         }, ms)
+    }
+
+    companion object {
+        fun httpFactory(): DefaultHttpDataSource.Factory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)       // addons send you on to the debrid server
+            .setConnectTimeoutMs(15_000).setReadTimeoutMs(45_000)
+            .setUserAgent(UA)
+
+        const val UA = "Mozilla/5.0 (Linux; Android) NuvioRemote"
+
+        /** The player both the party screen and playing on this phone use. */
+        fun build(context: Context, http: DefaultHttpDataSource.Factory): ExoPlayer = ExoPlayer.Builder(
+            context,
+            DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setEnableDecoderFallback(true),
+        )
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekParameters(SeekParameters.EXACT)
+            .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(30_000)
+            .build()
     }
 }

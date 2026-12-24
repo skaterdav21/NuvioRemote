@@ -72,7 +72,7 @@ fun CastSheet(remote: Remote, pick: PartyPick) {
         ) {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Cast to…", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Play on…", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
                         pick.item.name + if (pick.item.series) " · S${pick.season} E${pick.episode}" else "",
                         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
@@ -82,6 +82,7 @@ fun CastSheet(remote: Remote, pick: PartyPick) {
                 if (DlnaFinder.searching || remote.lookingForTvs) LoadingIndicator(Modifier.size(28.dp))
                 else TextButton(onClick = { scope.launch { remote.searchTvs(); DlnaFinder.search() } }) { Text("Search again") }
             }
+            dev.nuvioremote.watch.PhoneRow { pickTv(dev.nuvioremote.screen.OnPhone.member) }
             if (rows.isEmpty()) {
                 Text(
                     if (DlnaFinder.searching) "Looking for screens on this Wi-Fi…"

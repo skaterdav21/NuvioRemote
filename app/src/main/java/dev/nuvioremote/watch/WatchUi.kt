@@ -109,6 +109,8 @@ fun SendToSheet(
     withComputers: Boolean = false,
     /** Adding to what plays: the screens it's on already are left out, and the pick isn't "last used". */
     adding: Set<String>? = null,
+    /** Playing it on this phone, offered first. */
+    onHere: (() -> Unit)? = null,
     onPick: (Party.Member) -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -147,6 +149,7 @@ fun SendToSheet(
                 if (DlnaFinder.searching || remote.lookingForTvs) LoadingIndicator(Modifier.size(28.dp))
                 else TextButton(onClick = { scope.launch { remote.searchTvs(); DlnaFinder.search() } }) { Text("Search again") }
             }
+            if (onHere != null) PhoneRow(onHere)
             if (rows.isEmpty()) {
                 Text(
                     "No TV on this Wi-Fi yet. Is it on, and the phone on the same Wi-Fi?",
@@ -226,6 +229,23 @@ fun SendToSheet(
                 )
             }
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+    }
+}
+
+/** "This phone" among the screens. */
+@Composable
+internal fun PhoneRow(onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Phone, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("This phone", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("Plays right here", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -541,6 +561,11 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
             remote, c.name, guide ?: listOf(c.group, c.playlist).distinct().joinToString(" · "),
             "On a box with Nuvio Launcher or Notflix Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player, passed along by the phone when needed.",
             onDismiss = { picking = null },
+            onHere = {
+                picking = null
+                recent = LiveLocal.played(context, c.key)
+                dev.nuvioremote.screen.OnPhone.channel(context, c)
+            },
             onGroup = { tvs, _ ->
                 picking = null
                 recent = LiveLocal.played(context, c.key)
@@ -719,6 +744,11 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
             remote, v.title, v.channel,
             "Boxes open it in SmartTube or YouTube, smart TVs in their own YouTube app. Without either, it plays in the TV's player (YouTube gives up to 720p that way).",
             onDismiss = { picking = null },
+            onHere = {
+                picking = null
+                note = "Getting ${v.title}…"
+                scope.launch { note = runCatching { dev.nuvioremote.screen.OnPhone.video(context, v); null }.getOrElse { "Couldn't play it: ${it.message}" } }
+            },
             stepNote = "On: every screen plays the same second, up to 720p, with the party's controls. Off: each opens its own YouTube app, in full quality, on its own.",
             onGroup = { tvs, together ->
                 picking = null

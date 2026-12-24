@@ -103,6 +103,7 @@ fun ComputersCard(remote: dev.nuvioremote.Remote, modifier: Modifier = Modifier)
             remote, st.title, "Continue on another TV from ${dev.nuvioremote.sync.Sync.time(st.positionMs)}",
             "It pauses on ${c.name} and carries on there from the same spot: in Nuvio on a box (then set to the exact second), or in a smart TV's own player once you pick a source.",
             onDismiss = { moveFor = null },
+            onHere = { moveFor = null; remote.moveFromComputer(c, st, dev.nuvioremote.screen.OnPhone.member) },
         ) { tv -> moveFor = null; remote.moveFromComputer(c, st, tv) }
     }
     partyFor?.let { c ->

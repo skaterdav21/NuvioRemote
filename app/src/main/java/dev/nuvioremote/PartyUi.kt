@@ -715,6 +715,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
     val sources = asking.flatMap { a -> answers.firstOrNull { it.addon == a }?.sources.orEmpty() }
         .sortedBy { !it.playable }
     val cast = pick.castTo
+    val phone = cast?.host == dev.nuvioremote.screen.OnPhone.HOST
     val tvNames = party.members.joinToString(", ") { it.name.ifBlank { it.host } }
     // A smart TV's own player is among the screens: suggest what it plays best (1080p, no DV/DTS/headers).
     val tvPlayer = cast?.kind == Party.Kind.Tv || (cast == null && party.members.any { it.kind == Party.Kind.Tv })
@@ -770,7 +771,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        cast?.let { (if (pick.joining) "For " else "Cast to ") + it.name.ifBlank { it.host } } ?: "Watch party on $tvNames",
+                        if (phone) "Plays on this phone" else cast?.let { (if (pick.joining) "For " else "Cast to ") + it.name.ifBlank { it.host } } ?: "Watch party on $tvNames",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -786,7 +787,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     if (it) autoStopped = false
                 }
             }
-            if (cast != null && !pick.joining && pick.item.series) item(key = "binge") { BingeSwitch(party) }
+            if (cast != null && !phone && !pick.joining && pick.item.series) item(key = "binge") { BingeSwitch(party) }
             // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
             if (cast?.kind != Party.Kind.Tv) item {
                 Surface(
@@ -860,19 +861,19 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     ) {
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(44.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
-                                Icon(if (cast != null) AppIcons.Cast else Icons.Rounded.PlayArrow, null, tint = Color.White)
+                                Icon(if (cast != null && !phone) AppIcons.Cast else Icons.Rounded.PlayArrow, null, tint = Color.White)
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    autoLeft?.let { n -> (if (cast != null) "Casting" else "Playing") + " the best pick in $n…" }
-                                        ?: if (cast != null) "Cast the best pick" else "Play the best pick",
+                                    autoLeft?.let { n -> (if (cast != null && !phone) "Casting" else "Playing") + " the best pick in $n…" }
+                                        ?: if (cast != null && !phone) "Cast the best pick" else "Play the best pick",
                                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                                 Text(
                                     listOfNotNull(b.quality, b.sizeBytes?.let { AddonParse.sizeLabel(it) }, b.addon).joinToString(" · ") +
-                                        if (tvPlayer) " · suits TV players" else "",
+                                        if (phone) " · suits a phone" else if (tvPlayer) " · suits TV players" else "",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -1180,6 +1181,7 @@ fun PlayingNowCard(
             "It pauses on ${on.name} and carries on there from the same spot: in Nuvio on a box, or in a smart TV's own player once you pick a source.",
             onDismiss = { moving = false },
             withComputers = true,
+            onHere = { moving = false; remote.moveWatch(on, dev.nuvioremote.screen.OnPhone.member) },
         ) { tv -> moving = false; remote.moveWatch(on, tv) }
     }
     Surface(

@@ -9,6 +9,10 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,6 +24,7 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nuvioremote.account.NuvioAccount
@@ -95,6 +100,17 @@ class TextFitTest {
     private val gameChannels = dev.nuvioremote.watch.SportsChannels(listOf("NBA 03: Portland Trail Blazers vs Minnesota Timberwolves @ 7:30 PM ET", "NBA: Minnesota Timberwolves", "US: ESPN FHD", "US: ESPN HD (Backup)").map {
         dev.nuvioremote.watch.LiveTv.Channel(it, "My playlist", it, "Sports", null, null, "http://x", emptyMap())
     })
+
+    private val portland = dev.nuvioremote.watch.Team("basketball/nba", "22", "Portland Trail Blazers", null, 0xE03A3E)
+    private val fixture = dev.nuvioremote.watch.Sports.Game("espn:basketball/nba:2", game.league, System.currentTimeMillis() + 86_400_000, dev.nuvioremote.watch.Sports.State.PRE, "", game.away!!.copy(id = "22"), game.home!!.copy(id = "16"), game.title, game.broadcasts, null)
+    private val info = dev.nuvioremote.watch.GameInfo(
+        listOf(dev.nuvioremote.watch.GameInfo.Play("Overtime", "10:42", "MIN", "Anthony Edwards makes 27-foot three point jumper (Mike Conley assists)", "104-107"), dev.nuvioremote.watch.GameInfo.Play("", "90'+4'", "MCI", "Goal! A long description of who scored and how", "")),
+        listOf(dev.nuvioremote.watch.GameInfo.Stat("Fast Break Points", "14", "21"), dev.nuvioremote.watch.GameInfo.Stat("Field Goal %", "47.3", "51.2"), dev.nuvioremote.watch.GameInfo.Stat("Possession", "31:22", "28:38")),
+        listOf(dev.nuvioremote.watch.GameInfo.Leader("Passing Yards", "MIN", "S. Gilgeous-Alexander", "24/35, 312 YDS, 3 TD, 1 INT")), "Target Center",
+    )
+    private val table = dev.nuvioremote.watch.Table("Western Conference", listOf("W", "L", "Pct", "GB", "Strk"), listOf(
+        dev.nuvioremote.watch.Table.Row(1, "25", "Thunder", null, listOf("58", "11", ".841", "-", "W12")), dev.nuvioremote.watch.Table.Row(12, "22", "Trail Blazers", null, listOf("28", "41", ".406", "30.5", "L10"))))
+    private val table2 = dev.nuvioremote.watch.Table("Premier League", listOf("P", "W", "D", "L", "GD", "Pts"), listOf(dev.nuvioremote.watch.Table.Row(20, "1", "Brighton & Hove Albion", null, listOf("38", "28", "10", "10", "-105", "103"))))
 
     private val server = FakeServer { path, _ ->
         when {
@@ -180,6 +196,26 @@ class TextFitTest {
         "home-setup" to host { dev.nuvioremote.watch.HomeSetupScreen(it) {} },
         "sports" to host { dev.nuvioremote.watch.SportsScreen(it) {} },
         "sports-game" to host { dev.nuvioremote.watch.GameSheet(it, game, gameChannels) {} },
+        "sports-game-tomorrow" to host { dev.nuvioremote.watch.GameSheet(it, fixture, gameChannels) {} },
+        "sports-fix-channel" to host { dev.nuvioremote.watch.FixDialog(fixture, gameChannels.search("ESPN").first(), dev.nuvioremote.watch.Fixes(), {}) {} },
+        "sports-game-page" to host {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
+                dev.nuvioremote.watch.Plays(info, game); dev.nuvioremote.watch.Stats(info, game)
+                dev.nuvioremote.watch.TableView(table, setOf("22")); dev.nuvioremote.watch.TableView(table2, emptySet())
+                dev.nuvioremote.watch.NextCard(portland, dev.nuvioremote.watch.NextGame.Next("x", 1_798_000_000_000, "POR @ MIN")) {}
+                dev.nuvioremote.watch.GuideLine(dev.nuvioremote.watch.GuideStore.State.Waiting) {}
+                dev.nuvioremote.watch.GuideLine(dev.nuvioremote.watch.GuideStore.State.Failed("the server answered 503")) {}
+            }
+        },
+        "sports-leagues" to host { dev.nuvioremote.watch.LeagueSheet(listOf("football/nfl", "basketball/nba"), 3, {}, {}) {} },
+        "sports-teams" to host { dev.nuvioremote.watch.TeamsSheet(listOf(portland), dev.nuvioremote.watch.Sports.MAIN, {}) {} },
+        "phone-player" to host {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                dev.nuvioremote.screen.PhonePlayerProblem("The provider turned this channel away. It may be off the air, or your login may be in use on another screen.", {}) {}
+                dev.nuvioremote.screen.PhonePlayerTop("US: ESPN FHD (Backup) with a long name", "Sports", true) {}
+            }
+        },
+        "sources-phone" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = dev.nuvioremote.screen.OnPhone.member, manual = true), idle) },
         "tv-settings" to host { dev.nuvioremote.watch.TvSettingsScreen(it) {} },
         "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },
         "party-idle" to host { PartySheet(it, idle) },
@@ -190,7 +226,7 @@ class TextFitTest {
         "sources" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, manual = true), idle) },
         "sources-cast" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = members[0], manual = true), idle) },
         "cast-to" to host { CastSheet(it, PartyPick(show, 1, 5, null)) },
-        "send-to" to host { SendToSheet(it, show.name, "A subtitle that says what happens on the other TVs", "A note.", {}, onGroup = { _, _ -> }, stepNote = "On: every screen plays the same second.") {} },
+        "send-to" to host { SendToSheet(it, show.name, "A subtitle that says what happens on the other TVs", "A note.", {}, onHere = {}, onGroup = { _, _ -> }, stepNote = "On: every screen plays the same second.") {} },
         "addons" to host { AddonsSheet(it) },
         "tv-picker" to host { TvSheet(it) },
         "remote" to host { RemoteSheet(it, Party.View()) },
@@ -219,7 +255,7 @@ class TextFitTest {
             Thread.sleep(2_500)
             for ((name, open) in screens()) {
                 open()
-                Thread.sleep(if (name.startsWith("sources") || name.endsWith("page") || name in setOf("home", "youtube", "sports", "sports-game")) 5_000 else 2_500)
+                Thread.sleep(if (name.startsWith("sources") || name.endsWith("page") || name in setOf("home", "youtube", "sports", "sports-game", "sports-teams")) 5_000 else 2_500)
                 val before = bad.values.sumOf { it.size }
                 val texts = look(phone, name)
                 seen.append("${phone.label} $name: $texts texts\n")

@@ -9,7 +9,8 @@ import java.util.Locale
  * Built once per channel list; looking a game up is quick even with tens of thousands of channels.
  */
 class SportsChannels(channels: List<LiveTv.Channel>) {
-    data class Match(val channel: LiveTv.Channel, val score: Int, val why: String)
+    /** [sure]: the guide says it's this game (or you picked it), not only the channel's name. */
+    data class Match(val channel: LiveTv.Channel, val score: Int, val why: String, val sure: Boolean = false)
 
     private class Entry(val channel: LiveTv.Channel, val name: String, val group: String, val country: String?, val quality: Int)
 
@@ -27,7 +28,24 @@ class SportsChannels(channels: List<LiveTv.Channel>) {
 
     val size: Int get() = entries.size
 
-    fun find(g: Sports.Game, most: Int = 40): List<Match> {
+    private val byKey: Map<String, Int> by lazy { HashMap<String, Int>(entries.size * 2).also { m -> entries.forEachIndexed { i, e -> m.putIfAbsent(e.channel.key, i) } } }
+    /** The guide's id for a channel -> the channels with it (its HD, 4K and backup versions). */
+    private var guideIds: Pair<Guide, Map<String, IntArray>>? = null
+
+    private fun ids(guide: Guide): Map<String, IntArray> {
+        guideIds?.let { if (it.first === guide) return it.second }
+        val m = HashMap<String, ArrayList<Int>>()
+        entries.forEachIndexed { i, e -> guide.idOf(e.channel)?.let { m.getOrPut(it) { ArrayList(2) }.add(i) } }
+        return m.mapValues { it.value.toIntArray() }.also { guideIds = guide to it }
+    }
+
+    fun channel(key: String): LiveTv.Channel? = byKey[key]?.let { entries[it].channel }
+
+    /**
+     * [g]'s channels, best first: the one you picked, those whose programme is this game, then the ones named after it,
+     * its teams or its networks. One whose programme is another game is left out.
+     */
+    fun find(g: Sports.Game, most: Int = 40, fixes: Fixes = Fixes(), guide: Guide? = null): List<Match> {
         if (g.state == Sports.State.FINAL || g.state == Sports.State.OFF) return emptyList()
         val found = HashMap<Int, Match>()
         fun add(i: Int, score: Int, why: String) {
@@ -74,6 +92,27 @@ class SportsChannels(channels: List<LiveTv.Channel>) {
                 add(i, if (e.country == null || e.country == "US") 60 else 40, "On $network")
             }
         }
+        if (guide != null) {
+            val mine = ids(guide)
+            for (p in guide.around(g)) {
+                val on = mine[p.channel] ?: continue
+                val s = Guide.score(g, p)
+                if (s == 0) continue
+                for (i in on) {
+                    if (s >= Guide.SURE) { if (found[i]?.let { it.sure && it.score >= 100 + s } != true) found[i] = Match(entries[i].channel, 100 + s, p.title, sure = true) }
+                    else add(i, s + 10, p.title)
+                }
+            }
+            // Found by its name, but the guide has another game on it.
+            for (i in found.keys.toList()) {
+                val m = found.getValue(i)
+                if (m.sure || m.score >= 100) continue
+                val on = guide.idOf(m.channel)?.let { guide.during(it, g) } ?: continue
+                if (Guide.matchup(on.title) && Guide.score(g, on) == 0) found.remove(i)
+            }
+        }
+        for (key in fixes.hidden(g)) byKey[key]?.let { found.remove(it) }
+        for ((key, why) in fixes.picked(g)) byKey[key]?.let { i -> found[i] = Match(entries[i].channel, 300, why, sure = true) }
         return found.entries.sortedWith(
             compareByDescending<Map.Entry<Int, Match>> { it.value.score }
                 .thenByDescending { entries[it.key].quality }
@@ -81,6 +120,12 @@ class SportsChannels(channels: List<LiveTv.Channel>) {
                 .thenBy { entries[it.key].name.length },
         ).take(most).map { it.value }
     }
+
+    /** [matches] with what the provider said is on ([GuideStore.ask]). */
+    fun checked(matches: List<Match>, answers: Map<String, Pair<Int, String>>): List<Match> = matches.mapNotNull { m ->
+        val (score, title) = answers[m.channel.key] ?: return@mapNotNull m
+        if (score < 0) null else m.copy(score = 100 + score, why = title, sure = true)
+    }.sortedByDescending { it.score }
 
     /** The channels with the first word of any of [names]. */
     private fun having(names: List<String>): Set<Int> {
@@ -128,6 +173,9 @@ class SportsChannels(channels: List<LiveTv.Channel>) {
         private val EVENT_NOISE = setOf("grand", "prix", "fight", "night", "main", "card", "prelims", "race", "championship", "round")
         /** Said to carry it, but streamed in their own app: never a channel of yours. */
         private val NOT_CHANNELS = listOf(" league pass ", " espn plus ", " mlb tv ", " center ice ", " sunday ticket ", " peacock ", " prime video ", " paramount plus ", " apple tv ", " netflix ", " espn unlmtd ", " espn unlimited ")
+
+        /** Whether a network of the schedule's is one a playlist can have. */
+        fun hasChannel(network: String) = norm(network.replace("+", " plus ")).let { key -> NOT_CHANNELS.none { it in key } }
 
         private val local = listOf("news", "business", "deportes", "sports", "movies", "family", "kids")
         /** A network as the schedule writes it -> how channels name it, and words that make it another channel. */

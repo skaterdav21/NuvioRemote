@@ -17,7 +17,7 @@ android {
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "3.46"
+        versionName = "3.47"
         // The commit this build is from: the in-app updater lists what changed since.
         resValue("string", "build_commit", System.getenv("GITHUB_SHA") ?: "")
     }
@@ -76,6 +76,8 @@ dependencies {
     // This device as a party screen: the player, and FFmpeg for sound the device can't decode (AC3, E-AC3, DTS, TrueHD).
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
+    // Live channels and YouTube's live streams (.m3u8), when they play on this phone.
+    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 

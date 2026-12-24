@@ -1,9 +1,10 @@
 package dev.nuvioremote.watch
 
-import android.content.Context
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.collectAsState
+import dev.nuvioremote.MainActivity
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,10 +34,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,20 +55,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableStateMapOf
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import coil3.compose.AsyncImage
-import dev.nuvioremote.AppIcons
 import dev.nuvioremote.BottomRoom
 import dev.nuvioremote.Remote
 import kotlinx.coroutines.delay
@@ -80,20 +70,15 @@ import java.util.Date
 import java.util.Locale
 
 /** Notflix's hub colours: glassy dark cards, red LIVE, gold accents. */
-private object Hub {
+internal object Hub {
     val Card = Color(0xFF1E212C)
     val CardRaised = Color(0xFF282C3A)
     val Dim = Color(0xFF8B90A0)
     val Live = Color(0xFFE53935)
+    val On = Color(0xFF7ED957)
     val Flash = Color(0xFFFFD54A)
     val Bg = Brush.verticalGradient(listOf(Color(0xFF14161E), Color(0xFF0B0C10)))
 }
-
-private const val PREFS = "sports"
-
-private fun savedLeagues(context: Context): List<String> =
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("leagues", null)?.split(',')?.filter { it.isNotBlank() }
-        ?: listOf("football/nfl", "football/college-football", "basketball/nba", "hockey/nhl", "baseball/mlb", "soccer/eng.1", "soccer/uefa.champions", "soccer/usa.1")
 
 /**
  * The sports hub, read and matched like Nuvio Launcher's and laid out for a phone: a strip of days, what's live on top,
@@ -104,7 +89,11 @@ private fun savedLeagues(context: Context): List<String> =
 fun SportsScreen(remote: Remote, back: () -> Unit) {
     BackHandler(onBack = back)
     val context = LocalContext.current
-    val followed = remember { mutableStateListOf<String>().apply { addAll(savedLeagues(context)) } }
+    val my = remember { MySports(context) }
+    val followed = remember { mutableStateListOf<String>().apply { addAll(my.leagues) } }
+    var teams by remember { mutableStateOf(my.teams) }
+    var fixes by remember { mutableStateOf(my.fixes) }
+    /** A league's id, or [MINE]. */
     var filter by remember { mutableStateOf<String?>(null) }
     /** Days from today: -1 is yesterday. */
     var offset by remember { mutableStateOf(0) }
@@ -114,17 +103,49 @@ fun SportsScreen(remote: Remote, back: () -> Unit) {
     var reload by remember { mutableStateOf(0) }
     var pickedId by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
+    var editingTeams by remember { mutableStateOf(false) }
+    var tableOf by remember { mutableStateOf<Sports.League?>(null) }
     var channels by remember { mutableStateOf<SportsChannels?>(null) }
+    var lineup by remember { mutableStateOf<LiveTv.Lineup?>(null) }
+    val guide by GuideStore.guide.collectAsState()
+    val guideState by GuideStore.state.collectAsState()
+    val nextUp = remember { mutableStateMapOf<String, NextGame.Next>() }
 
     LaunchedEffect(remote.account.signedIn) {
         val l = LiveTv.lineup(context, remote.account)
         channels = withContext(Dispatchers.Default) { SportsChannels(l?.channels.orEmpty()) }
+        lineup = l
+        l?.let { GuideStore.refresh(context, it) }
+        // Teams and channel picks made on the TV.
+        if (remote.account.signedIn) {
+            val setup = try { remote.account.liveTvSetup() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+            if (setup != null && my.import(setup)) {
+                teams = my.teams
+                fixes = my.fixes
+                my.leagues.filter { it !in followed }.let { followed.addAll(it) }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { GameAlarm.refresh(context) }
+    LaunchedEffect(teams) {
+        // One at a time: a page each, and nothing waits for them.
+        for (t in teams) if (t.key !in nextUp) try {
+            withContext(Dispatchers.IO) { NextGame.load(t) }?.let { nextUp[t.key] = it }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // no page for it: its games still show on their day
+        }
+    }
+    // Opened from a game's reminder.
+    LaunchedEffect(MainActivity.pendingGame) {
+        MainActivity.pendingGame?.let { offset = 0; pickedId = it; MainActivity.pendingGame = null }
     }
 
     val leagues = Sports.LEAGUES.filter { it.id in followed }
     val day = Sports.day(dayMs(offset))
     LaunchedEffect(reload, offset, followed.toList()) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("leagues", followed.joinToString(",")).apply()
+        my.leagues = followed.toList()
         var round = 0
         while (true) {
             val d = Sports.day(dayMs(offset))
@@ -150,13 +171,20 @@ fun SportsScreen(remote: Remote, back: () -> Unit) {
 
     val parts = leagues.mapNotNull { loaded[day to it.id] }
     val games = parts.flatMap { it.games }.sortedWith(Sports.order)
-    val shown = games.filter { filter == null || it.league.id == filter }
-    val live = shown.filter { it.state == Sports.State.LIVE }
+    val mineToday = games.filter { MySports.isMine(it, teams) }
+    val shown = games.filter { filter == null || it.league.id == filter || filter == MINE && it in mineToday }
+    // Your teams' games go first, in a section of their own.
+    val first = if (filter == null || filter == MINE) mineToday else emptyList()
+    val live = shown.filter { it.state == Sports.State.LIVE && it !in first }
     val problems = parts.mapNotNull { it.problem }
-    var onYours by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    LaunchedEffect(channels, games.map { it.id to it.state }) {
+    /** By game: how many channels show it, and how many may. */
+    var onYours by remember { mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap()) }
+    LaunchedEffect(channels, guide, fixes, games.map { it.id to it.state }) {
         val c = channels ?: return@LaunchedEffect
-        onYours = withContext(Dispatchers.Default) { games.associate { it.id to c.find(it).size } }
+        val now = guide
+        onYours = withContext(Dispatchers.Default) {
+            games.associate { g -> g.id to c.find(g, fixes = fixes, guide = now).let { m -> m.count { it.sure } to m.count { !it.sure } } }
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Hub.Bg)) {
@@ -178,12 +206,14 @@ fun SportsScreen(remote: Remote, back: () -> Unit) {
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { HubChip("All", filter == null) { filter = null } }
+                    if (teams.isNotEmpty()) item { HubChip("★ My teams" + if (mineToday.isEmpty()) "" else " · ${mineToday.size}", filter == MINE) { filter = if (filter == MINE) null else MINE } }
                     items(leagues, key = { it.id }) { l ->
                         val mine = loaded[day to l.id]?.games.orEmpty()
                         val n = mine.count { it.state == Sports.State.LIVE }
                         HubChip(l.short + when { n > 0 -> " · $n live"; mine.isNotEmpty() -> " · ${mine.size}"; else -> "" }, filter == l.id) { filter = if (filter == l.id) null else l.id }
                     }
                     item { HubChip("+ Leagues", false) { editing = true } }
+                    item { HubChip(if (teams.isEmpty()) "+ My teams" else "+ Teams", false) { editingTeams = true } }
                 }
             }
             if (problems.isNotEmpty()) item {
@@ -194,6 +224,21 @@ fun SportsScreen(remote: Remote, back: () -> Unit) {
             }
             if (parts.any { it.stale }) item {
                 Text("ESPN isn't answering for some leagues: their scores may be an hour or two behind.", color = Hub.Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+            }
+            if (channels?.size != 0) item { GuideLine(guideState) { lineup?.let { GuideStore.refresh(context, it, asked = true) } } }
+            if (first.isNotEmpty() || (filter == null || filter == MINE) && offset == 0 && teams.any { it.key in nextUp }) {
+                item(key = "mine") { SectionHead("My teams") }
+                items(first, key = { "m" + it.id }) { g -> GameCard(g, onYours[g.id], Modifier.gameSpace()) { pickedId = g.id } }
+                // When the others play next.
+                val later = if (offset != 0) emptyList() else teams.filter { t -> t.key in nextUp && first.none { MySports.isMine(it, listOf(t)) } }.sortedBy { nextUp[it.key]?.startMs }
+                if (later.isNotEmpty()) item(key = "later") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(later, key = { it.key }) { t ->
+                            val n = nextUp.getValue(t.key)
+                            NextCard(t, n) { daysTo(n.startMs).let { if (it in -1..7) offset = it } }
+                        }
+                    }
+                }
             }
             if (!busy && parts.size == leagues.size && problems.isEmpty() && shown.isEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -206,29 +251,66 @@ fun SportsScreen(remote: Remote, back: () -> Unit) {
                 items(live, key = { "l" + it.id }) { g -> GameCard(g, onYours[g.id], Modifier.gameSpace()) { pickedId = g.id } }
             }
             for (l in leagues) {
-                val rest = shown.filter { it.league.id == l.id && it.state != Sports.State.LIVE }
+                val rest = shown.filter { it.league.id == l.id && it.state != Sports.State.LIVE && it !in first }
                 if (rest.isEmpty()) continue
-                item(key = "h" + l.id) { SectionHead(l.name) }
+                item(key = "h" + l.id) { SectionHead(l.name, table = if (Table.has(l)) ({ tableOf = l }) else null) }
                 items(rest, key = { it.id }) { g -> GameCard(g, onYours[g.id], Modifier.gameSpace()) { pickedId = g.id } }
             }
             item { BottomRoom() }
         }
     }
 
-    games.firstOrNull { it.id == pickedId }?.let { g -> GameSheet(remote, g, channels) { pickedId = null } }
+    games.firstOrNull { it.id == pickedId }?.let { g ->
+        GameSheet(remote, g, channels, fixes, { my.fixes = it; fixes = it }) { pickedId = null }
+    }
+    tableOf?.let { l -> TableSheet(l, teams) { tableOf = null } }
+    if (editing) LeagueSheet(
+        followed, fixes.hidden.size, { my.fixes = fixes.copy(hidden = emptySet()); fixes = my.fixes },
+        toggle = { id -> if (id in followed) { if (followed.size > 1) { followed.remove(id); if (filter == id) filter = null } } else followed.add(id) },
+    ) { editing = false }
+    if (editingTeams) TeamsSheet(teams, leagues.ifEmpty { Sports.MAIN }, change = { now ->
+        // The league comes along, or its games wouldn't be looked up.
+        now.map { it.league }.filter { it !in followed }.distinct().let { followed.addAll(it) }
+        my.leagues = followed.toList()
+        my.teams = now
+        teams = now
+        if (now.isEmpty() && filter == MINE) filter = null
+        GameAlarm.changed(context)
+    }) { editingTeams = false }
+}
 
-    if (editing) {
-        ModalBottomSheet(onDismissRequest = { editing = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Hub.CardRaised) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-                Text("Leagues you follow", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
-                for ((sport, ls) in Sports.LEAGUES.groupBy { it.sport }) {
-                    Text(sport, color = Hub.Dim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (l in ls) HubChip(l.name, l.id in followed) {
-                            if (l.id in followed) { if (followed.size > 1) { followed.remove(l.id); if (filter == l.id) filter = null } } else followed.add(l.id)
-                        }
-                    }
-                }
+private const val MINE = "mine"
+
+/** Whole days from today to [ms]. */
+private fun daysTo(ms: Long): Int {
+    fun noon(c: Calendar) = c.apply { set(Calendar.HOUR_OF_DAY, 12); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    return Math.round((noon(Calendar.getInstance().apply { timeInMillis = ms }) - noon(Calendar.getInstance())) / 86_400_000.0).toInt()
+}
+
+/** How the guide is doing, when there's something to say. */
+@Composable
+internal fun GuideLine(s: GuideStore.State, read: () -> Unit) {
+    val (text, button) = when (s) {
+        GuideStore.State.Reading -> "Reading your TV guide to see what's on each channel…" to null
+        GuideStore.State.Waiting -> "Your TV guide waits for Wi-Fi (it can be large). Without it, channels are matched by name." to "Read it now"
+        is GuideStore.State.Failed -> "Couldn't read your TV guide (${s.why}). Channels are matched by name." to "Try again"
+        else -> return
+    }
+    Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = Hub.Dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        if (button != null) androidx.compose.material3.TextButton(onClick = read) { Text(button, color = Hub.Flash) }
+    }
+}
+
+/** A team of yours with no game today: when it plays next. */
+@Composable
+internal fun NextCard(t: Team, n: NextGame.Next, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = Hub.Card) {
+        Row(Modifier.widthIn(max = 280.dp).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (t.logo != null) { AsyncImage(t.logo, null, Modifier.size(28.dp), contentScale = ContentScale.Fit); Spacer(Modifier.width(10.dp)) }
+            Column {
+                Text(t.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(n.name + " · " + SimpleDateFormat("EEE MMM d", Locale.getDefault()).format(Date(n.startMs)) + ", " + startText(n.startMs), color = Hub.Dim, fontSize = 11.sp)
             }
         }
     }
@@ -261,7 +343,7 @@ private fun DayTile(offset: Int, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HubChip(label: String, on: Boolean, onClick: () -> Unit) {
+internal fun HubChip(label: String, on: Boolean, onClick: () -> Unit) {
     FilterChip(
         selected = on, onClick = onClick, shape = CircleShape,
         label = { Text(label, maxLines = 1, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium) },
@@ -274,21 +356,22 @@ private fun HubChip(label: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SectionHead(label: String, live: Boolean = false) {
+private fun SectionHead(label: String, live: Boolean = false, table: (() -> Unit)? = null) {
     Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (live) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(Hub.Live))
             Spacer(Modifier.width(8.dp))
         }
-        Text(label, color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+        Text(label, color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        if (table != null) Text("Table", color = Hub.Flash, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).clickable(onClick = table).padding(horizontal = 10.dp, vertical = 6.dp))
     }
 }
 
-private fun startText(ms: Long) = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(ms))
+internal fun startText(ms: Long) = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(ms))
 
 /** The teams and scores on the left, when and where on the right, over a hint of the teams' colours. */
 @Composable
-private fun GameCard(g: Sports.Game, onYours: Int?, modifier: Modifier, onClick: () -> Unit) {
+internal fun GameCard(g: Sports.Game, onYours: Pair<Int, Int>?, modifier: Modifier, onClick: () -> Unit) {
     val live = g.state == Sports.State.LIVE
     fun tint(s: Sports.Side?) = Color(0xFF000000 or (s?.color ?: 0x1E212C).toLong()).copy(alpha = 0.22f)
     Surface(
@@ -306,7 +389,9 @@ private fun GameCard(g: Sports.Game, onYours: Int?, modifier: Modifier, onClick:
                     Sports.State.OFF -> Badge(g.status.uppercase().ifBlank { "POSTPONED" }, Color(0x33FF8A80), Color(0xFFFF8A80))
                 }
                 if (live) Text(g.league.short, color = Hub.Dim, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                if ((onYours ?: 0) > 0) Text(if (onYours == 1) "▶ 1 channel" else "▶ $onYours channels", color = Color(0xFF7ED957), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                val (sure, maybe) = onYours ?: (0 to 0)
+                if (sure > 0) Text(if (sure == 1) "▶ On 1 channel" else "▶ On $sure channels", color = Hub.On, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                else if (maybe > 0) Text("Maybe on $maybe", color = Hub.Dim, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
             if (g.away != null && g.home != null) {
                 TeamRow(g.away, g.state, lost = g.state == Sports.State.FINAL && g.home.winner)
@@ -321,7 +406,7 @@ private fun GameCard(g: Sports.Game, onYours: Int?, modifier: Modifier, onClick:
 }
 
 @Composable
-private fun Badge(text: String, bg: Color, fg: Color) {
+internal fun Badge(text: String, bg: Color, fg: Color) {
     Text(
         text, color = fg, fontWeight = FontWeight.Black, fontSize = 10.sp, letterSpacing = 1.sp, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp, vertical = 2.dp),
@@ -344,81 +429,3 @@ private fun TeamRow(s: Sports.Side, state: Sports.State, lost: Boolean) {
     }
 }
 
-/**
- * One game: your channels that carry it, best first, then every screen in the house to play it on. A channel can also be
- * looked up by name, for games the schedule names no network for.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun GameSheet(remote: Remote, g: Sports.Game, channels: SportsChannels?, close: () -> Unit) {
-    val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    var play by remember { mutableStateOf<LiveTv.Channel?>(null) }
-    val name = if (g.away != null && g.home != null) "${g.away.name} at ${g.home.name}" else g.title
-    val matches = remember(channels, g.id, g.state) { channels?.find(g, 15).orEmpty() }
-    val searched = remember(channels, query) { channels?.search(query).orEmpty() }
-    fun tell(s: String) = Toast.makeText(context, s, Toast.LENGTH_LONG).show()
-
-    val c = play
-    if (c != null) {
-        val app = context.applicationContext
-        fun send(tvs: List<dev.nuvioremote.party.Party.Member>) {
-            tell("Starting ${c.name}…")
-            LiveLocal.played(app, c.key)
-            // Goes on after this sheet is closed.
-            beaming.launch { runCatching { if (tvs.size == 1) Beam.channel(app, c, tvs[0]) else Beam.channel(app, c, tvs) }.onFailure { Toast.makeText(app, "Couldn't play it: ${it.message}", Toast.LENGTH_LONG).show() } }
-            close()
-        }
-        SendToSheet(
-            remote, name, c.name,
-            "On a box with Nuvio Launcher or Notflix Launcher the channel opens in its Live TV. Anywhere else it plays in the TV's player.",
-            onDismiss = { play = null }, onGroup = { tvs, _ -> send(tvs) },
-        ) { send(listOf(it)) }
-        return
-    }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Hub.CardRaised) {
-        Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            GameCard(g, null, Modifier.fillMaxWidth()) {}
-            if (g.state == Sports.State.FINAL || g.state == Sports.State.OFF) return@Column
-            Text("On your channels", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
-            when {
-                channels == null -> Text("Looking through your channels…", color = Hub.Dim)
-                channels.size == 0 -> Text("No channels on this phone yet. They come from Nuvio Launcher's Setup Sync: open the Live TV tab once while signed in.", color = Hub.Dim)
-                matches.isEmpty() -> Text(
-                    if (g.broadcasts.isEmpty()) "None found, and the schedule doesn't say who shows it. Look a channel up below."
-                    else "None of yours match ${g.broadcasts.joinToString(", ")}. Look a channel up below.",
-                    color = Hub.Dim,
-                )
-            }
-            for (m in matches) ChannelRow(m.channel, m.why) { play = m.channel }
-            if (channels != null && channels.size > 0) {
-                OutlinedTextField(
-                    query, { query = it }, singleLine = true, shape = CircleShape, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Another channel", maxLines = 1) },
-                )
-                for (x in searched) ChannelRow(x, listOf(x.group, x.playlist).filter { it.isNotBlank() }.distinct().joinToString(" · ")) { play = x }
-            }
-        }
-    }
-}
-
-/** Sending a channel goes on when the sheet it was started from is gone. */
-private val beaming = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-@Composable
-private fun ChannelRow(c: LiveTv.Channel, under: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = Hub.Card, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(width = 56.dp, height = 36.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
-                if (c.logo != null) AsyncImage(c.logo, null, Modifier.padding(4.dp).fillMaxSize(), contentScale = ContentScale.Fit)
-                else Icon(AppIcons.LiveTv, null, tint = Hub.Dim)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(c.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (under.isNotBlank()) Text(under, color = Hub.Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.Rounded.PlayArrow, "Play on…", tint = Color.White)
-        }
-    }
-}

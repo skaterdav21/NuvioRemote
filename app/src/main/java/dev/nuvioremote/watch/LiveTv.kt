@@ -35,6 +35,9 @@ object LiveTv {
         val streamFormat: String,
         val importLive: Boolean,
         val stalker: Boolean,
+        /** The guide links in the playlist itself count, unless that's turned off in the launcher. */
+        val ownGuide: Boolean = true,
+        val guideShift: Int = 0,
     ) {
         val xtream: Boolean get() = !stalker && xtreamServer.isNotBlank()
     }
@@ -53,7 +56,7 @@ object LiveTv {
     )
 
     /** A programme in the guide. */
-    data class Programme(val title: String, val startMs: Long, val endMs: Long)
+    data class Programme(val title: String, val startMs: Long, val endMs: Long, val about: String = "")
 
     data class Lineup(
         val playlists: List<Playlist>,
@@ -62,6 +65,8 @@ object LiveTv {
         /** Playlists that couldn't be read, with why. */
         val problems: List<String>,
         val loadedAt: Long,
+        /** Where these playlists' TV guides are. */
+        val guides: List<GuideSource> = emptyList(),
     )
 
     private const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
@@ -87,6 +92,8 @@ object LiveTv {
                 streamFormat = o.optString("streamFormat").ifBlank { "auto" },
                 importLive = o.optBoolean("importLive", true),
                 stalker = type == "stalker" || o.has("stalkerConfig"),
+                ownGuide = o.optBoolean("useEmbeddedEpg", true),
+                guideShift = o.optInt("guideShiftMinutes", 0),
             )
         }
     }
@@ -102,23 +109,45 @@ object LiveTv {
         return out.toList()
     }
 
+    /** Guides added in the launcher by hand, when its sync has them. */
+    internal fun guides(data: JSONObject): List<GuideSource> {
+        val arr = runCatching { JSONArray(data.optJSONObject("epg_sources")?.optString("v").orEmpty()) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val url = o.optString("url").trim()
+            if (!o.optBoolean("enabled", true) || !url.startsWith("http", true)) null else GuideSource(url, o.optString("userAgent"), o.optInt("shiftMinutes", 0))
+        }
+    }
+
+    /** The guide links on an M3U's first line. */
+    internal fun headerGuides(line: String): List<String> {
+        if (!line.trimStart('\uFEFF', ' ').startsWith("#EXTM3U", true)) return emptyList()
+        return attr.findAll(line).filter { it.groupValues[1].lowercase() in setOf("url-tvg", "x-tvg-url", "tvg-url") }
+            .flatMap { it.groupValues[2].split(',') }.map { it.trim() }.filter { it.startsWith("http", true) }.distinct().toList()
+    }
+
     // MARK: Channels
 
     suspend fun load(context: Context, data: JSONObject): Lineup = coroutineScope {
         val lists = playlists(data).filter { it.enabled && it.importLive }
-        val problems = ArrayList<String>()
+        val problems = java.util.Collections.synchronizedList(ArrayList<String>())
+        val headers = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         val parts = lists.map { pl ->
             async(Dispatchers.IO) {
                 when {
                     pl.stalker -> Result.failure(IllegalStateException("${pl.name}: portals play on the TV only"))
                     pl.xtream -> runCatching { xtream(pl) }
-                    pl.url.isNotBlank() -> runCatching { m3u(pl) }
+                    pl.url.isNotBlank() -> runCatching { m3u(pl) { headers[pl.id] = it } }
                     else -> Result.success(emptyList())
                 }.onFailure { problems += if (it.message?.startsWith(pl.name) == true) it.message!! else "${pl.name}: ${it.message ?: "couldn't load"}" }
                     .getOrDefault(emptyList())
             }
         }.awaitAll()
-        val lineup = Lineup(lists, parts.flatten(), favorites(data), problems, System.currentTimeMillis())
+        val own = lists.filter { it.ownGuide }.flatMap { pl ->
+            val urls = if (pl.xtream) listOf("${xtreamBase(pl.xtreamServer)}/xmltv.php?username=${enc(pl.xtreamUsername)}&password=${enc(pl.xtreamPassword)}") else headers[pl.id].orEmpty()
+            urls.map { GuideSource(it, pl.userAgent, pl.guideShift) }
+        }
+        val lineup = Lineup(lists, parts.flatten(), favorites(data), problems, System.currentTimeMillis(), (own + guides(data)).distinctBy { it.url })
         save(context, lineup)
         lineup
     }
@@ -206,18 +235,21 @@ object LiveTv {
         runCatching { parseShortEpg(JSONObject(text(url, c.headers["User-Agent"].orEmpty()))) }.getOrDefault(emptyList())
     }
 
+    /** The next dozen or so programmes of an Xtream channel, for a game later today. */
+    suspend fun programmes(c: Channel): List<Programme> = nowNext(c.copy(epg = c.epg?.replace("&limit=2", "&limit=16")))
+
     /** Xtream's get_short_epg: titles are usually base64, times in seconds. */
     internal fun parseShortEpg(o: JSONObject): List<Programme> {
         val arr = o.optJSONArray("epg_listings") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val e = arr.optJSONObject(i) ?: return@mapNotNull null
-            val raw = e.optString("title")
-            val title = runCatching {
-                String(java.util.Base64.getDecoder().decode(raw), Charsets.UTF_8).takeIf { t -> t.isNotBlank() && t.all { !it.isISOControl() } }
+            fun plain(raw: String) = runCatching {
+                String(java.util.Base64.getDecoder().decode(raw), Charsets.UTF_8).takeIf { t -> t.isNotBlank() && t.all { !it.isISOControl() || it.isWhitespace() } }
             }.getOrNull() ?: raw
+            val title = plain(e.optString("title")).trim()
             val start = e.optString("start_timestamp").toLongOrNull() ?: return@mapNotNull null
             val end = (e.optString("stop_timestamp").ifBlank { e.optString("end_timestamp") }).toLongOrNull() ?: return@mapNotNull null
-            Programme(title, start * 1000, end * 1000)
+            Programme(title, start * 1000, end * 1000, plain(e.optString("description")).take(300))
         }.sortedBy { it.startMs }
     }
 
@@ -225,8 +257,11 @@ object LiveTv {
     private val vod = Regex("""/(movie|movies|series|vod)/""", RegexOption.IGNORE_CASE)
 
     /** An M3U playlist: #EXTINF lines with their attributes, #EXTVLCOPT headers, then the link. */
-    private fun m3u(pl: Playlist): List<Channel> =
-        open(pl.url, pl.userAgent).bufferedReader().useLines { parseM3u(it, pl) }
+    private fun m3u(pl: Playlist, guides: (List<String>) -> Unit): List<Channel> =
+        open(pl.url, pl.userAgent).bufferedReader().useLines { lines ->
+            var first = true
+            parseM3u(lines.onEach { if (first && it.isNotBlank()) { first = false; guides(headerGuides(it)) } }, pl)
+        }
 
     /** Reads an M3U's lines into channels, keyed like Nuvio Launcher (see [LiveTv]); film and series links skipped. */
     internal fun parseM3u(lines: Sequence<String>, pl: Playlist): List<Channel> {
@@ -288,7 +323,7 @@ object LiveTv {
         return key
     }
 
-    private fun open(url: String, ua: String): InputStream {
+    internal fun open(url: String, ua: String): InputStream {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 60_000
@@ -301,7 +336,19 @@ object LiveTv {
             error("the server answered $code")
         }
         val s = c.inputStream
-        return if (c.contentEncoding.equals("gzip", true) || url.endsWith(".gz", true)) GZIPInputStream(s) else s
+        if (c.contentEncoding.equals("gzip", true)) {
+            return unzip(GZIPInputStream(s))        // a .gz file sent compressed once more
+        }
+        return unzip(s)
+    }
+
+    /** Opens a gzip file, whatever its name or the server says it is. */
+    internal fun unzip(s: InputStream): InputStream {
+        val b = java.io.BufferedInputStream(s, 64 * 1024)
+        b.mark(2)
+        val gz = b.read() == 0x1f && b.read() == 0x8b
+        b.reset()
+        return if (gz) GZIPInputStream(b, 64 * 1024) else b
     }
 
     private fun text(url: String, ua: String) = open(url, ua).bufferedReader().use { it.readText() }
@@ -314,6 +361,7 @@ object LiveTv {
         val o = JSONObject().put("at", l.loadedAt)
             .put("favorites", JSONArray(l.favorites))
             .put("problems", JSONArray(l.problems))
+            .put("guides", JSONArray(l.guides.map { JSONObject().put("u", it.url).put("a", it.userAgent).put("s", it.shiftMinutes) }))
             .put("channels", JSONArray().also { a ->
                 for (c in l.channels) a.put(
                     JSONObject().put("k", c.key).put("p", c.playlist).put("n", c.name).put("g", c.group)
@@ -349,7 +397,9 @@ object LiveTv {
             }
             val fav = o.optJSONArray("favorites")?.let { f -> (0 until f.length()).map { f.optString(it) } }.orEmpty()
             val probs = o.optJSONArray("problems")?.let { f -> (0 until f.length()).map { f.optString(it) } }.orEmpty()
-            Lineup(emptyList(), chans, fav, probs, o.optLong("at"))
+            // Saved by a version before guides: old, so it's loaded anew and gets them.
+            val guides = o.optJSONArray("guides")?.let { f -> (0 until f.length()).mapNotNull { f.optJSONObject(it) }.map { GuideSource(it.optString("u"), it.optString("a"), it.optInt("s")) } }
+            Lineup(emptyList(), chans, fav, probs, if (guides == null) 0L else o.optLong("at"), guides.orEmpty())
         }.getOrNull()
     }
 }

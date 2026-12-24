@@ -114,6 +114,26 @@ object Tube {
         muxed?.content?.let { it to false } ?: info.hlsUrl?.takeIf { it.isNotBlank() }?.let { it to false }
     }
 
+    /**
+     * For playing on this phone: the best picture up to 1080p with the best sound beside it (YouTube keeps those
+     * apart), then the single file [playable] gives. A live stream has its own link.
+     */
+    suspend fun links(v: Video): List<dev.nuvioremote.screen.OnPhone.Link> = withContext(Dispatchers.IO) {
+        init()
+        val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
+        fun link(url: String, audio: String? = null, hls: Boolean = false) = dev.nuvioremote.screen.OnPhone.Link(url, audioUrl = audio, hls = hls)
+        val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
+        val hls = info.hlsUrl?.takeIf { it.isNotBlank() }?.let { link(it, hls = true) }
+        if (live) return@withContext listOfNotNull(hls)
+        fun plain(s: org.schabi.newpipe.extractor.stream.Stream) = s.isUrl && s.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+        val sound = info.audioStreams.filter(::plain).maxByOrNull { it.averageBitrate }?.content
+        val picture = info.videoOnlyStreams.filter { plain(it) && it.height in 1..1080 }
+            // H.264 plays on every phone; at the same size it goes first.
+            .maxWithOrNull(compareBy({ it.height }, { if (it.codec.orEmpty().startsWith("avc")) 1 else 0 }))?.content
+        val single = info.videoStreams.filter { plain(it) && !it.isVideoOnly }.maxByOrNull { it.height }?.content
+        listOfNotNull(if (picture != null && sound != null) link(picture, sound) else null, single?.let { link(it) }, hls)
+    }
+
     fun duration(seconds: Long): String {
         if (seconds <= 0) return ""
         val h = seconds / 3600

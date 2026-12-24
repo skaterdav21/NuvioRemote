@@ -34,8 +34,16 @@ object Sports {
         val event: Boolean = false,
     )
 
-    /** Notflix's main leagues, in its order. The id is Notflix's league id and ESPN's path. */
-    val LEAGUES = listOf(
+    /** The main leagues, then every other one ESPN keeps a scoreboard for. The id is Nuvio Launcher's and ESPN's path. */
+    val LEAGUES: List<League> by lazy { MAIN + Leagues.more }
+
+    private val byId by lazy { LEAGUES.associateBy { it.id } }
+    fun league(id: String): League? = byId[id]
+
+    /** Where team ids are the same: a football club has one id in its league, the cups and in Europe. */
+    fun family(leagueId: String): String = leagueId.substringBefore('/').takeIf { it in setOf("soccer", "rugby", "lacrosse") } ?: leagueId
+
+    val MAIN = listOf(
         League("football/nfl", "NFL", "NFL", "Football"),
         League("football/college-football", "College Football", "NCAAF", "Football", listOf("College Football", "NCAA Football", "NCAAF", "CFB"), "&groups=80"),
         League("basketball/nba", "NBA", "NBA", "Basketball"),
@@ -70,7 +78,9 @@ object Sports {
         /** Its city ("Los Angeles"): on its own, not enough to tell a team. */
         val place: String = "",
         /** The team colour, 0xRRGGBB. */
-        val color: Int? = null)
+        val color: Int? = null,
+        /** ESPN's id for the team ("" for a player). */
+        val id: String = "")
 
     data class Game(
         val id: String,
@@ -84,6 +94,7 @@ object Sports {
         val broadcasts: List<String>,
         val detail: String?,
     ) {
+        val espnId get() = id.substringAfterLast(':')
         /** The TV link: plays the game's channel in Notflix, or opens its hub at this game. */
         val link get() = "nuvio://livetv/game/" + URLEncoder.encode(id, "UTF-8").replace("+", "%20")
     }
@@ -141,7 +152,7 @@ object Sports {
 
     val order = compareBy<Game>({ when (it.state) { State.LIVE -> 0; State.PRE -> 1; State.FINAL -> 2; State.OFF -> 3 } }, { if (it.state == State.FINAL) -it.startMs else it.startMs })
 
-    private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
+    internal suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10_000
         c.readTimeout = 15_000
@@ -197,6 +208,7 @@ object Sports {
                         names = listOf("displayName", "shortDisplayName", "name").mapNotNull { t?.optString(it)?.ifBlank { null } }.distinct(),
                         place = t?.optString("location").orEmpty(),
                         color = t?.optString("color")?.toIntOrNull(16),
+                        id = c.optJSONObject("team")?.optString("id").orEmpty(),
                     )
                     if (c.optString("homeAway") == "home") home = side else away = side
                 }
