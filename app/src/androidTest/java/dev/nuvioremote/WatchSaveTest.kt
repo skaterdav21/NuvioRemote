@@ -96,6 +96,7 @@ class WatchSaveTest {
         assertEquals("the profile it was started in", 2, calls[0].getInt("p_profile_id"))
 
         // Paused on the TV itself: the spot is saved right away.
+        Thread.sleep(3_000)     // past the spot just saved
         val n = progress.size
         tv.pause()
         until("saved on a pause", 15) { progress.size > n }
