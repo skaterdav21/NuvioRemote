@@ -9,6 +9,7 @@ import org.junit.Test
 
 class LauncherSettingsTest {
     private fun e(t: String, v: Any) = JSONObject().put("t", t).put("v", v)
+    private fun entries(o: JSONObject) = o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { it.getString("t") to it.get("v").toString() } }
     private val idle = "tv_setting_v1_launcher/launcher_profile_idle/minutes"
     private val shape = "tv_setting_v1_launcher/launcher_app_tile_shape/shape"
 
@@ -67,7 +68,7 @@ class LauncherSettingsTest {
         val n = LauncherSettings.patch(data, mapOf("show_preview" to true, idle to 30, shape to "pill", "show_in_sidebar_p2" to true))
         assertEquals(4, n)
         val want = saved().put("show_preview", e("b", true)).put(idle, e("i", 30)).put(shape, e("str", "pill")).put("show_in_sidebar_p2", e("b", true))
-        assertTrue(want.similar(data))
+        assertEquals(entries(want), entries(data))
         // The launcher reads each back as the kind it stores.
         assertEquals(30, data.getJSONObject(idle).get("v"))
     }
@@ -80,7 +81,7 @@ class LauncherSettingsTest {
             mapOf("playlists" to "[]", "lock_logins" to false, "show_preview" to "yes", shape to "star", "banner_seconds" to 900, "compact_rows" to true, "unknown" to true),
         )
         assertEquals(0, n)
-        assertTrue(saved().similar(data))
+        assertEquals(entries(saved()), entries(data))
     }
 
     @Test
