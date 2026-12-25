@@ -148,20 +148,33 @@ class NuvioAccount private constructor(context: Context) {
             .also { own.edit().putString("id", it).apply() }
     }
 
-    /**
-     * The Live TV setup Nuvio Launcher (Nuvio One) saves for this account with its Setup Sync: playlists, Xtream
-     * logins, favorites. It's kept by the launcher's own small service, which checks the Nuvio sign-in. Null when
-     * nothing is saved for the account (Setup Sync off on the TV).
-     */
-    suspend fun liveTvSetup(): JSONObject? {
+    /** Nuvio Launcher's saved setup and its number, which a save has to name (the service refuses one based on an old copy). */
+    class LauncherSetup(val revision: Int, val data: JSONObject)
+
+    /** This phone, as the launcher's sync service tells devices apart. */
+    private val setupDevice: String by lazy {
+        val own = context.applicationContext.getSharedPreferences("sync_client", Context.MODE_PRIVATE)
+        own.getString("setup_device", null) ?: java.util.UUID.randomUUID().toString().also { own.edit().putString("setup_device", it).apply() }
+    }
+
+    /** One call to the launcher's sync service with the Nuvio sign-in, renewed once if it had run out. */
+    private suspend fun setupCall(server: String, method: String, body: String? = null): Pair<Int, String> {
         suspend fun once(token: String): Pair<Int, String> = withContext(Dispatchers.IO) {
-            val c = URL("$LIVETV_SYNC/v1/setup").openConnection() as HttpURLConnection
+            val c = URL("$server/v1/setup").openConnection() as HttpURLConnection
             try {
+                c.requestMethod = method
                 c.connectTimeout = 10_000
                 c.readTimeout = 30_000
                 c.setRequestProperty("Accept", "application/json")
                 c.setRequestProperty("apikey", ANON_KEY)
                 c.setRequestProperty("Authorization", "Bearer $token")
+                if (body != null) {
+                    val bytes = body.toByteArray()
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setFixedLengthStreamingMode(bytes.size)
+                    c.outputStream.use { it.write(bytes) }
+                }
                 val code = c.responseCode
                 val stream = if (code in 200..299) c.inputStream else c.errorStream
                 code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
@@ -169,14 +182,60 @@ class NuvioAccount private constructor(context: Context) {
                 c.disconnect()
             }
         }
-        var (code, text) = once(token())
-        if (code == 401) once(token(forceRefresh = true)).let { code = it.first; text = it.second }
+        val first = once(token())
+        return if (first.first == 401) once(token(forceRefresh = true)) else first
+    }
+
+    private fun setupProblem(code: Int): IOException =
+        if (code == 401) SignedOut("Sign in to Nuvio again.") else HttpError(code, "Nuvio Launcher's sync answered $code.")
+
+    private suspend fun setupFrom(server: String): LauncherSetup? {
+        val (code, text) = setupCall(server, "GET")
         return when (code) {
-            200 -> JSONObject(text).optJSONObject("data")
+            200 -> JSONObject(text).let { o -> o.optJSONObject("data")?.let { LauncherSetup(o.optInt("revision"), it) } }
             404 -> null
-            401 -> throw SignedOut("Sign in to Nuvio again.")
-            else -> throw HttpError(code, "Nuvio Launcher's sync answered $code.")
+            else -> throw setupProblem(code)
         }
+    }
+
+    /**
+     * The setup Nuvio Launcher 1.2.5 and newer saves for this account with its Setup Sync: playlists, logins, favorites
+     * and settings. It's kept by the launcher's own small service, which checks the Nuvio sign-in. Null when nothing is
+     * saved for the account (Setup Sync off on the TV).
+     */
+    suspend fun launcherSetup(): LauncherSetup? = setupFrom(launcherSync)
+
+    /** The same setup for Live TV, from the service launchers before 1.2.5 used when the new one has nothing. */
+    suspend fun liveTvSetup(): JSONObject? {
+        val problem = try {
+            launcherSetup()?.let { return it.data }
+            null
+        } catch (e: IOException) { e }
+        val old = try { setupFrom(launcherSyncBefore) } catch (e: IOException) { throw problem ?: e }
+        if (old == null && problem != null) throw problem
+        return old?.data
+    }
+
+    /**
+     * Changes the saved setup with [edit], which gives how many settings it changed. A TV saving at the same moment
+     * wins the race, not the setting: its copy is read again and the same edit made to that. How many were saved.
+     */
+    suspend fun editLauncherSetup(edit: (JSONObject) -> Int): Int {
+        repeat(4) {
+            val setup = launcherSetup() ?: throw IOException("Nothing is saved for this account any more.")
+            val changed = edit(setup.data)
+            if (changed == 0) return 0
+            val body = JSONObject().put("baseRevision", setup.revision).put("device", "Nuvio Remote (${android.os.Build.MODEL})")
+                .put("deviceId", setupDevice).put("data", setup.data)
+            when (val code = setupCall(launcherSync, "PUT", body.toString()).first) {
+                200 -> return changed
+                409 -> kotlinx.coroutines.delay(400)
+                413 -> throw IOException("The saved setup is too big for the launcher's sync service.")
+                429 -> throw IOException("The launcher's sync service has had enough saves for now. Try again later.")
+                else -> throw setupProblem(code)
+            }
+        }
+        throw IOException("A TV keeps saving at the same time. Try again in a minute.")
     }
 
     /** A database function, as the signed-in user. An expired token is refreshed and the call tried once more. */
@@ -323,8 +382,9 @@ class NuvioAccount private constructor(context: Context) {
         @Volatile var server = "https://api.nuvio.tv"
         private val AUTH get() = "$server/auth/v1"
         private val REST get() = "$server/rest/v1"
-        /** Nuvio One's Live TV Setup Sync service (BuildConfig.LIVETV_SYNC_URL in Nuvio Launcher). */
-        private const val LIVETV_SYNC = "https://nuvioone-sync.nuviotv-sync.workers.dev"
+        /** Nuvio Launcher's Setup Sync service: since 1.2.5, and the one before (tests put their own here). */
+        @Volatile var launcherSync = "https://livetv-cloud.nuvioplusiptv.workers.dev"
+        @Volatile var launcherSyncBefore = "https://nuvioone-sync.nuviotv-sync.workers.dev"
 
         /** Nuvio's public client key (the "anon" key every Nuvio app ships; it only identifies the app). */
         private const val ANON_KEY =

@@ -1,6 +1,7 @@
 package dev.nuvioremote.watch
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -49,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nuvioremote.AppIcons
 import dev.nuvioremote.Remote
@@ -57,8 +61,9 @@ import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.launch
 
 /**
- * Notflix Launcher's settings on the phone: every plain choice it has (toggles, numbers, short text), grouped like its
- * Settings, saved to the TV in one go. Nuvio and Nuvio Launcher keep theirs sealed inside the app, so they get a note.
+ * The TV app's settings on the phone, grouped like its own Settings and saved in one go. Nuvio Launcher's go through its
+ * Setup Sync ([LauncherSettings]: the account's copy, for every TV that syncs), Notflix Launcher's straight to the box
+ * ([TvSettings]). Nuvio itself keeps its settings sealed inside the app, so it gets a note.
  */
 @Composable
 fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
@@ -74,6 +79,11 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
     DisposableEffect(link) { onDispose { link?.close() } }
 
     var pkg by remember(host) { mutableStateOf<String?>(null) }
+    var apps by remember(host) { mutableStateOf(emptyList<String>()) }
+    var wanted by remember(host) { mutableStateOf<String?>(null) }
+    val synced = pkg in LauncherSettings.PACKAGES
+    val appName = if (synced) "Nuvio Launcher" else "Notflix"
+    val signedIn = remote.account.signedIn
     var closedApps by remember(host) { mutableStateOf(emptyList<String>()) }
     var settings by remember(host) { mutableStateOf<List<TvSettings.Setting>?>(null) }
     val edits = remember(host) { mutableStateMapOf<String, Any>() }
@@ -84,7 +94,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var group by remember(host) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(link, reload) {
+    LaunchedEffect(link, reload, wanted, signedIn) {
         val l = link ?: return@LaunchedEffect
         problem = null
         settings = null
@@ -92,12 +102,31 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
         try {
             val installed = Wire.parsePackages(l.shell(Wire.LIST_APPS, 20_000))
             closedApps = TvSettings.CLOSED.filterKeys { it in installed }.values.toList()
-            val p = TvSettings.SUPPORTED.firstOrNull { it in installed }
+            apps = (LauncherSettings.PACKAGES + TvSettings.SUPPORTED).filter { it in installed }
+            val p = wanted?.takeIf { it in apps } ?: apps.firstOrNull()
             pkg = p
             if (p == null) { settings = emptyList(); return@LaunchedEffect }
-            val out = l.shell(TvSettings.exportCommand(p), 40_000)
-            val why = TvSettings.problem(out)
-            if (why != null) { problem = why; settings = emptyList() } else settings = TvSettings.parse(out)
+            if (p in LauncherSettings.PACKAGES) {
+                val version = LauncherSettings.version(l.shell(LauncherSettings.versionCommand(p), 20_000))
+                if (LauncherSettings.tooOld(version)) throw Told("This box has Nuvio Launcher $version. Editing its settings from the phone needs 1.2.5 or newer: update it on the TV, then try again.")
+                if (!signedIn) throw Told("Sign in to Nuvio in this app first, with the account the TV uses. Nuvio Launcher's settings are read from the copy it saves for that account.")
+                val setup = try {
+                    remote.account.launcherSetup()
+                } catch (e: java.io.IOException) {
+                    throw Told("Couldn't read the settings Nuvio Launcher saves for your account: ${e.message ?: "no answer"}")
+                }
+                if (setup == null || !LauncherSettings.hasSetup(setup.data)) throw Told("Nuvio Launcher hasn't saved its setup for this account yet. On the TV, turn on Setup Sync (Settings, Live TV, Setup Sync), signed in to the same Nuvio account, and give it a minute.")
+                settings = LauncherSettings.read(setup.data)
+            } else {
+                val out = l.shell(TvSettings.exportCommand(p), 40_000)
+                val why = TvSettings.problem(out)
+                if (why != null) { problem = why; settings = emptyList() } else settings = TvSettings.parse(out)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Told) {
+            problem = e.message
+            settings = emptyList()
         } catch (e: Exception) {
             problem = "Couldn't reach the box: ${e.message ?: e.javaClass.simpleName}"
             settings = emptyList()
@@ -107,23 +136,39 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
     fun save(restart: Boolean) {
         val l = link ?: return
         val p = pkg ?: return
+        val name = appName
+        val wantedEdits = edits.toMap()
         busy = true
-        status = "Saving ${edits.size} change${if (edits.size == 1) "" else "s"}…"
+        problem = null
+        status = "Saving ${wantedEdits.size} change${if (wantedEdits.size == 1) "" else "s"}…"
         scope.launch {
-            val out = runCatching { l.shell(TvSettings.applyCommand(p, edits.toMap()), 60_000) }.getOrElse { "Error: ${it.message}" }
-            val n = Regex("""changed=(\d+)""").find(out)?.groupValues?.get(1)
-            if (n == null) {
-                status = null
-                problem = "The TV didn't take it: " + (out.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(200) ?: "no answer")
-            } else {
-                status = "Saved $n change${if (n == "1") "" else "s"} on the TV."
-                if (restart) {
-                    status = "Saved. Restarting Notflix…"
-                    runCatching { l.shell(TvSettings.restartCommand(p), 20_000) }
-                    status = "Saved and restarted Notflix."
+            val n = try {
+                if (p in LauncherSettings.PACKAGES) remote.account.editLauncherSetup { LauncherSettings.patch(it, wantedEdits) }
+                else {
+                    val out = l.shell(TvSettings.applyCommand(p, wantedEdits), 60_000)
+                    Regex("""changed=(\d+)""").find(out)?.groupValues?.get(1)?.toInt()
+                        ?: throw java.io.IOException(out.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(200) ?: "no answer")
                 }
-                reload++
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = null
+                problem = "Not saved: ${e.message ?: e.javaClass.simpleName}"
+                busy = false
+                return@launch
             }
+            val saved = "Saved $n change${if (n == 1) "" else "s"}" + if (n < wantedEdits.size) " (${wantedEdits.size - n} couldn't be changed)." else "."
+            status = saved
+            if (restart) {
+                status = "$saved Restarting $name…"
+                val ok = runCatching { l.shell(TvSettings.restartCommand(p), 20_000) }.isSuccess
+                status = when {
+                    !ok -> "$saved The box didn't answer the restart."
+                    p in LauncherSettings.PACKAGES -> "$saved $name restarted and picks them up in about a minute."
+                    else -> "$saved $name restarted."
+                }
+            } else if (p in LauncherSettings.PACKAGES) status = "$saved Your TVs pick them up within about 15 minutes."
+            reload++
             busy = false
         }
     }
@@ -160,8 +205,22 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
                 }
                 problem?.let { p -> item { Text(p, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) } }
                 status?.let { s -> item { Text(s, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) } }
+                if (apps.size > 1) item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(apps, key = { it }) { a ->
+                            FilterChip(selected = a == pkg, onClick = { if (!busy) wanted = a }, shape = CircleShape, label = { Text(Wire.nuvioName(a), maxLines = 1) })
+                        }
+                    }
+                }
+                if (synced && settings?.isNotEmpty() == true) item {
+                    Text(
+                        "These are Nuvio Launcher's settings for your Nuvio account, so a change reaches every TV that has Setup Sync on. " +
+                            "A part you've switched off in a TV's Setup Sync keeps that TV's own settings.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
                 if (settings != null && pkg == null && problem == null) item {
-                    Text("Notflix Launcher isn't on this box. Its settings are the ones the phone can edit.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
+                    Text("Nuvio Launcher isn't on this box. Its settings are the ones the phone can edit.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
                 }
                 if (all.isNotEmpty()) {
                     item {
@@ -197,8 +256,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
                     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
                             closedApps.joinToString(" and ") + (if (closedApps.size == 1) " keeps its" else " keep their") +
-                                " settings sealed inside the app, where nothing outside it can read or change them, so they're set on the TV itself. " +
-                                "Notflix Launcher has a phone hook because it's your own build.",
+                                " settings sealed inside the app, where nothing outside it can read or change them, so they're set on the TV itself.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
                         )
                     }
@@ -216,7 +274,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
                     ExtendedFloatingActionButton(
                         onClick = { if (!busy) save(restart = true) },
                         icon = { Icon(Icons.Rounded.Refresh, null) },
-                        text = { Text("Save ${edits.size} and restart Notflix") },
+                        text = { Text("Save ${edits.size} and restart $appName") },
                     )
                 }
             }
@@ -224,14 +282,38 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
     }
 }
 
+/** Something to tell in its own words, rather than as a failed connection. */
+private class Told(message: String) : Exception(message)
+
 @Composable
-private fun SettingRow(s: TvSettings.Setting, value: Any, changed: Boolean, enabled: Boolean, onChange: (Any) -> Unit) {
+internal fun SettingRow(s: TvSettings.Setting, value: Any, changed: Boolean, enabled: Boolean, onChange: (Any) -> Unit) {
     val color = if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     when (s.type) {
         TvSettings.Type.BOOL -> Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(s.label, color = color, fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             Switch(checked = value as? Boolean ?: false, onCheckedChange = { onChange(it) }, enabled = enabled)
+        }
+        TvSettings.Type.CHOICE -> {
+            var open by remember(s.key) { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = enabled) { open = true }.padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(s.label, color = color, fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.weight(0.8f), contentAlignment = Alignment.CenterEnd) {
+                    Text(s.options.firstOrNull { it.first == value }?.second ?: value.toString(), color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.End)
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        s.options.forEach { (v, name) ->
+                            DropdownMenuItem(
+                                text = { Text(name, fontWeight = if (v == value) FontWeight.Bold else FontWeight.Normal) },
+                                onClick = { open = false; onChange(v) },
+                            )
+                        }
+                    }
+                }
+            }
         }
         TvSettings.Type.NUMBER -> {
             var text by remember(s.key, value) { mutableStateOf(value.toString()) }

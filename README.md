@@ -87,12 +87,17 @@ of days), with the launcher project's shared copy when ESPN doesn't answer. A le
   *Remind me*. Teams and channel picks made in the launcher come along with its Setup Sync.
 - **Scoring, Stats, Table** on a game's page, and each league's table from its heading.
 
-## TV app settings (3.37)
+## TV app settings (3.37, Nuvio Launcher since 3.52)
 
-Apps → the gear: Notflix Launcher's settings on the phone, grouped and searchable, saved to the TV (optionally with a
-restart). Uses Notflix's shell-only `PhoneSettingsProvider` (`content call ... --method export|apply`), so it needs a
-Notflix build that has it. Nuvio and Nuvio Launcher keep their settings sealed inside the app, so they can't be edited
-from outside.
+Apps → the gear: the TV app's settings on the phone, grouped and searchable, optionally with a restart so they show at once.
+
+- **Nuvio Launcher (1.2.5 or newer).** Read from and saved to the copy its Setup Sync keeps for your Nuvio account, so sign
+  in here with the TV's account and have Setup Sync on. A change reaches every TV that syncs. Only plain choices are listed;
+  playlists, logins, VPN and favorites in the copy go back untouched (`LauncherSettings.kt`). If something goes wrong, the
+  launcher has *Restore Earlier Copy* under Settings → Live TV → Setup Sync.
+- **Notflix Launcher.** Straight on the box, through its shell-only `PhoneSettingsProvider`
+  (`content call ... --method export|apply`), so it needs a Notflix build that has it.
+- **Nuvio** keeps its settings sealed inside the app, so they can't be edited from outside.
 
 ## Home & speed (3.36)
 

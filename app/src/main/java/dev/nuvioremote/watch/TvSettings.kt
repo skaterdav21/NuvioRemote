@@ -14,7 +14,7 @@ object TvSettings {
 
     /** Other Nuvio apps: their settings live inside the app where nothing outside can reach them. */
     val CLOSED = mapOf(
-        "com.nuvio.tv" to "Nuvio", "com.nuvio.tv.launcher" to "Nuvio Launcher", "com.notflix.tv" to "Notflix (DaoeZ)",
+        "com.nuvio.tv" to "Nuvio", "com.notflix.tv" to "Notflix (DaoeZ)",
     )
 
     fun uri(pkg: String) = "content://$pkg.phonesettings"
@@ -26,11 +26,14 @@ object TvSettings {
     }
 
     /** Restart so every screen reads the new values (it's Home, so Home brings it straight back). */
-    fun restartCommand(pkg: String) = "am force-stop $pkg; sleep 1; input keyevent KEYCODE_HOME; monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; true"
+    fun restartCommand(pkg: String) = "a=\$(settings get secure enabled_accessibility_services); am force-stop $pkg; sleep 1; " +
+        // Force-stopping an app switches its accessibility service off (the launcher's Home button and button mapper).
+        "case \"\$a\" in *$pkg/*) settings put secure enabled_accessibility_services \"\$a\"; settings put secure accessibility_enabled 1;; esac; " +
+        "input keyevent KEYCODE_HOME; monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; true"
 
-    enum class Type { BOOL, NUMBER, TEXT }
+    enum class Type { BOOL, NUMBER, TEXT, CHOICE }
 
-    data class Setting(val key: String, val group: String, val label: String, val type: Type, val value: Any)
+    data class Setting(val key: String, val group: String, val label: String, val type: Type, val value: Any, val options: List<Pair<Any, String>> = emptyList())
 
     /** Why an export failed, in words, or null when [out] is a good reply. */
     fun problem(out: String): String? = when {

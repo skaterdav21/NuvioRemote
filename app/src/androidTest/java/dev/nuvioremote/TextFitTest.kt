@@ -218,6 +218,19 @@ class TextFitTest {
         "sources-change" to host { ChangeSourceSheet(media, {}) { _, _ -> } },
         "sources-phone" to host { SourcesSheet(it, PartyPick(show, 1, 5, null, castTo = dev.nuvioremote.screen.OnPhone.member, manual = true), idle) },
         "tv-settings" to host { dev.nuvioremote.watch.TvSettingsScreen(it) {} },
+        "tv-settings-launcher" to host {
+            val rows = dev.nuvioremote.watch.LauncherSettings.read(org.json.JSONObject())
+            androidx.compose.foundation.lazy.LazyColumn(androidx.compose.ui.Modifier.fillMaxSize()) {
+                items(rows.size) { i -> dev.nuvioremote.watch.SettingRow(rows[i], rows[i].value, i % 3 == 0, true) {} }
+            }
+        },
+        "tv-settings-launcher-2" to host {
+            // The rows with the longest names and choices, which the list above has below the fold.
+            val rows = dev.nuvioremote.watch.LauncherSettings.read(org.json.JSONObject()).sortedByDescending { it.label.length + (it.options.maxOfOrNull { o -> o.second.length } ?: 0) }
+            androidx.compose.foundation.lazy.LazyColumn(androidx.compose.ui.Modifier.fillMaxSize()) {
+                items(rows.size) { i -> dev.nuvioremote.watch.SettingRow(rows[i], rows[i].options.maxByOrNull { it.second.length }?.first ?: rows[i].value, true, true) {} }
+            }
+        },
         "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },
         "add-device" to host { SendToSheet(it, show.name, "It joins at the same spot. Nothing stops on the others.", "A note.", {}, adding = setOf("10.0.0.9")) {} },
         "party-idle" to host { PartySheet(it, idle) },
