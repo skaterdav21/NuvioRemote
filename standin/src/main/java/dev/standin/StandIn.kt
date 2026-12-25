@@ -50,7 +50,7 @@ class StandIn : Activity() {
             (URL("http://127.0.0.1:8791$path").openConnection() as HttpURLConnection).run { try { inputStream.readBytes().decodeToString() } finally { disconnect() } }
         }.getOrDefault("{}")
         val o = JSONObject(answer)
-        if (o.has("title")) runOnUiThread { open(o.getString("title"), o.getLong("position"), 3_600_000L, o.getBoolean("playing"), o.optString("line")) }
+        if (o.has("title")) runOnUiThread { open(o.getString("title"), o.getLong("position"), o.optLong("length", 3_600_000L), o.getBoolean("playing"), o.optString("line")) }
     }
 
     private fun position() = base + if (playing) ((SystemClock.elapsedRealtime() - at) * rate).toLong() else 0L

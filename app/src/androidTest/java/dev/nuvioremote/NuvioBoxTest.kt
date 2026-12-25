@@ -28,6 +28,7 @@ class NuvioBoxTest {
     private val fake = FakeWatchTogether(8791)
     private val tv = fake.Tv("box")
     private val lg = TestScreen("127.0.0.31", "LG")
+    private val saved = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val box = Party.Member("127.0.0.1", "Shield")
 
     private fun media(startMs: Long) = Party.Media(
@@ -46,8 +47,11 @@ class NuvioBoxTest {
 
     @Before
     fun signIn() {
-        fake.other = { path, _ ->
+        fake.other = { path, body ->
             when {
+                path == "/tv/invite?code=NEXT" -> JSONObject().put("title", "Only Murders in the Building").put("line", "S6:E6 – The Next One")
+                    .put("position", 0).put("length", 2_400_000).put("playing", true).toString()
+                path.endsWith("/sync_push_watch_progress") -> { saved += body; "[]" }
                 path.startsWith("/tv/invite") -> { tv.invite(path.substringAfter("code=")); "{}" }
                 path == "/tv/ok" -> {
                     val was = tv.where
@@ -100,6 +104,19 @@ class NuvioBoxTest {
         until("pauses", 15) { read("com.nuvio.tv.launcher")!!.play == dev.nuvioremote.sync.Play.Paused }
         Party.seekTo(1_200_000)
         until("jumps", 15) { read("com.nuvio.tv.launcher")!!.positionMs in 1_199_000..1_203_000 }
+    }
+
+    /** Nuvio's own autoplay: the phone follows it, and doesn't put the next episode's spot on this one. */
+    @Test
+    fun nuvioGoesOnToTheNextEpisode() {
+        Party.cast(context, media(3_300_000), box)
+        until("plays") { playing() }
+        Thread.sleep(4_000)
+        shell("am start -a android.intent.action.VIEW -d nuvio://party/NEXT com.nuvio.tv.launcher")
+        until("follows", 40) { Party.view.value.media?.episode == 6 }
+        assertTrue(Party.view.value.media!!.inNuvio)
+        until("goes on", 20) { read("com.nuvio.tv.launcher")!!.let { it.play == dev.nuvioremote.sync.Play.Playing && it.positionMs in 1..60_000 } }
+        assertTrue("saved: $saved", saved.none { "\"episode\":6" in it || Regex("\"position\":\\d{1,5}[,}]").containsMatchIn(it) })
     }
 
     @Test
