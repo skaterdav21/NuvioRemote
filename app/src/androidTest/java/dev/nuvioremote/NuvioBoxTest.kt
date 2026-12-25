@@ -32,7 +32,7 @@ class NuvioBoxTest {
 
     private fun media(startMs: Long) = Party.Media(
         Meta.Item("tt11691774", "Only Murders in the Building", true), season = 6, episode = 5,
-        source = Source("Test", "Test", "", "http://127.0.0.1:9/e5.mkv", filename = "e5.mkv"), startMs = startMs, owner = "me@example.com#1",
+        source = Source("Test", "Test", "", "http://10.0.2.15:9/e5.mkv", filename = "e5.mkv"), startMs = startMs, owner = "me@example.com#1",
     )
 
     private fun until(what: String, seconds: Int = 90, ok: () -> Boolean) {
@@ -88,7 +88,7 @@ class NuvioBoxTest {
         Party.cast(context, media(600_000), box)
         until("plays") { playing() }
         assertEquals("Nuvio Launcher", Party.view.value.tvs.single().player)
-        assertEquals("http://127.0.0.1:9/e5.mkv", tv.stream!!.getString("url"))
+        assertEquals("http://10.0.2.15:9/e5.mkv", tv.stream!!.getString("url"))
         assertEquals(0, tv.strayOk)
         until("the room is over") { fake.rooms.single().ended }
         Thread.sleep(3_000)

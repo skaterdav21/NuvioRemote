@@ -140,6 +140,8 @@ jobs:
   open:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: write     # the picture, to the android-open pre-release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -169,8 +171,10 @@ jobs:
           (sleep 22; adb shell cmd statusbar expand-notifications; sleep 3; adb exec-out screencap -p > shade.png) &
           adb shell am instrument -w -r -e class dev.nuvioremote.OpenNotificationTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee n.log
           wait; grep -q "^OK (" n.log
-      - uses: actions/upload-artifact@v4
+      - name: Publish the picture as the android-open pre-release
         if: always()
-        with:
-          name: shade
-          path: shade.png
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-open --yes --cleanup-tag || true
+          gh release create android-open shade.png --prerelease --target "$GITHUB_SHA" --title "Android notification check" --notes "The open shade of ${GITHUB_SHA::7}."
