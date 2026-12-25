@@ -53,6 +53,16 @@ jobs:
           if adb shell "$LIST" | tr -d '\r' | grep -x "package:$P"; then exit 1; fi
           adb shell pm list packages -d | tr -d '\r' | grep -x "package:$P"
           adb shell pm enable $P
+      # Force-stopping an app switches its accessibility service off (Nuvio Launcher's Home button): the restart puts it back.
+      - name: Restarting the TV app keeps its accessibility service
+        run: |
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          P=com.dave.nuvioremote; S="$P/$P.HomeButton"; CMD=$(python3 tests/restart_command.py $P); echo "$CMD"
+          adb shell settings put secure enabled_accessibility_services "$S"; adb shell settings put secure accessibility_enabled 1
+          adb shell am start -n $P/dev.nuvioremote.MainActivity; sleep 5; A=$(adb shell pidof $P); test -n "$A"
+          adb shell "$CMD"; sleep 5; B=$(adb shell pidof $P); echo "pid $A then $B"; test -n "$B"; test "$A" != "$B"
+          adb shell settings get secure enabled_accessibility_services | tr -d '\r' | grep -xF "$S"
+          adb shell settings delete secure enabled_accessibility_services
       - name: The party engine, adding devices while it plays
         if: (success() || failure()) && steps.emulator.outcome == 'success'
         run: |
@@ -60,7 +70,7 @@ jobs:
           adb uninstall com.dave.nuvioremote || true; adb logcat -c
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest,dev.nuvioremote.PhonePlayerTest,dev.nuvioremote.HereScreenTest,dev.nuvioremote.SendToSeveralTest,dev.nuvioremote.SportsFeedTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
+          adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest,dev.nuvioremote.PhonePlayerTest,dev.nuvioremote.HereScreenTest,dev.nuvioremote.SendToSeveralTest,dev.nuvioremote.SportsFeedTest,dev.nuvioremote.LauncherSetupTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
           adb logcat -d -s SportsFeedTest PhonePlayerTest | cut -c1-1500
           grep -q "^OK (" engine.log
       - name: Publish the screenshots as the android-shots pre-release
