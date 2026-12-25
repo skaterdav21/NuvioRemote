@@ -272,6 +272,27 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                         }
                     }
                 }
+                if (RemoteService.canStayOpen) ChoiceRow(
+                    "Remote notification",
+                    "Your phone folds it, except as a live update: that one stays open, but has room for three buttons only",
+                    listOf(false to "Folds, all buttons", true to "Always open, 3 buttons"),
+                    remote.notifyOpen, remote::changeNotifyOpen, enabled = remote.notifyOn,
+                )
+                if (remote.notifyOpen && RemoteService.canStayOpen && android.os.Build.VERSION.SDK_INT >= 36 &&
+                    !context.getSystemService(android.app.NotificationManager::class.java).canPostPromotedNotifications()
+                ) {
+                    TextButton(onClick = {
+                        for (page in listOf("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS", android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
+                            val opened = runCatching {
+                                context.startActivity(
+                                    android.content.Intent(page).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }.isSuccess
+                            if (opened) break
+                        }
+                    }) { Text("Your phone has live updates off for this app: turn on") }
+                }
                 ChoiceRow(
                     "Phone volume buttons",
                     "Which volume they turn while the remote is in your notifications",

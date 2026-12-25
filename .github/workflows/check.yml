@@ -20,7 +20,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # The library servers turn GitHub away now and then: get everything first, with another try.
       - run: ./gradlew help --no-daemon -q || { sleep 60; ./gradlew help --no-daemon -q; }
-      - run: ./gradlew testReleaseUnitTest assembleRelease assembleDebug assembleDebugAndroidTest --no-daemon 2>&1 | tee out.log; exit ${PIPESTATUS[0]}
+      - run: ./gradlew :app:testReleaseUnitTest :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest :standin:assembleDebug --no-daemon 2>&1 | tee out.log; exit ${PIPESTATUS[0]}
         shell: bash
       # The party screen in an emulator, on the shrunk release APK, driven like the phone running a party does.
       - name: Start an emulator
@@ -73,6 +73,20 @@ jobs:
           adb shell am instrument -w -r -e class dev.nuvioremote.AddDeviceTest,dev.nuvioremote.WatchSaveTest,dev.nuvioremote.PhonePlayerTest,dev.nuvioremote.HereScreenTest,dev.nuvioremote.SendToSeveralTest,dev.nuvioremote.SportsFeedTest,dev.nuvioremote.LauncherSetupTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee engine.log
           adb logcat -d -s SportsFeedTest PhonePlayerTest | cut -c1-1500
           grep -q "^OK (" engine.log
+      # The real engine over ADB to this emulator, with a stand-in Nuvio and Just Player on it.
+      - name: Playing in Nuvio on a box
+        if: (success() || failure()) && steps.emulator.outcome == 'success'
+        run: |
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          for f in $(find standin/build/outputs/apk -name "*.apk"); do adb install -r $f; done
+          D=/data/data/com.dave.nuvioremote/files; U=$(adb shell pm list packages -U com.dave.nuvioremote | tr -d '\r' | grep -oP 'com.dave.nuvioremote uid:\K[0-9]+' | head -1)
+          adb root; adb wait-for-device; sleep 3
+          adb push ~/.android/adbkey /data/local/tmp/k; [ -f ~/.android/adbkey.pub ] || adb pubkey ~/.android/adbkey > ~/.android/adbkey.pub; adb push ~/.android/adbkey.pub /data/local/tmp/k.pub
+          adb shell "mkdir -p $D; cp /data/local/tmp/k $D/adbkey; cp /data/local/tmp/k.pub $D/adbkey.pub; chown -R $U:$U $D; chmod 600 $D/adbkey; restorecon -R $D; mkdir -p /data/misc/adb; cat /data/local/tmp/k.pub >> /data/misc/adb/adb_keys; chown system:shell /data/misc/adb/adb_keys; chmod 640 /data/misc/adb/adb_keys"
+          adb shell "ss -ltn 2>/dev/null || netstat -ltn" | grep 5555 || { adb shell "setprop service.adb.tcp.port 5555; setprop ctl.restart adbd" || true; sleep 6; adb wait-for-device; }
+          adb shell "ss -ltn 2>/dev/null || netstat -ltn" | head -20
+          adb shell am instrument -w -r -e class dev.nuvioremote.NuvioBoxTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee box.log
+          grep -q "^OK (" box.log
       - name: Publish the screenshots as the android-shots pre-release
         if: always()
         env:
@@ -94,7 +108,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon
+      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - name: Start an emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -122,3 +136,41 @@ jobs:
           mkdir -p fit; cp fit.log fit/ || true; tar czf fit.tar.gz fit
           gh release delete android-fit --yes --cleanup-tag || true
           gh release create android-fit fit.tar.gz --prerelease --target "$GITHUB_SHA" --title "Android text check" --notes "Report and screenshots of ${GITHUB_SHA::7}."
+  # Android 16: the notification that stays open.
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Start an Android 16 emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          sdk=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1)
+          yes | $sdk/sdkmanager "emulator" "platform-tools" "system-images;android-36.1;google_apis;x86_64" >/dev/null || true
+          export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p $ANDROID_AVD_HOME
+          I="system-images;android-36.1;google_apis;x86_64"; [ -d $ANDROID_HOME/system-images/android-36.1 ] || { I="system-images;android-36;google_apis;x86_64"; yes | $sdk/sdkmanager "$I" >/dev/null; }
+          echo "$I"; echo no | $sdk/avdmanager create avd -n t -k "$I" -d pixel_6
+          nohup $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.log 2>&1 &
+          timeout 500 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { tail -40 emu.log; exit 1; }
+      - name: The remote's notification stays open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          (sleep 22; adb shell cmd statusbar expand-notifications; sleep 3; adb exec-out screencap -p > shade.png) &
+          adb shell am instrument -w -r -e class dev.nuvioremote.OpenNotificationTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee n.log
+          wait; grep -q "^OK (" n.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shade
+          path: shade.png

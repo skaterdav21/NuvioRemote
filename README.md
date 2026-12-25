@@ -114,15 +114,24 @@ Apps → **Home & speed**, per box:
   Play Movies, feedback and so on; never casting, Play Store, Play Services or voice); compile Notflix, Nuvio and the
   players ahead of time; free memory; compile every app (`bg-dexopt-job`). **Undo tune-up** turns it all back.
 
+## A notification that stays open (3.53)
+
+Remote sheet → **Remote notification** → *Always open* (Android 16 and newer). Samsung folds every ordinary notification
+and lets no app change that; only a live update stays open. Android draws those, with room for three buttons: the arrows
+and volume are in the quick panel, a tap on it away.
+
 ## Watch party
 
 1. Tap the party button (two people) at the top, tick the TVs, and turn on **Party mode**.
 2. Search and open a title as usual; **Watch party** on its page (or an episode) asks for the source:
    - **A source from your addons.** Add the Stremio addons you use (their manifest link, set up with your debrid
      service: Torrentio, Comet, MediaFusion…) under *Addons for sources*. The phone lists their links; the one you pick
-     plays on every TV in [Just Player](https://play.google.com/store/apps/details?id=com.brouken.player) or VLC
-     (install one on each TV). Nuvio can't be handed a link from outside, so the exact same file plays in a player that
-     can. Torrents without debrid can't be opened by a TV on its own and are greyed out.
+     plays on every TV. On the TV boxes it opens in **Nuvio** itself (3.53): signed in here and on the box, the phone
+     hosts a Nuvio Watch Together for a few seconds, invites the box, shares that source, presses OK on it, and closes
+     the room once Nuvio holds the video at the right spot ([NuvioRoom](app/src/main/java/dev/nuvioremote/party/NuvioRoom.kt)).
+     When Nuvio doesn't come in, or with *Play in Nuvio on TV boxes* off, it's
+     [Just Player](https://play.google.com/store/apps/details?id=com.brouken.player) or VLC (keep one installed on each).
+     Torrents without debrid can't be opened by a TV on its own and are greyed out.
    - **Pick it in Nuvio on each TV.** Nuvio opens its own source list on every TV; choose the same source on each.
 3. Each TV is held as soon as it starts. When all are in, they're put at the same spot and started together. The
    party bar and the notification show how each TV is doing, with play/pause and ±10 s for all of them. In Nuvio, the

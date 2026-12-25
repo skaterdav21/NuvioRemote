@@ -238,6 +238,13 @@ class NuvioAccount private constructor(context: Context) {
         throw IOException("A TV keeps saving at the same time. Try again in a minute.")
     }
 
+    /** What a [dev.nuvioremote.party.NuvioRoom] needs: Watch Together's functions and its live channel. */
+    val watchTogether = object : dev.nuvioremote.party.NuvioRoom.Server {
+        override suspend fun rpc(name: String, params: JSONObject) = this@NuvioAccount.rpc(name, params)
+        override suspend fun token() = this@NuvioAccount.token()
+        override val socketUrl get() = server.replaceFirst("http", "ws") + "/realtime/v1/websocket?nuvio_realtime=1&vsn=1.0.0&apikey=" + ANON_KEY
+    }
+
     /** A database function, as the signed-in user. An expired token is refreshed and the call tried once more. */
     private suspend fun rpc(name: String, params: JSONObject): Any? {
         val url = "$REST/rpc/$name"

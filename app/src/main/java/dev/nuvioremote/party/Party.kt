@@ -24,6 +24,7 @@ import dev.nuvioremote.sync.Track
 import dev.nuvioremote.sync.Video
 import dev.nuvioremote.sync.Wire
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,8 +53,8 @@ import kotlin.math.abs
  * The watch party: the same video on two (or more) TVs at the same moment, so you can walk from one room to the next
  * and pick up at the same spot.
  *
- * A source picked on the phone (a link from one of your addons) opens in a video player on every TV, Just Player or
- * VLC (Nuvio takes no links from outside); or Nuvio opens its own source list on every TV and you pick the same one on
+ * A source picked on the phone (a link from one of your addons) opens in Nuvio on the TV boxes, handed over through
+ * its own Watch Together ([NuvioRoom]), with Just Player or VLC as the backup, and in the other screens' own players; or Nuvio opens its own source list on every TV and you pick the same one on
  * each. Each TV is held as soon as it plays. Once all are in, they're put at the same spot and started together. From
  * then on, every second, each TV is compared with the party's clock and nudged, seeked or held back ([Sync]); pause,
  * play or a jump on any TV's own remote takes the others along.
@@ -175,6 +176,8 @@ object Party {
             }
     }
 
+    /** After a box's Nuvio didn't come in: this long straight to a link player. */
+    private const val NUVIO_AGAIN_MS = 15 * 60_000L
     private const val START_LATENCY_MS = 150L
     private const val IN_SYNC_MS = 150L
     private const val MAX_HOLD_MS = 120_000L
@@ -255,6 +258,8 @@ object Party {
         /** The player's package; `*` (whichever plays) in Nuvio until it plays, as Nuvio may use an external player. */
         var pkg = "*"
         var player = ""
+        /** Nuvio itself plays the source picked on the phone here ([NuvioRoom]). */
+        var viaNuvio = false
         /** Was already playing it when the party started: kept playing, the others join it. */
         var adopted = false
         var launchedAt = 0L
@@ -536,8 +541,15 @@ object Party {
             note("Adding ${member.name.ifBlank { member.host }}…")
             publish()
             val at = clock?.positionAt(now()) ?: 0L
-            open(r, if (m.inNuvio) m else m.copy(startMs = at))
-            if (link is DlnaLink || !m.inNuvio) r.launchedAt = now()
+            val house = houseFor(m, at, listOf(r))
+            try {
+                open(r, if (m.inNuvio) m else m.copy(startMs = at), house)
+            } finally {
+                house?.close()
+            }
+            // Held where the others were when it was asked: it plays, and is put where they are now.
+            if (r.viaNuvio && phase == Phase.Playing && clock?.paused == false) link.play(r.pkg)
+            if (link is DlnaLink || (!m.inNuvio && !r.viaNuvio)) r.launchedAt = now()
             r.error?.let { note("${member.name.ifBlank { member.host }}: $it") }
             publish()
         }
@@ -954,7 +966,15 @@ object Party {
     private fun group(): List<Member> = castTo?.let { listOf(it) + guests } ?: members
 
     private suspend fun go(m: Media) = coroutineScope {
-        runs.values.map { r -> launch { open(r, m) } }.joinAll()
+        // Nuvio takes a while to be let in and opens held at the spot; the others start as soon as they have the link.
+        // So the boxes go first, and the rest wait for them.
+        val house = houseFor(m, m.startMs, runs.values.toList())
+        val tries = if (house == null) null else runs.values.filter { it.member.kind == Kind.Box }.associate { it.host to CompletableDeferred<Unit>() }
+        try {
+            runs.values.map { r -> launch { open(r, m, house, tries) } }.joinAll()
+        } finally {
+            house?.close()
+        }
         if (runs.values.all { it.error != null }) {
             finish("Couldn't open it on the TVs. " + runs.values.firstOrNull()?.error.orEmpty())
             return@coroutineScope
@@ -1031,10 +1051,96 @@ object Party {
         return true
     }
 
-    /** Connects, starts the helper, and opens the title (Nuvio) or the link (a video player) on one TV. */
-    private suspend fun open(r: Run, m: Media) {
-        val any = links[r.host] ?: return
+    // MARK: Nuvio with a source from the phone
+
+    /** Play picked sources in Nuvio on the TV boxes (on unless switched off). */
+    var nuvioOnBoxes: Boolean
+        get() = app.getSharedPreferences("party", Context.MODE_PRIVATE).getBoolean("nuvioOnBoxes", true)
+        set(on) {
+            app.getSharedPreferences("party", Context.MODE_PRIVATE).edit().putBoolean("nuvioOnBoxes", on).apply()
+            refusedNuvio.clear()
+        }
+
+    /** Boxes whose Nuvio didn't come in, and when: Just Player right away for a while, instead of trying each time. */
+    private val refusedNuvio = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Rooms for the boxes among [on] to get [m]'s source in Nuvio from [at]; null when that can't be. */
+    private fun houseFor(m: Media, at: Long, on: List<Run>): NuvioRoom.House? {
+        val account = dev.nuvioremote.account.NuvioAccount.get(app)
+        val can = m.source?.playable == true && WatchSaver.saves(m.item.id) && nuvioOnBoxes && account.session != null &&
+            on.any { it.member.kind == Kind.Box }
+        if (!can) return null
+        return NuvioRoom.House(account.watchTogether, NuvioRoom.media(m), NuvioRoom.stream(m), at.coerceAtLeast(0L)) { log(null, "nuvio room: $it") }
+    }
+
+    /**
+     * Opens [m]'s source in Nuvio on the box and leaves it held at the spot. False when that didn't work out: then a
+     * link player gets it.
+     */
+    private suspend fun openInNuvio(r: Run, m: Media, link: PartyLink, installed: Set<String>, house: NuvioRoom.House): Boolean {
+        if (Wire.nuviosIn(installed).isEmpty()) return false
+        refusedNuvio[r.host]?.let { if (now() - it < NUVIO_AGAIN_MS) return false }
+        var pkg = Wire.nuviosIn(installed).first()
+        val name = r.member.name.ifBlank { r.host }
+        r.player = Wire.nuvioName(pkg)
+        r.status = "Opening in ${r.player}…"
+        publish()
+        try {
+            // Something on in it already: it keeps that spot, and doesn't talk through the joining.
+            link.read(pkg)?.takeIf { it.session && it.play == Play.Playing }?.let { link.pause(pkg) }
+            house.bring(object : NuvioRoom.Box {
+                override suspend fun invite(link_: String) {
+                    pkg = TvLink.start(installed, shell = { c -> link.shell(c, 20_000).also { log(r.host, it.trim()) } }) { TvLink.linkCommand(it, link_) }.first
+                    r.player = Wire.nuvioName(pkg)
+                }
+                override suspend fun ok() { link.shell("input keyevent KEYCODE_DPAD_CENTER", 8_000) }
+                override suspend fun nuvioInFront() = Wire.inFront(link.shell(Wire.FRONT_COMMAND, 8_000), pkg)
+            })
+            // Its player, now it shows the picture: held, and at the spot.
+            val began = now()
+            var x: Reading? = null
+            while (now() - began < 8_000L) {
+                x = link.read(pkg)?.takeIf { it.session && it.positionMs >= 0L && (it.play == Play.Paused || it.play == Play.Playing) }
+                if (x != null && (x.play == Play.Paused || now() - began > 1_500L)) break
+                delay(300)
+            }
+            val there = x ?: throw NuvioRoom.Failed("it plays in another app", joined = true)
+            if (there.play == Play.Playing) link.pause(pkg)
+            if (link.precise && abs(there.positionMs - m.startMs) > 1_500L) link.seek(pkg, m.startMs)
+            r.pkg = pkg
+            r.viaNuvio = true
+            r.reading = there
+            r.launchedAt = now() - 5_000L
+            r.track.graceUntil = now() + Sync.GRACE_MS
+            if (phase == Phase.Starting) {
+                r.ready = true
+                r.track.joined = true
+                r.track.key = Video.of(there)
+                applySound(r)
+            }
+            refusedNuvio.remove(r.host)
+            log(r.host, "${r.player} has the source, held at ${there.positionMs} ms")
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(r.host, "not in Nuvio: ${e.message}")
+            if ((e as? NuvioRoom.Failed)?.joined == false) refusedNuvio[r.host] = now()
+            note("$name: ${e.message}. Trying Just Player")
+            // Off the page it got stuck on, so it isn't what Back leads to later.
+            runCatching { if (Wire.inFront(link.shell(Wire.FRONT_COMMAND, 8_000), pkg)) link.shell("input keyevent KEYCODE_BACK", 8_000) }
+            return false
+        }
+    }
+
+    /**
+     * Connects, starts the helper, and opens the title (Nuvio) or the source on one TV. [tries]: the boxes that are
+     * still being let into Nuvio, which every other player waits for.
+     */
+    private suspend fun open(r: Run, m: Media, house: NuvioRoom.House? = null, tries: Map<String, CompletableDeferred<Unit>>? = null) {
+        val any = links[r.host] ?: run { tries?.get(r.host)?.complete(Unit); return }
         if (any is DlnaLink) {
+            tries?.values?.forEach { it.await() }
             // TV players (LG at least) refuse https links ("716 Resource not found"). A debrid server that also
             // answers on plain http lets the TV fetch it itself (openTv tries that); otherwise through the phone.
             val src = m.source
@@ -1090,6 +1196,17 @@ object Party {
                 }
             } else {
                 val url = source.url ?: error("That source has no link.")
+                if (house != null) {
+                    helper.await()      // it's held to the exact spot
+                    if (openInNuvio(r, m, link, installed, house)) {
+                        tries?.get(r.host)?.complete(Unit)
+                        describe(r)
+                        publish()
+                        return
+                    }
+                    tries?.get(r.host)?.complete(Unit)
+                    tries?.values?.forEach { it.await() }
+                }
                 val player = Wire.playerFor(installed, source.headers.isNotEmpty())
                     ?: error("No player for links on this TV: install Just Player from the Play Store.")
                 if (source.headers.isNotEmpty() && !player.headers) {
@@ -1109,6 +1226,8 @@ object Party {
         } catch (e: Exception) {
             r.error = e.message ?: "Can't reach the TV."
             log(r.host, "failed: ${r.error} (${e.javaClass.simpleName}: ${e.cause?.message.orEmpty()})")
+        } finally {
+            tries?.get(r.host)?.complete(Unit)
         }
         describe(r)
         publish()
@@ -1642,6 +1761,18 @@ object Party {
     private suspend fun nextVideo(readings: List<Pair<Run, Reading?>>) {
         val joined = readings.filter { (r, _) -> r.track.joined }
         if (joined.isEmpty()) return
+        val m = media
+        if (m?.source != null && joined.any { (r, _) -> r.viaNuvio }) {
+            // Nuvio went on by itself while it had the phone's source: with other screens in, the ending is dealt with
+            // for all of them ([endOfEpisode]). With only Nuvio, it leads from here, and keeps the spot itself.
+            if (joined.any { (r, x) -> !r.viaNuvio || !r.other || x == null }) return
+            val on = joined.first().second!!
+            val show = Wire.showing(on) ?: return
+            if (!m.item.series || !show.sameAs(m.item.id, m.item.name, true, show.season, show.episode) || (show.season == m.season && show.episode == m.episode)) return
+            leaveWatch()
+            media = m.copy(season = show.season, episode = show.episode, episodeName = show.episodeName, source = null, alternates = emptyList(), startMs = 0L)
+            log(null, "Nuvio went on to S${show.season}E${show.episode}")
+        }
         val moved = joined.mapNotNull { (r, x) ->
             if (x != null && r.other && x.positionMs >= 0L && (x.play == Play.Playing || x.play == Play.Paused)) r to x else null
         }
@@ -1667,8 +1798,11 @@ object Party {
         val joined = readings.filter { (r, _) -> r.track.joined }
         if (joined.isEmpty()) return
         val now = now()
+        // Only Nuvio, and it went on by itself: [nextVideo] follows it.
+        if (joined.all { (r, _) -> r.viaNuvio && r.other }) return
         val ended = joined.all { (r, x) ->
-            EpisodeEnd.ended(r.lastPlaying, x, if (r.loadingSince > 0L) now - r.loadingSince else 0L)
+            EpisodeEnd.ended(r.lastPlaying, x, if (r.loadingSince > 0L) now - r.loadingSince else 0L) ||
+                (r.viaNuvio && r.other && EpisodeEnd.nearlyOver(r.lastPlaying))
         }
         if (!ended) {
             // Playing again (someone went back): its next ending counts anew.
@@ -1678,6 +1812,8 @@ object Party {
         if (endHandled) return
         endHandled = true
         log(null, "episode ended on every TV")
+        // Nuvio may be on its own next episode already: it waits with the rest.
+        for ((r, x) in joined) if (r.viaNuvio && r.other && x?.play == Play.Playing) links[r.host]?.let { l -> scope.launch { l.pause(r.pkg) } }
         upNextJob = scope.launch {
             when {
                 nextQueued -> playNext(m, source, countdown = 3)
@@ -1904,7 +2040,7 @@ object Party {
             (link as? PartyLink)?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
             r.unreachableSince > 0L -> set("Can't reach the TV", Tone.Bad)
             !t.joined -> when {
-                r.launchedAt == 0L -> set("Opening…", Tone.Busy)
+                r.launchedAt == 0L -> if (r.player.isNotEmpty()) set("Opening in ${r.player}…", Tone.Busy) else set("Opening…", Tone.Busy)
                 media?.inNuvio == true -> set("Pick a source on this TV", Tone.Wait, "The same one on every TV")
                 x?.play == Play.Buffering -> set("Loading…", Tone.Busy)
                 else -> set("Opening in ${r.player}…", Tone.Busy)

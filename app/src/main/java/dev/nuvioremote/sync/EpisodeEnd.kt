@@ -29,6 +29,10 @@ object EpisodeEnd {
         }
     }
 
+    /** Nuvio goes on to the next episode by itself, from the credits on: was it that far? */
+    fun nearlyOver(last: Reading?): Boolean =
+        last != null && last.durationMs > 0L && last.positionMs >= last.durationMs * 9 / 10
+
     /** Fell back to 0:00 on its own after the end: that look says nothing about how far it got. */
     fun backAtStart(last: Reading?, now: Reading): Boolean =
         last != null && last.durationMs > 0L && last.positionMs > last.durationMs - WINDOW_MS &&

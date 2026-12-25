@@ -17,7 +17,7 @@ android {
         targetSdk = 36
         // CI run number keeps every build installable over the last one.
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "3.52"
+        versionName = "3.53"
         // The commit this build is from: the in-app updater lists what changed since.
         resValue("string", "build_commit", System.getenv("GITHUB_SHA") ?: "")
     }
@@ -47,6 +47,11 @@ android {
         // NewPipe's extractor uses java.nio.file and newer java.time below Android 13.
         isCoreLibraryDesugaringEnabled = true
     }
+    // The pretend Watch Together, for the tests on the computer and in the emulator.
+    sourceSets {
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
+    }
     buildFeatures {
         compose = true
     }
@@ -67,6 +72,8 @@ dependencies {
     // Posters and backdrops from Cinemeta.
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
+    // The live channel of Nuvio's Watch Together (the one coil already brings).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
@@ -82,6 +89,8 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     // org.json is part of Android; plain JVM tests need the real one.

@@ -246,10 +246,27 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 }
             }
 
+            var inNuvio by remember { mutableStateOf(Party.nuvioOnBoxes) }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { inNuvio = !inNuvio; Party.nuvioOnBoxes = inNuvio }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Play in Nuvio on TV boxes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Off: straight to Just Player, which starts sooner",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = inNuvio, onCheckedChange = { inNuvio = it; Party.nuvioOnBoxes = it })
+            }
+
             Text(
-                "A source picked on the phone plays in Just Player on every TV (MX Player for sources that need headers; " +
-                    "Nuvio can't be handed a link). If no TV can open it, the next most similar source is tried. " +
-                    "install one on each TV. Or let Nuvio open its own source list on each TV and pick the same source on " +
+                "Signed in to Nuvio here and on the box, the source you pick opens in Nuvio itself: the phone invites it to a Watch " +
+                    "Together for a moment and presses OK for you, so leave the TV's remote alone until it plays. If Nuvio " +
+                    "doesn't come in, Just Player (or MX Player, for sources that need headers) plays it, so keep that " +
+                    "installed. If no TV can open it, the next most similar source is tried. Or let Nuvio open its own source list on each TV and pick the same source on " +
                     "every one. The TVs are held as they start, then lined up and kept within a fraction of a second: pause, " +
                     "play or skip on any TV's remote and the others follow. It keeps going with the phone in your pocket.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -294,6 +294,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var remoteSheet by mutableStateOf(false)
     var notifyOn by mutableStateOf(prefs.getBoolean(RemoteService.PREF_NOTIFY, true))
     var volumeMode by mutableStateOf(RemoteService.volumeMode(prefs))
+    var notifyOpen by mutableStateOf(RemoteService.alwaysOpen(prefs))
     var idleMinutes by mutableStateOf(prefs.getInt(RemoteService.PREF_IDLE_MIN, 30))
     private var pending: (() -> Unit)? = null
 
@@ -617,6 +618,12 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         volumeMode = mode
         prefs.edit().putString(RemoteService.PREF_VOLUME_MODE, mode).apply()
         if (notifyOn && host.isNotBlank()) RemoteService.settingsChanged(context)
+    }
+
+    fun changeNotifyOpen(open: Boolean) {
+        notifyOpen = open
+        prefs.edit().putBoolean(RemoteService.PREF_OPEN, open).apply()
+        if (notifyOn && hasTv) RemoteService.settingsChanged(context)
     }
 
     fun changeIdle(minutes: Int) {

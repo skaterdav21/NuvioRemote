@@ -89,6 +89,9 @@ object Wire {
      */
     const val FRONT_COMMAND = "dumpsys window | grep -m 1 -E 'mCurrentFocus=|mFocusedApp='"
 
+    /** Whether [front] (the answer to [FRONT_COMMAND]) is [pkg]. */
+    fun inFront(front: String, pkg: String): Boolean = Regex("(?<![\\w.])" + Regex.escape(pkg) + "/").containsMatchIn(front)
+
     fun playerFor(installed: Set<String>, needsHeaders: Boolean): UrlPlayer? {
         val have = urlPlayers.filter { it.pkg in installed }
         return if (needsHeaders) have.firstOrNull { it.headers } ?: have.firstOrNull() else have.firstOrNull()

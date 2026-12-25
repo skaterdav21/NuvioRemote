@@ -421,6 +421,7 @@ class RemoteService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setColor(Look.primaryArgb)
+        if (alwaysOpen(prefs)) return open(b)
         // An ordinary notification with the buttons drawn in (not a media-style one: Android 13+ moves those out of
         // the notification list into the media player and the Now Bar, where it couldn't be found). Folded: what's on,
         // back, play/pause, ahead. Opened: the D-pad, back, home and volume too. The rest (next episode, TVs,
@@ -475,6 +476,31 @@ class RemoteService : Service() {
         b.setStyle(Notification.DecoratedCustomViewStyle())
         b.setCustomContentView(small)
         b.setCustomBigContentView(big)
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        return b.build()
+    }
+
+    /**
+     * Always open: Android's "live update" (Android 16 and newer), the one kind of notification the phone never folds
+     * (Samsung folds every other one, and no app can change that). Android draws it: the title, the spot, and three
+     * buttons, so the arrows and volume are in the quick panel, a tap away.
+     */
+    private fun open(b: Notification.Builder): Notification {
+        val p = party
+        for ((id, label, icon) in buttons().filter { it.first == A_BACK || it.first == A_PLAY || it.first == A_AHEAD }) {
+            b.addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, customIntent(id, when (id) { A_BACK -> 90; A_PLAY -> 91; else -> 92 })).build())
+        }
+        shownArt?.let { b.setLargeIcon(it) }
+        b.setSubText(shownWhere)
+        b.setOngoing(true)
+        b.addExtras(android.os.Bundle().apply { putBoolean(EXTRA_PROMOTE, true) })
+        if (Build.VERSION.SDK_INT >= 36 && p != null && p.durationMs > 0) {
+            b.setStyle(
+                Notification.ProgressStyle().setStyledByProgress(true)
+                    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(1_000).setColor(Look.primaryArgb)))
+                    .setProgress((p.positionMs * 1_000 / p.durationMs).toInt().coerceIn(0, 1_000)),
+            )
+        } else b.setStyle(Notification.BigTextStyle().bigText(shownLine))
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
     }
@@ -563,6 +589,12 @@ class RemoteService : Service() {
         private const val EXTRA_ART = "art"
         private const val EXTRA_JUST_SENT = "justSent"
         const val PREF_NOTIFY = "notify"
+        const val PREF_OPEN = "notifyAlwaysOpen"
+        /** Notification.EXTRA_REQUEST_PROMOTED_ONGOING. */
+        private const val EXTRA_PROMOTE = "android.requestPromotedOngoing"
+        /** Phones that have notifications that stay open. */
+        val canStayOpen: Boolean get() = Build.VERSION.SDK_INT >= 36
+        fun alwaysOpen(prefs: android.content.SharedPreferences) = canStayOpen && prefs.getBoolean(PREF_OPEN, false)
         const val PREF_VOLUME_KEYS = "volumeKeys"
         /** "always", "playing" or "off" (see [applyVolumeKeys]); the old on/off switch maps to always/off. */
         const val PREF_VOLUME_MODE = "volumeMode"

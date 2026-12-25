@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "nuvio-remote"
 include(":app")
+// Pretend Nuvio and Just Player for the emulator check; never shipped.
+include(":standin")

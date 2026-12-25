@@ -40,7 +40,7 @@ jobs:
           done
 
       - name: Unit tests, then the release APK (R8-shrunk, debug-signed)
-        run: ./gradlew testReleaseUnitTest assembleRelease --no-daemon --stacktrace
+        run: ./gradlew :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
 
       - name: Show signing certificate
         run: |

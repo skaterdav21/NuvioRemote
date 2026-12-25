@@ -1,0 +1,134 @@
+package dev.nuvioremote
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.nuvioremote.account.NuvioAccount
+import dev.nuvioremote.addons.Source
+import dev.nuvioremote.party.Party
+import dev.nuvioremote.party.PartyLink
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The real engine over real ADB to this very emulator, with the stand-in Nuvio and Just Player installed on it
+ * (:standin) and a pretend Watch Together server: the source picked on the phone plays in Nuvio, or in Just Player
+ * when Nuvio doesn't come in. Needs the setup in check.yml.
+ */
+@RunWith(AndroidJUnit4::class)
+class NuvioBoxTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val fake = FakeWatchTogether(8791)
+    private val tv = fake.Tv("box")
+    private val lg = TestScreen("127.0.0.31", "LG")
+    private val box = Party.Member("127.0.0.1", "Shield")
+
+    private fun media(startMs: Long) = Party.Media(
+        Meta.Item("tt11691774", "Only Murders in the Building", true), season = 6, episode = 5,
+        source = Source("Test", "Test", "", "http://127.0.0.1:9/e5.mkv", filename = "e5.mkv"), startMs = startMs, owner = "me@example.com#1",
+    )
+
+    private fun until(what: String, seconds: Int = 90, ok: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + seconds * 1_000
+        while (SystemClock.elapsedRealtime() < end) { if (ok()) return; Thread.sleep(200) }
+        throw AssertionError("$what: tv ${tv.where}\n${Party.logText()}")
+    }
+
+    private fun shell(c: String) = runBlocking { val l = PartyLink(context, "127.0.0.1"); try { l.shell(c, 20_000) } finally { l.close() } }
+    private fun read(pkg: String) = runBlocking { val l = PartyLink(context, "127.0.0.1"); try { l.startHelper(); l.read(pkg) } finally { l.close() } }
+
+    @Before
+    fun signIn() {
+        fake.other = { path, _ ->
+            when {
+                path.startsWith("/tv/invite") -> { tv.invite(path.substringAfter("code=")); "{}" }
+                path == "/tv/ok" -> {
+                    val was = tv.where
+                    tv.ok()
+                    if (was == "sources" && tv.where == "player") {
+                        Thread.sleep(700)
+                        JSONObject().put("title", "Only Murders in the Building").put("line", "S6:E5 – Forced Perspective")
+                            .put("position", tv.spot!!.getLong("position_ms")).put("playing", false).toString()
+                    } else "{}"
+                }
+                else -> "[]"
+            }
+        }
+        NuvioAccount.server = fake.url
+        context.getSharedPreferences("account", Context.MODE_PRIVATE).edit()
+            .putString("email", "me@example.com").putString("userId", "u").putString("access", "a").putString("refresh", "r")
+            .putLong("expiresAt", System.currentTimeMillis() + 3_600_000).commit()
+        NuvioAccount::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        Party.init(context)
+        Party.nuvioOnBoxes = true       // also forgets a box that didn't come in
+    }
+
+    @After
+    fun tidy() {
+        Party.end()
+        until("the end") { !Party.view.value.active }
+        shell("am force-stop com.nuvio.tv.launcher; am force-stop com.brouken.player")
+        lg.close(); fake.close()
+        context.getSharedPreferences("account", Context.MODE_PRIVATE).edit().clear().commit()
+        NuvioAccount::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        NuvioAccount.server = "https://api.nuvio.tv"
+    }
+
+    private fun playing() = Party.view.value.phase == Party.Phase.Playing
+
+    @Test
+    fun castToOneBoxPlaysInNuvio() {
+        Party.cast(context, media(600_000), box)
+        until("plays") { playing() }
+        assertEquals("Nuvio Launcher", Party.view.value.tvs.single().player)
+        assertEquals("http://127.0.0.1:9/e5.mkv", tv.stream!!.getString("url"))
+        assertEquals(0, tv.strayOk)
+        until("the room is over") { fake.rooms.single().ended }
+        Thread.sleep(3_000)
+        val x = read("com.nuvio.tv.launcher")!!
+        assertEquals(dev.nuvioremote.sync.Play.Playing, x.play)
+        assertTrue("at ${x.positionMs}", x.positionMs in 600_000..625_000)
+        // Still the phone's to steer.
+        Party.togglePause()
+        until("pauses", 15) { read("com.nuvio.tv.launcher")!!.play == dev.nuvioremote.sync.Play.Paused }
+        Party.seekTo(1_200_000)
+        until("jumps", 15) { read("com.nuvio.tv.launcher")!!.positionMs in 1_199_000..1_203_000 }
+    }
+
+    @Test
+    fun aPartyWithAnotherScreenStartsTogether() {
+        Party.group(context, media(600_000), listOf(box, lg.member))
+        until("both play") { playing() && lg.on }
+        assertEquals(setOf("Nuvio Launcher", "Nuvio Remote"), Party.view.value.tvs.map { it.player }.toSet())
+        assertTrue("the other screen didn't run ahead: ${Party.view.value.positionMs}", Party.view.value.positionMs < 612_000)
+        Thread.sleep(6_000)
+        val apart = kotlin.math.abs(read("com.nuvio.tv.launcher")!!.let { it.positionMs + (SystemClock.elapsedRealtime() - it.at) } - lg.position())
+        assertTrue("$apart ms apart\n${Party.logText()}", apart < 1_500)
+    }
+
+    @Test
+    fun aBoxAddedLaterJoinsInNuvio() {
+        Party.group(context, media(600_000), listOf(lg.member))
+        until("plays") { playing() && lg.on }
+        Party.addTv(box)
+        until("the box is in") { Party.view.value.tvs.any { it.host == box.host && it.player == "Nuvio Launcher" && it.status == "In sync" } }
+        assertTrue(lg.on)
+        assertEquals(0, tv.strayOk)
+    }
+
+    @Test
+    fun justPlayerWhenNuvioDoesNotComeIn() {
+        tv.fault = "signedOut"
+        Party.cast(context, media(600_000), box)
+        until("plays") { playing() }
+        assertEquals("Just Player", Party.view.value.tvs.single().player)
+        assertTrue(read("com.brouken.player")!!.positionMs in 598_000..640_000)
+    }
+}
