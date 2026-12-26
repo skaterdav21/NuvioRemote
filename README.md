@@ -71,6 +71,24 @@ step like any other screen, in a small window while you use the remote. Closed, 
 same spot. YouTube on several screens goes through the phone as one clean stream
 ([HlsRelay.kt](app/src/main/java/dev/nuvioremote/party/HlsRelay.kt)).
 
+## Sound on Google speakers (3.54)
+
+*Google speakers* in the sound card of whatever plays from the phone (and in *Add a device*) sends the sound to a Google Home or
+Nest speaker, or a **speaker group** made in the Google Home app, and turns the screen's own sound off. The code is in
+[speaker/](app/src/main/java/dev/nuvioremote/speaker).
+
+- **Where the sound comes from.** Those speakers can't open an MKV or decode Dolby and DTS, and a TV box can't hand its sound to
+  a Cast group. So the phone reads the same source, decodes the sound (Media3 and FFmpeg, 5.1 and 7.1 mixed to stereo) and
+  serves it as a WAV that's made while it's read ([FilmSound.kt](app/src/main/java/dev/nuvioremote/speaker/FilmSound.kt)):
+  a byte in it is an exact moment, so a jump lands on the right one.
+- **In step with the picture.** The group is one more member of the party, on Google's Default Media Receiver
+  ([SpeakerLink.kt](app/src/main/java/dev/nuvioremote/speaker/SpeakerLink.kt)). It follows the first screen's exact spot with small
+  speed changes, or short pauses and jumps, less and less often, on speakers that take no speed.
+- **By ear, once.** A group is heard a little later than it says. *Sound sooner* and *Sound later* move it by 50 ms, kept per group.
+- Asking the speaker to pause pauses the TV. When it's stopped, taken over or out of reach, the TV gets its sound back.
+- The phone reads the whole source, picture included, so a big 4K file needs good Wi-Fi. Live channels can't do it: they have no
+  spot to keep in step with. A TV playing by itself in Nuvio joins through *Add* on its card: pick the same release.
+
 ## Sports (3.47)
 
 Read the way Nuvio Launcher reads it: ESPN's public scoreboards, one request per league **and day** (ESPN refuses a range

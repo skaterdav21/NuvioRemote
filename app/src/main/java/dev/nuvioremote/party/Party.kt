@@ -13,6 +13,9 @@ import dev.nuvioremote.screen.HereScreen
 import dev.nuvioremote.screen.HereScreen.isHere
 import dev.nuvioremote.account.WatchTracker
 import dev.nuvioremote.addons.Source
+import dev.nuvioremote.speaker.FilmSound
+import dev.nuvioremote.speaker.SpeakerFinder
+import dev.nuvioremote.speaker.SpeakerLink
 import dev.nuvioremote.sync.Clock
 import dev.nuvioremote.sync.EpisodeEnd
 import dev.nuvioremote.sync.Play
@@ -65,14 +68,16 @@ import kotlin.math.abs
 object Party {
     /**
      * A TV in the party. [kind] Box: an Android TV box reached over ADB (Just Player or Nuvio on it). [kind] Tv: a
-     * smart TV's own player reached over DLNA (LG and others), at its description [location].
+     * smart TV's own player reached over DLNA (LG and others), at its description [location]. [kind] Speaker: a Google
+     * speaker or speaker group, which plays the sound for the screens; [host] is its lasting id.
      */
     data class Member(val host: String, val name: String, val kind: Kind = Kind.Box, val location: String? = null) {
         /** An iPad or tablet with Nuvio Remote: its lasting id, whatever its address is today. */
         val screenId: String? get() = Dlna.ownId(location)
+        val isSpeaker: Boolean get() = kind == Kind.Speaker
     }
 
-    enum class Kind { Box, Tv }
+    enum class Kind { Box, Tv, Speaker }
 
     enum class NextMode { Off, Ask, Auto }
 
@@ -114,6 +119,7 @@ object Party {
         /** The sound is on here ([soundOk] false: this screen can't be silenced from the phone). */
         val sound: Boolean = true,
         val soundOk: Boolean = true,
+        val speaker: Boolean = false,
     )
 
     data class View(
@@ -189,6 +195,8 @@ object Party {
     private const val LOADING_WAIT_MS = 3_500L
     /** An iPad that hasn't answered for this long isn't waited for. */
     private const val SCREEN_GONE_MS = 15_000L
+    /** Speakers that take longer than this after the screens are ready come in when they play. */
+    private const val SPEAKER_WAIT_MS = 12_000L
     /** Binge or "Play the next": the next episode is looked up this long before the end, so it starts right away. */
     private const val LOOK_AHEAD_MS = 120_000L
     private const val UP_NEXT_SECONDS = 10
@@ -229,6 +237,8 @@ object Party {
     private var soundSet = false
     /** Screens turned down by the party, to bring back when it ends. */
     private val quieted = mutableSetOf<String>()
+    /** Speakers the sound went to when they came in: only the first time, then it's where you put it. */
+    private val soundGiven = mutableSetOf<String>()
     /** Smart TVs that do the sound for a box ([SoundPrefs.via]). */
     private val soundLinks = HashMap<String, DlnaLink>()
     private var nextQueued = false
@@ -254,7 +264,9 @@ object Party {
         var level: Int? = null
         var soundOk = true
         /** iPads, tablets and PCs give exact times and take small speed changes: held closer than a TV can be. */
-        val track = Track().apply { exact = member.screenId != null }
+        val track = Track().apply { exact = member.screenId != null || member.isSpeaker; lips = member.isSpeaker }
+        /** How far off the party's clock it was the last few looks, for speakers that follow this screen. */
+        val drifts = ArrayDeque<Long>()
         /** The player's package; `*` (whichever plays) in Nuvio until it plays, as Nuvio may use an external player. */
         var pkg = "*"
         var player = ""
@@ -297,6 +309,7 @@ object Party {
         Power.init(app)
         Groups.init(app)
         SoundPrefs.init(app)
+        SpeakerFinder.init(app)
         val prefs = app.getSharedPreferences("party", Context.MODE_PRIVATE)
         members = runCatching {
             val a = JSONArray(prefs.getString("members", "[]"))
@@ -304,7 +317,7 @@ object Party {
                 a.optJSONObject(i)?.let {
                     Member(
                         it.optString("host"), it.optString("name"),
-                        if (it.optString("kind") == "tv") Kind.Tv else Kind.Box,
+                        when (it.optString("kind")) { "tv" -> Kind.Tv; "speaker" -> Kind.Speaker; else -> Kind.Box },
                         it.optString("location").takeIf { l -> l.startsWith("http") },
                     )
                 }?.takeIf { it.host.isNotBlank() }
@@ -473,6 +486,30 @@ object Party {
     fun nextSound() = scope.launch { Sound.next(soundOn, rooms(), SoundPrefs.skipped)?.let { setSound(setOf(it)) } }
     fun soundChanged() { if (::app.isInitialized) scope.launch { for (r in joined()) applySound(r) } }
 
+    /** The timing of a speaker was changed by hand: it's put there now. */
+    fun lateChanged(key: String) = scope.launch {
+        for (r in joined()) if (r.member.key == key) {
+            r.track.tighten = true
+            r.track.fixes = 0
+            r.track.nextFix = 0L
+        }
+    }
+
+    /** Speakers just came in: the sound goes there, and the screens they play for go quiet. */
+    private fun giveSound(r: Run) {
+        if (r.member.isSpeaker && soundGiven.add(r.host)) {
+            val speakers = (joined() + r).filter { it.member.isSpeaker }.map { it.member.key }.toSet()
+            setSound(speakers)
+        }
+        applySound(r)
+    }
+
+    /** The room with the sound left, or its speaker stopped: nobody sits in silence for it. */
+    private fun soundBack() {
+        val on = soundOn ?: return
+        if (runs.values.none { it.error == null && it.member.key in on }) setSound(null)
+    }
+
     /** The phone's volume keys: the rooms where the sound is. */
     fun volume(up: Boolean) = scope.launch {
         for (r in joined()) if (levelOf(r) == 100) soundLink(r)?.let { l -> launch { l.volume(up) } }
@@ -561,7 +598,7 @@ object Party {
      */
     fun removeTv(host: String, pause: Boolean = true, stop: Boolean = false) {
         scope.launch {
-            if (stop && host in runs && runs.values.none { it.host != host && it.error == null }) return@launch finish("Stopped", stop = true)
+            if (stop && runs[host]?.member?.isSpeaker == false && screens().none { it.host != host && it.error == null }) return@launch finish("Stopped", stop = true)
             val r = runs.remove(host) ?: return@launch
             val link = links[host]
             log(host, "taken out of what's playing")
@@ -571,11 +608,20 @@ object Party {
                 castTo = guests.first()
                 guests = guests.drop(1)
             }
+            soundGiven -= host
+            if (r.member.isSpeaker) {
+                // It plays from this phone: nothing to pause there or leave on.
+                links.remove(host)?.let { l -> launch { stopOne(host, l, r.pkg); l.close() } }
+                note("${r.member.name} left: the sound is back on the screens")
+                soundBack()
+                publish()
+                return@launch
+            }
             if (host in quieted) soundLink(r)?.let { s -> quieted -= host; launch { runCatching { s.level(100) } } }
             if (stop && link != null) launch { stopOne(r.host, link, r.pkg) }
             else if (pause && link != null) launch { runCatching { link.pause(r.pkg) } }
             note("${r.member.name.ifBlank { host }} " + if (stop) "stopped" else "left")
-            if (runs.values.none { it.error == null }) finish(null) else publish()
+            if (screens().none { it.error == null }) finish(null) else { soundBack(); publish() }
         }
     }
 
@@ -597,7 +643,7 @@ object Party {
             val oldLink = links[from.host]
             log(member.host, "moving here from ${from.name.ifBlank { from.host }} at $at ms")
             castTo = member
-            guests = emptyList()
+            guests = guests.filter { it.isSpeaker }       // the picture moves; speakers go on playing its sound
             begin(m.copy(startMs = if (m.inNuvio) 0L else at))
             if (old != null && oldLink != null) launch { runCatching { oldLink.pause(old.pkg) } }
         }
@@ -609,14 +655,19 @@ object Party {
     }
 
     private fun linkFor(mem: Member): TvControl {
+        // A TV that changed between a box and a TV player since last time gets a fresh link.
         val old = links[mem.host]
         if (old != null && (old is DlnaLink) != (mem.kind == Kind.Tv)) {
             old.close()
             links.remove(mem.host)
         }
-        return links.getOrPut(mem.host) {
-            if (mem.kind == Kind.Tv) DlnaLink(mem.host, mem.location) else PartyLink(app, mem.host)
-        }
+        return links.getOrPut(mem.host) { newLink(mem) }
+    }
+
+    private fun newLink(mem: Member): TvControl = when (mem.kind) {
+        Kind.Tv -> DlnaLink(mem.host, mem.location)
+        Kind.Box -> PartyLink(app, mem.host)
+        Kind.Speaker -> SpeakerLink(app, mem.host, mem.name.ifBlank { "The speaker" })
     }
 
     private fun label(m: Media): String =
@@ -629,7 +680,7 @@ object Party {
                 JSONArray(
                     members.map {
                         JSONObject().put("host", it.host).put("name", it.name)
-                            .put("kind", if (it.kind == Kind.Tv) "tv" else "box").put("location", it.location ?: "")
+                            .put("kind", it.kind.name.lowercase(Locale.ROOT)).put("location", it.location ?: "")
                     },
                 ).toString(),
             )
@@ -661,7 +712,7 @@ object Party {
         scope.launch {
             var changed = false
             members = members.map { m ->
-                if (m.kind == Kind.Tv) return@map m
+                if (m.kind != Kind.Box) return@map m
                 val now = tvs.firstOrNull { it.ready && it.name == m.name && m.name.isNotBlank() && m.name != "Android TV" }
                 if (now != null && now.host != m.host && phase == Phase.Off) {
                     changed = true
@@ -711,7 +762,7 @@ object Party {
      * TVs stay as they are. More can be added, or taken out, while it plays.
      */
     fun group(context: Context, m: Media, tvs: List<Member>) {
-        val list = tvs.distinctBy { it.host }
+        val list = tvs.distinctBy { it.host }.sortedBy { it.isSpeaker }       // the picture leads
         if (list.isEmpty()) return
         init(context)
         RemoteService.party(app)
@@ -873,7 +924,7 @@ object Party {
     suspend fun dimDevice(m: Member, on: Boolean): Boolean = withLink(m) { (it as? DlnaLink)?.dim(on) == true }
 
     private suspend fun withLink(m: Member, act: suspend (TvControl) -> Boolean): Boolean {
-        val link: TvControl = if (m.kind == Kind.Tv) DlnaLink(m.host, m.location) else PartyLink(app, m.host)
+        val link = newLink(m)
         return try {
             withTimeoutOrNull(20_000L) { link.connect(); act(link) } ?: false
         } catch (e: CancellationException) {
@@ -918,17 +969,7 @@ object Party {
             l.close()
             links.remove(h)
         }
-        for (mem in group) {
-            // A TV that changed between a box and a TV player since last time gets a fresh link.
-            val old = links[mem.host]
-            if (old != null && (old is DlnaLink) != (mem.kind == Kind.Tv)) {
-                old.close()
-                links.remove(mem.host)
-            }
-            links.getOrPut(mem.host) {
-                if (mem.kind == Kind.Tv) DlnaLink(mem.host, mem.location) else PartyLink(app, mem.host)
-            }
-        }
+        for (mem in group) linkFor(mem)
         runs.clear()
         for (mem in group) runs[mem.host] = Run(mem)
         if (!soundSet) soundOn = SoundPrefs.start?.takeIf { k -> group.size > 1 && group.any { it.key == k } }?.let(::setOf)
@@ -971,22 +1012,29 @@ object Party {
         val house = houseFor(m, m.startMs, runs.values.toList())
         val tries = if (house == null) null else runs.values.filter { it.member.kind == Kind.Box }.associate { it.host to CompletableDeferred<Unit>() }
         try {
-            runs.values.map { r -> launch { open(r, m, house, tries) } }.joinAll()
+            val (speakers, tvs) = runs.values.partition { it.member.isSpeaker }
+            for (r in speakers) launch { open(r, m) }       // the picture doesn't wait here for the sound to be decoded
+            tvs.map { r -> launch { open(r, m, house, tries) } }.joinAll()
         } finally {
             house?.close()
         }
-        if (runs.values.all { it.error != null }) {
-            finish("Couldn't open it on the TVs. " + runs.values.firstOrNull()?.error.orEmpty())
+        if (screens().isEmpty()) {
+            finish("Pick a screen too: speakers play the sound of one")
+            return@coroutineScope
+        }
+        if (screens().all { it.error != null }) {
+            finish("Couldn't open it on the TVs. " + screens().firstOrNull()?.error.orEmpty())
             return@coroutineScope
         }
         val since = now()
+        var pictureSince = 0L
         while (true) {
             runs.values.filter { it.error == null && !it.ready }.map { r -> launch { waitFor(r) } }.joinAll()
             publish()
             val open = runs.values.filter { it.error == null }
-            if (open.isEmpty()) {
+            if (open.none { !it.member.isSpeaker }) {
                 if (tryNextSource(m)) return@coroutineScope
-                finish(runs.values.firstNotNullOfOrNull { it.error } ?: "None of the TVs started playing.")
+                finish(screens().firstNotNullOfOrNull { it.error } ?: "None of the TVs started playing.")
                 return@coroutineScope
             }
             // A held TV that plays on by itself (Just Player starts once the TV's display has switched to the
@@ -1003,9 +1051,13 @@ object Party {
                 }
             }.joinAll()
             if (open.none { !it.ready }) break
+            if (open.all { it.ready || it.member.isSpeaker }) {
+                if (pictureSince == 0L) pictureSince = now()
+                if (now() - pictureSince > SPEAKER_WAIT_MS) break
+            }
             if (startNow && open.any { it.ready }) break
             if (!m.inNuvio && now() - since > URL_START_TIMEOUT_MS) {
-                if (open.none { it.ready }) {
+                if (open.none { it.ready && !it.member.isSpeaker }) {
                     if (tryNextSource(m)) return@coroutineScope
                     finish("None of the TVs started playing that source.")
                     return@coroutineScope
@@ -1014,7 +1066,8 @@ object Party {
             }
             delay(700)
         }
-        val ready = joined()
+        soundBack()
+        val ready = joined().filter { !it.member.isSpeaker }
         if (ready.isNotEmpty() && ready.all { it.adopted }) {
             // Started from a TV that was already playing: the party's clock is that TV, untouched; the others join it.
             val x = ready.firstNotNullOfOrNull { r -> links[r.host]?.read(r.pkg)?.takeIf { it.positionMs >= 0L } }
@@ -1026,7 +1079,7 @@ object Party {
             log(null, "joining what ${ready.first().member.name.ifBlank { ready.first().host }} plays, at ${clock?.positionMs} ms")
         } else {
             // Where each held TV is: start from the furthest (one may have resumed where you left off).
-            val spots = joined().map { r -> async { links[r.host]?.read(r.pkg)?.positionMs ?: -1L } }.awaitAll()
+            val spots = ready.map { r -> async { links[r.host]?.read(r.pkg)?.positionMs ?: -1L } }.awaitAll()
             log(null, "lining up at ${Sync.startAt(spots)} ms (spots: $spots)")
             lineUp(Sync.startAt(spots), play = true)
         }
@@ -1139,6 +1192,12 @@ object Party {
      */
     private suspend fun open(r: Run, m: Media, house: NuvioRoom.House? = null, tries: Map<String, CompletableDeferred<Unit>>? = null) {
         val any = links[r.host] ?: run { tries?.get(r.host)?.complete(Unit); return }
+        if (any is SpeakerLink) {
+            openSpeaker(r, m, any)
+            describe(r)
+            publish()
+            return
+        }
         if (any is DlnaLink) {
             tries?.values?.forEach { it.await() }
             // TV players (LG at least) refuse https links ("716 Resource not found"). A debrid server that also
@@ -1231,6 +1290,36 @@ object Party {
         }
         describe(r)
         publish()
+    }
+
+    /** Speakers: this phone reads the same source, decodes its sound and hands them that. */
+    private suspend fun openSpeaker(r: Run, m: Media, link: SpeakerLink) {
+        try {
+            val source = m.source ?: error("Add the speakers again, to pick a source for their sound")
+            val given = source.url ?: error("That source has no link.")
+            if (m.item.id.startsWith("live:")) error(FilmSound.LIVE)
+            r.player = "Speakers"
+            r.pkg = SpeakerLink.PLAYER
+            r.status = "Getting the sound ready…"
+            publish()
+            link.open(finalUrl(given, source.headers), source.headers, playerTitle(m), m.startMs)
+            r.launchedAt = now()
+            log(r.host, "speakers have the sound, from ${m.startMs} ms")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            speakerOut(r, e.message ?: "couldn't reach it")
+        }
+    }
+
+    /** The speakers are out: said there, their player closed, and the screens get their sound back. */
+    private fun speakerOut(r: Run, why: String) {
+        r.error = why.replaceFirstChar { it.uppercase() }
+        log(r.host, "speakers out: $why")
+        soundGiven -= r.host
+        links.remove(r.host)?.close()
+        note("${r.member.name}: $why")
+        soundBack()
     }
 
     /**
@@ -1434,7 +1523,7 @@ object Party {
                 r.track.joined = true
                 r.track.key = Video.of(x)
                 r.track.graceUntil = now() + Sync.GRACE_MS
-                applySound(r)
+                giveSound(r)
                 log(r.host, "ready at ${x.positionMs} ms, holding")
             }
         }
@@ -1507,13 +1596,19 @@ object Party {
         if (x == null) {
             if (r.unreachableSince == 0L) r.unreachableSince = now
             t.forgetDrift()
+            if (r.member.isSpeaker && r.launchedAt > 0L && now - r.unreachableSince > SCREEN_GONE_MS) speakerOut(r, "lost touch with it")
             if (r.member.screenId != null && t.joined && now - r.unreachableSince > SCREEN_GONE_MS) leftBehind(r)
             describe(r)
             return false
         }
         r.unreachableSince = 0L
         if ((link as? DlnaLink)?.takeSoundAsked() == true) setSound(setOf(r.member.key))
-        val c = clock ?: return false
+        if ((link as? SpeakerLink)?.gone == true && r.launchedAt > 0L) {
+            speakerOut(r, "stopped there")
+            describe(r)
+            return false
+        }
+        val c = clockFor(r) ?: return false
         if ((link as? DlnaLink)?.away == true) {
             if (t.joined) leftBehind(r)
             describe(r)
@@ -1527,6 +1622,13 @@ object Party {
         }
         if ((x.play == Play.Playing || x.play == Play.Paused) && x.positionMs >= 0L && t.joined && !r.other) {
             r.lastPlaying = EpisodeEnd.keep(r.lastPlaying, x)
+        }
+        if (r.member.isSpeaker && t.joined && (x.play == Play.Stopped || x.play == Play.Error) && now > t.graceUntil) {
+            // Told to stop, or it gave up; at the end of the film it just runs out.
+            val length = duration()
+            if (length <= 0L || c.positionAt(now) < length - 2 * Sync.END_MS) speakerOut(r, if (x.play == Play.Error) "couldn't go on playing the sound" else "stopped there")
+            describe(r)
+            return false
         }
         if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) {
             if (x.play != Play.Buffering) t.forgetDrift() else t.lastDrift = null
@@ -1548,7 +1650,7 @@ object Party {
             r.pkg = x.pkg
             t.key = Video.of(x)
             r.level = null           // a screen that comes back has its own sound again
-            applySound(r)
+            giveSound(r)
             join(r, link, c, now)
             describe(r)
             return false
@@ -1562,6 +1664,8 @@ object Party {
         }
         r.other = false
         t.key = key?.update(x) ?: Video.of(x)
+        if (r.member.isSpeaker) t.forgetDrift()       // nobody jumps on a speaker: off is off, and it's put back
+        else follow(r, c, x, now)
         val step = Sync.decide(c, x, t, now, link.precise)
         if (step !is Step.Suspect) t.jumpSeen = null
         Sync.learn(c, x, t, now)
@@ -1594,6 +1698,7 @@ object Party {
             }
             return
         }
+        if (r.member.isSpeaker) return speakerOut(r, "couldn't play the sound of this source")
         r.error = "${r.player.ifEmpty { "Its player" }} couldn't play this source"
         log(r.host, "late: gave up (${x.play})")
         note("${r.member.name.ifBlank { r.host }} couldn't play this source")
@@ -1628,7 +1733,7 @@ object Party {
      */
     private fun CoroutineScope.waitForLoadingTv(r: Run, x: Reading, c: Clock, now: Long): Boolean {
         val t = r.track
-        if (!waitForLoading || c.paused || phase != Phase.Playing) return false
+        if (!waitForLoading || r.member.isSpeaker || c.paused || phase != Phase.Playing) return false
         if (now - r.loadingSince < LOADING_WAIT_MS || now < t.graceUntil || now < t.holdUntil || t.seekSent != null) return false
         val at = if (x.positionMs >= 0L) minOf(x.positionMs, c.positionAt(now)) else c.positionAt(now)
         clock = Clock(true, at, now)
@@ -1668,6 +1773,7 @@ object Party {
             Step.Wait -> {}
             is Step.Suspect -> t.jumpSeen = step.drift
             is Step.Seek -> {
+                if (t.lips) Sync.fixed(t, now)
                 t.seekSent = SeekSent(step.toMs, now, clock?.paused == true)
                 t.graceUntil = now + Sync.GRACE_MS
                 t.forgetDrift()
@@ -1689,6 +1795,7 @@ object Party {
                 }
             }
             is Step.Hold -> {
+                if (t.lips) Sync.fixed(t, now)
                 val ms = step.ms.coerceAtMost(MAX_HOLD_MS)
                 t.holdUntil = now + ms + Sync.GRACE_MS
                 t.forgetDrift()
@@ -1758,7 +1865,8 @@ object Party {
      * Every TV went on to another video (Nuvio played the next episode): line them up there, from the earliest. Only
      * once all of them play it: one still at the end of the last video (or loading the next) is waited for.
      */
-    private suspend fun nextVideo(readings: List<Pair<Run, Reading?>>) {
+    private suspend fun nextVideo(all: List<Pair<Run, Reading?>>) {
+        val readings = all.filter { (r, _) -> !r.member.isSpeaker }
         val joined = readings.filter { (r, _) -> r.track.joined }
         if (joined.isEmpty()) return
         val m = media
@@ -1795,7 +1903,7 @@ object Party {
         if (!m.item.series || upNextJob != null || nextOffer != null && !nextQueued || phase != Phase.Playing) return
         val mode = modeNow()
         if (mode == NextMode.Off && !nextQueued) return
-        val joined = readings.filter { (r, _) -> r.track.joined }
+        val joined = readings.filter { (r, _) -> r.track.joined && !r.member.isSpeaker }
         if (joined.isEmpty()) return
         val now = now()
         // Only Nuvio, and it went on by itself: [nextVideo] follows it.
@@ -1830,7 +1938,7 @@ object Party {
     private fun watched(readings: List<Pair<Run, Reading?>>, now: Long) {
         val w = watch ?: return
         val c = clock ?: return
-        val joined = readings.filter { (r, _) -> r.track.joined }
+        val joined = readings.filter { (r, _) -> r.track.joined && !r.member.isSpeaker }
         if (joined.isEmpty()) return
         // The last look of each TV that is from now: one that fell back to 0:00 after the end isn't taken over there.
         val spot = joined.mapNotNull { (r, x) -> r.lastPlaying?.takeIf { x != null && it.at == x.at && !r.other } }
@@ -1958,7 +2066,7 @@ object Party {
     }
 
     private fun autoEnd(now: Long, readings: List<Pair<Run, Reading?>>) {
-        val lost = readings.isNotEmpty() && readings.all { (r, x) -> x == null && r.unreachableSince > 0L && now - r.unreachableSince > LOST_END_MS }
+        val lost = readings.any { (r, _) -> !r.member.isSpeaker } && readings.filter { (r, _) -> !r.member.isSpeaker }.all { (r, x) -> x == null && r.unreachableSince > 0L && now - r.unreachableSince > LOST_END_MS }
         when {
             lost -> finish("Lost touch with the TVs: the party ended.")
             now - lastActive > IDLE_END_MS -> finish("Nothing played for 30 minutes: the party ended.")
@@ -2004,6 +2112,8 @@ object Party {
         r.holdJob = null
         val t = r.track
         t.holdUntil = 0L
+        t.fixes = 0
+        t.nextFix = 0L
         t.graceUntil = now + Sync.GRACE_MS + extra
         t.forgetDrift()
         val nudged = t.nudge != null
@@ -2015,11 +2125,33 @@ object Party {
 
     private fun joined(): List<Run> = runs.values.filter { it.error == null && it.track.joined }
 
-    private fun duration(): Long = runs.values.mapNotNull { it.reading?.durationMs?.takeIf { d -> d > 0L } }.maxOrNull() ?: 0L
+    private fun screens(): List<Run> = runs.values.filter { !it.member.isSpeaker }
+
+    /**
+     * Where [r] should be. For a screen, the party's clock. For a speaker, that and how far the first screen is off it
+     * just now (up to a quarter second, too little to correct a TV for): it's the picture the sound has to match.
+     */
+    private fun clockFor(r: Run): Clock? {
+        val c = clock ?: return null
+        if (!r.member.isSpeaker || c.paused) return c
+        val picture = screens().firstOrNull { it.error == null && it.track.joined && !it.other } ?: return c
+        val off = picture.drifts.sorted().let { if (it.size < 3) 0L else it[it.size / 2] }
+        return c.copy(positionMs = c.positionMs + off)
+    }
+
+    /** Remembers how far off the clock a screen is, while it plays undisturbed. */
+    private fun follow(r: Run, c: Clock, x: Reading, now: Long) {
+        val d = x.positionMs - c.positionAt(x.at)
+        if (c.paused || x.play != Play.Playing || now < r.track.graceUntil || abs(d) > Sync.SEEK_OVER_MS) return r.drifts.clear()
+        r.drifts.addLast(d)
+        if (r.drifts.size > 5) r.drifts.removeFirst()
+    }
+
+    private fun duration(): Long = screens().mapNotNull { it.reading?.durationMs?.takeIf { d -> d > 0L } }.maxOrNull() ?: 0L
 
     private fun drift(r: Run): Long? {
         val x = r.reading ?: return null
-        val c = clock ?: return null
+        val c = clockFor(r) ?: return null
         if (x.positionMs < 0L || !r.track.joined || r.other) return null
         return x.positionMs - c.positionAt(x.at)
     }
@@ -2038,7 +2170,8 @@ object Party {
             r.error != null -> set(r.error.orEmpty(), Tone.Bad)
             r.away -> set("Away, the others play on", Tone.Wait, if (r.member.isHere) "Tap to come back in" else "Open Nuvio Remote on it to catch up")
             (link as? PartyLink)?.connecting == true -> set("Waiting for the TV", Tone.Busy, "First time? Accept “Allow USB debugging?” on it")
-            r.unreachableSince > 0L -> set("Can't reach the TV", Tone.Bad)
+            r.unreachableSince > 0L -> set(if (r.member.isSpeaker) "No answer from the speakers" else "Can't reach the TV", if (r.member.isSpeaker) Tone.Busy else Tone.Bad)
+            r.member.isSpeaker && !t.joined -> set("Getting the sound ready…", Tone.Busy)
             !t.joined -> when {
                 r.launchedAt == 0L -> if (r.player.isNotEmpty()) set("Opening in ${r.player}…", Tone.Busy) else set("Opening…", Tone.Busy)
                 media?.inNuvio == true -> set("Pick a source on this TV", Tone.Wait, "The same one on every TV")
@@ -2093,12 +2226,14 @@ object Party {
         links.clear()
         val nudged = runs.values.filter { it.track.nudge != null }.map { it.host to it.pkg }
         // A TV held back for the others would stay paused: it plays on.
-        val stopping = if (stop) runs.values.map { it.host to it.pkg } else emptyList()
-        val held = runs.values.filter { !stop && it.holdJob?.isActive == true }.map { it.host to it.pkg }
+        // Speakers play from this phone: they always stop.
+        val stopping = runs.values.filter { stop || it.member.isSpeaker }.map { it.host to it.pkg }
+        val held = runs.values.filter { !stop && !it.member.isSpeaker && it.holdJob?.isActive == true }.map { it.host to it.pkg }
         val hushed = runs.values.filter { it.host in quieted }.mapNotNull { r ->
             (SoundPrefs.via[r.member.key]?.let { soundLinks[it.host] } ?: old[r.host])
         }
         quieted.clear()
+        soundGiven.clear()
         soundLinks.clear()
         soundOn = null
         soundSet = false
@@ -2136,7 +2271,7 @@ object Party {
             positionMs = ((c?.positionAt(now) ?: 0L) + pendingSeek).coerceAtLeast(0L),
             at = now,
             durationMs = duration(),
-            tvs = runs.values.map { TvView(it.host, it.member.name.ifBlank { it.host }, it.status, it.detail, it.tone, drift(it), it.player, it.member.key, levelOf(it) == 100, it.soundOk) },
+            tvs = runs.values.map { TvView(it.host, it.member.name.ifBlank { it.host }, it.status, it.detail, it.tone, drift(it), it.player, it.member.key, levelOf(it) == 100, it.soundOk, it.member.isSpeaker) },
             soundIn = soundOn?.takeIf { phase != Phase.Off }?.let { roomNames(it).ifEmpty { "No room" } },
             canStartNow = phase == Phase.Starting && runs.values.any { it.ready } && runs.values.any { it.error == null && !it.ready },
             message = message?.takeIf { now - messageAt < 8_000L },
@@ -2147,8 +2282,8 @@ object Party {
             nextQueued = nextQueued,
             upNext = upNext,
             fromCast = castTo != null && phase != Phase.Off,
-            castingTo = castTo?.takeIf { phase != Phase.Off && guests.isEmpty() }?.let { it.name.ifBlank { it.host } },
-            castTarget = castTo?.takeIf { phase != Phase.Off && guests.isEmpty() },
+            castingTo = castTo?.takeIf { phase != Phase.Off && guests.all { g -> g.isSpeaker } }?.let { it.name.ifBlank { it.host } },
+            castTarget = castTo?.takeIf { phase != Phase.Off && guests.all { g -> g.isSpeaker } },
         )
     }
 

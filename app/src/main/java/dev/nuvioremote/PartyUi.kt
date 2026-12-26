@@ -79,6 +79,7 @@ import dev.nuvioremote.party.Party
 import dev.nuvioremote.screen.HereScreen
 import dev.nuvioremote.screen.HereScreen.isHere
 import dev.nuvioremote.party.Power
+import dev.nuvioremote.speaker.SpeakerFinder
 import dev.nuvioremote.party.PartyCheck
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -164,7 +165,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
 
             if (party.active) {
                 party.media?.let { NowPlaying(remote, it, party) }
-                SoundCard(party)
+                SoundCard(party) { to -> party.media?.let { remote.addToParty(it, to) } }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val context = LocalContext.current
                     for (tv in party.tvs) TvStatusRow(
@@ -326,7 +327,7 @@ private fun PartyCheckSection(party: Party.View) {
     val results = remember { androidx.compose.runtime.mutableStateMapOf<String, List<PartyCheck.Line>>() }
     var running by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
-    val canCheck = party.members.any { !it.isHere } && !party.active && !running
+    val canCheck = party.members.any { !it.isHere && !it.isSpeaker } && !party.active && !running
 
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Surface(
@@ -334,7 +335,7 @@ private fun PartyCheckSection(party: Party.View) {
                 running = true
                 results.clear()
                 scope.launch {
-                    party.members.filterNot { it.isHere }.map { m ->
+                    party.members.filterNot { it.isHere || it.isSpeaker }.map { m ->
                         async { PartyCheck.run(context, m) { lines -> results[m.host] = lines } }
                     }.awaitAll()
                     running = false
@@ -529,10 +530,11 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     val picked = party.members.map { it.host }.toSet()
     // Android TV boxes (ADB), then smart TVs' own players (DLNA: LG and others), then picked TVs not seen now.
     LaunchedEffect(Unit) { if (!party.active) DlnaFinder.search() }
+    LaunchedEffect(Unit) { SpeakerFinder.search() }
     val boxes = remote.tvs.filter { it.ready }
     val players = DlnaFinder.renderers.filter { r -> boxes.none { it.host == r.host } }
     val found = boxes.map { Party.Member(it.host, it.name) } +
-        players.map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) }
+        players.map { Party.Member(it.host, it.name, Party.Kind.Tv, it.location) } + SpeakerFinder.found.map { it.member }
     val here = HereScreen.member(LocalContext.current)
     val others = found + party.members.filter { m -> !m.isHere && found.none { it.host == m.host } }
     val rows = listOf(here) + others
@@ -551,7 +553,7 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { scope.launch { DlnaFinder.search() } }, enabled = !DlnaFinder.searching) { Text("Search again") }
+        TextButton(onClick = { scope.launch { DlnaFinder.search() }; scope.launch { SpeakerFinder.search() } }, enabled = !DlnaFinder.searching) { Text("Search again") }
     }
     // Learn the smart TVs' network addresses (for turning them on later) through a box, while they're on.
     val boxHosts = boxes.map { it.host }
@@ -560,7 +562,7 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     var waking by remember { mutableStateOf(false) }
     var macFor by remember { mutableStateOf<Party.Member?>(null) }
     var powerNote by remember { mutableStateOf<String?>(null) }
-    val tvs = party.members.filterNot { it.isHere }
+    val tvs = party.members.filterNot { it.isHere || it.isSpeaker }
     if (tvs.isNotEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -617,12 +619,14 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                         checked = on, onCheckedChange = null,
                         colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
                     )
-                    Icon(if (m.isHere) AppIcons.Phone else AppIcons.Tv, null, Modifier.size(20.dp))
+                    Icon(if (m.isHere) AppIcons.Phone else if (m.isSpeaker) AppIcons.Speaker else AppIcons.Tv, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(m.name.ifBlank { m.host }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (m.isHere) "Plays right here, in step with the others" else listOfNotNull(
+                            if (m.isHere) "Plays right here, in step with the others"
+                            else if (m.isSpeaker) "Google speaker: plays the sound" + if (seen) "" else " · not seen right now"
+                            else listOfNotNull(
                                 if (m.screenId != null) {
                                     renderer?.model ?: "Tablet"
                                 } else if (m.kind == Party.Kind.Tv) {
@@ -637,7 +641,7 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                         )
                     }
                     // Power: a box wakes over ADB; a smart TV over Wake-on-LAN once its address is known.
-                    if (m.screenId == null) IconButton(onClick = {
+                    if (m.screenId == null && !m.isSpeaker) IconButton(onClick = {
                         if (m.kind == Party.Kind.Tv && Power.mac(m.host) == null) {
                             macFor = m
                         } else {
@@ -828,7 +832,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
             }
             if (cast != null && !phone && !pick.joining && pick.item.series) item(key = "binge") { BingeSwitch(party) }
             // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
-            if (cast?.kind != Party.Kind.Tv) item {
+            if (cast == null || cast.kind == Party.Kind.Box) item {
                 Surface(
                     onClick = { if (cast != null) remote.cast(pick, null) else remote.startParty(pick, null) },
                     shape = RoundedCornerShape(24.dp),

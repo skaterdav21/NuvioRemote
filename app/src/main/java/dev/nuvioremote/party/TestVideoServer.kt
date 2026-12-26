@@ -58,6 +58,18 @@ class TestVideoServer private constructor(private val context: Context) {
     }
     @Volatile private var streaming = false
 
+    private val sounds = java.util.concurrent.ConcurrentHashMap<String, dev.nuvioremote.speaker.FilmSound>()
+
+    /** A film's sound for the speaker at [host], as a file. */
+    @Synchronized
+    fun soundFor(host: String, sound: dev.nuvioremote.speaker.FilmSound): String {
+        streaming = true
+        sounds.entries.removeAll { it.value.closed }
+        val token = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        sounds[token] = sound
+        return base(host) + "/sound/$token.wav"
+    }
+
     private fun base(tvHost: String): String {
         val s = server ?: start()
         lastRequest = System.currentTimeMillis()
@@ -120,6 +132,15 @@ class TestVideoServer private constructor(private val context: Context) {
         if (hls.has(path)) {
             // The screen closed the connection (a jump), or the source dropped: nothing to answer.
             try { hls.answer(path, parts[0] == "HEAD", range, out) } catch (e: java.io.IOException) { }
+            return
+        }
+        if (path.startsWith("/sound/")) {
+            val sound = sounds[path.removePrefix("/sound/").substringBefore('.')]?.takeIf { !it.closed }
+            // The speaker closed the connection (a jump, or it was stopped): nothing to answer.
+            try {
+                if (sound != null) sound.answer(parts[0] == "HEAD", range, out) { lastRequest = System.currentTimeMillis() }
+                else { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush() }
+            } catch (e: java.io.IOException) { }
             return
         }
         if (path.startsWith("/relay/")) {

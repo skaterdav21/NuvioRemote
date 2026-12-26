@@ -101,6 +101,9 @@ object SoundPrefs {
     /** A box whose TV does the sound: box key to that smart TV. */
     var via by mutableStateOf<Map<String, Party.Member>>(emptyMap())
         private set
+    /** Speakers whose sound is heard later than they say, in ms (by [key]): set by ear, once per speaker or group. */
+    var late by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
     private lateinit var app: Context
 
     private fun prefs() = app.getSharedPreferences("sound", Context.MODE_PRIVATE)
@@ -114,6 +117,7 @@ object SoundPrefs {
         always = p.getStringSet("always", emptySet()).orEmpty().toSet()
         skipped = p.getStringSet("skipped", emptySet()).orEmpty().toSet()
         start = p.getString("start", null)
+        late = runCatching { JSONObject(p.getString("late", "{}")!!).let { j -> j.keys().asSequence().associateWith { j.getInt(it) } } }.getOrDefault(emptyMap())
         via = Groups.parse(p.getString("via", null)).associate { it.id to it.members.first() }
     }
 
@@ -127,6 +131,11 @@ object SoundPrefs {
     fun skip(key: String, on: Boolean) {
         skipped = if (on) skipped + key else skipped - key
         prefs().edit().putStringSet("skipped", skipped).apply()
+    }
+    fun late(key: String, ms: Int) {
+        late = late + (key to ms.coerceIn(-1_500, 1_500))
+        prefs().edit().putString("late", JSONObject(late).toString()).apply()
+        Party.lateChanged(key)
     }
     fun start(key: String?) { start = key; prefs().edit().putString("start", key).apply() }
     fun via(key: String, tv: Party.Member?) {

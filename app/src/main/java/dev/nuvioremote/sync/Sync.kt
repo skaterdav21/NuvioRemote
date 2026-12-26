@@ -34,6 +34,13 @@ class Track {
     var seekSent: SeekSent? = null
     /** Reports exact times and changes speed smoothly (this app's own screens): small drifts are worth closing. */
     var exact = false
+    /** Speakers for a picture elsewhere: lips show what an echo between rooms hides, so it's held close whatever it can. */
+    var lips = false
+    /** Its timing was just set by hand: put it exactly there, however small the step. */
+    var tighten = false
+    /** Corrections that can be heard (a pause, a jump) since the last command, further and further apart. */
+    var fixes = 0
+    var nextFix = 0L
     var lastDrift: Long? = null
     /** A jump seen once (did someone seek on this TV?), confirmed when the next look shows the same. */
     var jumpSeen: Long? = null
@@ -98,6 +105,8 @@ object Sync {
     /** The same for a player with exact times ([Track.exact]): neighbouring rooms then don't echo. */
     const val EXACT_START_MS = 100L
     const val EXACT_STOP_MS = 30L
+    /** Speakers that take no speed: a gap this small stays rather than a pause or a jump you'd hear. */
+    const val LIPS_MS = 120L
     const val SEEK_OVER_MS = 1_500L
     const val SMALL_SEEK_MS = 700L
     const val PAUSED_TOLERANCE_MS = 600L
@@ -128,7 +137,7 @@ object Sync {
                         else -> Step.Wait       // behind on a TV that can't seek: the others won't wait for it
                     }
                     canNudge -> {
-                        val limit = if (t.exact) (if (t.nudge != null) EXACT_STOP_MS else EXACT_START_MS)
+                        val limit = if (t.exact) (if (t.nudge != null || t.tighten) EXACT_STOP_MS else EXACT_START_MS)
                         else if (t.nudge != null) NUDGE_STOP_MS else NUDGE_START_MS
                         when {
                             abs(drift) > limit -> {
@@ -138,6 +147,12 @@ object Sync {
                             t.nudge != null -> Step.Speed(1f)
                             else -> Step.Wait
                         }
+                    }
+                    t.lips -> when {
+                        now < t.nextFix || abs(drift) <= (if (t.tighten) EXACT_STOP_MS else LIPS_MS) -> Step.Wait
+                        drift > 0 -> Step.Hold(drift)
+                        canSeek -> Step.Seek(clock.positionAt(now) + t.lead)
+                        else -> Step.Wait
                     }
                     drift > NUDGE_START_MS -> Step.Hold(drift)
                     drift < -SMALL_SEEK_MS && canSeek -> Step.Seek(clock.positionAt(now) + t.lead)
@@ -152,6 +167,12 @@ object Sync {
             }
             else -> Step.Wait
         }
+    }
+
+    /** After a correction that could be heard: the next one waits 8 s, then 16, up to five minutes. */
+    fun fixed(t: Track, now: Long) {
+        t.nextFix = now + (8_000L shl t.fixes.coerceAtMost(5)).coerceAtMost(300_000L)
+        t.fixes++
     }
 
     /** A sudden jump while it was in step is someone seeking on that TV, once it's seen twice. */
@@ -193,6 +214,7 @@ object Sync {
                 }
             }
         }
+        if (t.tighten && r.play == Play.Playing && now >= t.graceUntil && abs(drift) <= EXACT_STOP_MS) t.tighten = false
         t.lastDrift = if (r.play == Play.Playing || r.play == Play.Paused) drift else null
         t.last = r
         t.lastSeen = now

@@ -82,7 +82,7 @@ object Beam {
      */
     private suspend fun media(context: Context, v: Tube.Video, tvs: List<Party.Member>): Party.Media {
         val l = Tube.sources(v)
-        val host = tvs.firstOrNull { !it.isHere }?.host ?: error("No screen to play on")
+        val host = tvs.firstOrNull { !it.isHere && !it.isSpeaker }?.host ?: tvs.firstOrNull { it.isHere }?.host ?: error("No screen to play on")
         val server = TestVideoServer.get(context)
         val hls = l.hls?.let { Source("YouTube", v.title, v.channel, withContext(Dispatchers.IO) { server.streamFor(host, it, Tube.headers) }, filename = v.id + ".m3u8") }
         val file = l.file?.let { Source("YouTube", v.title, v.channel, withContext(Dispatchers.IO) { server.relayFor(host, it, Tube.headers, v.id + ".mp4", "video/mp4") }, filename = v.id + ".mp4") }
@@ -110,7 +110,8 @@ object Beam {
     }
 
     /** A channel on several screens: each in its own Live TV where it has one, the rest as one party. */
-    suspend fun channel(context: Context, c: LiveTv.Channel, tvs: List<Party.Member>): String {
+    suspend fun channel(context: Context, c: LiveTv.Channel, all: List<Party.Member>): String {
+        val tvs = all.filter { !it.isSpeaker }      // a live channel has no spot to keep speakers in step with
         val rest = apart(tvs) { inLauncher(context, c, it) }
         // Only this phone left: nothing to keep in step, so it plays in the phone's own player.
         if (rest.singleOrNull()?.isHere == true) OnPhone.channel(context, c)
@@ -125,7 +126,7 @@ object Beam {
      */
     suspend fun video(context: Context, v: Tube.Video, tvs: List<Party.Member>, together: Boolean): String {
         tvs.singleOrNull()?.takeIf { it.isHere }?.let { return video(context, v, it) }
-        if (together) {
+        if (together || tvs.any { it.isSpeaker }) {
             cast(context, media(context, v, tvs), tvs)
             return "Watch party on ${count(tvs)}"
         }

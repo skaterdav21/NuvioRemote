@@ -78,6 +78,7 @@ import dev.nuvioremote.account.NuvioAccount
 import dev.nuvioremote.party.DlnaFinder
 import dev.nuvioremote.party.Party
 import dev.nuvioremote.screen.HereScreen
+import dev.nuvioremote.speaker.SpeakerFinder
 import dev.nuvioremote.screen.HereScreen.isHere
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -127,16 +128,19 @@ fun SendToSheet(
         remote.searchTvs()
         DlnaFinder.search()
     }
+    // Speakers only join in: they play the sound of a screen.
+    LaunchedEffect(Unit) { if (screens == null && (adding != null || onGroup != null)) { Party.init(context); SpeakerFinder.search() } }
+    val speakers = if (screens == null) SpeakerFinder.found.map { it.member } else emptyList()
     val (tvRows, tvSeen) = screens?.let { s -> s to s.map { it.host }.toSet() } ?: targets(remote)
     val pcs = if (withComputers) Computers.found.map { Party.Member(Computers.hostOf(it), it.name) } else emptyList()
     val here = remember { HereScreen.member(context) }
     val others = (tvRows.filterNot { Computers.isComputer(it.host) } + pcs).filterNot { adding != null && it.host in adding }
-    val seen = tvSeen + pcs.map { it.host } + here.host
+    val seen = tvSeen + pcs.map { it.host } + here.host + speakers.map { it.host }
     // The list picked last time is ticked again; screens not on the Wi-Fi now stay in it for next time.
     val prefs = remember { context.getSharedPreferences("cast", Context.MODE_PRIVATE) }
     var several by remember { mutableStateOf(onGroup != null && prefs.getBoolean("several", false)) }
     // With several, this phone is one of them.
-    val rows = if (several) listOf(here) + others else others
+    val rows = if (several) listOf(here) + others + speakers else if (adding != null) others + speakers.filterNot { it.host in adding } else others
     val seenRows = rows.filter { it.host in seen }
     val last = remote.lastCast
     var ticked by remember { mutableStateOf(prefs.getStringSet("group", emptySet()).orEmpty().toSet()) }
@@ -159,7 +163,10 @@ fun SendToSheet(
                     }
                 }
                 if (DlnaFinder.searching || remote.lookingForTvs) LoadingIndicator(Modifier.size(28.dp))
-                else TextButton(onClick = { scope.launch { remote.searchTvs(); DlnaFinder.search() } }) { Text("Search again") }
+                else TextButton(onClick = {
+                    scope.launch { remote.searchTvs(); DlnaFinder.search() }
+                    if (adding != null || onGroup != null) scope.launch { SpeakerFinder.search() }
+                }) { Text("Search again") }
             }
             if (onHere != null && !several) PhoneRow("Plays right here", onHere)
             if (adding != null && here.host !in adding) PhoneRow("Plays right here, in step with the others") { onPick(here) }
@@ -216,7 +223,7 @@ fun SendToSheet(
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            Icon(if (m.isHere) AppIcons.Phone else if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Icon(if (m.isHere) AppIcons.Phone else if (m.isSpeaker) AppIcons.Speaker else if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -224,7 +231,7 @@ fun SendToSheet(
                             Text(
                                 listOfNotNull(
                                     if (!several && m.host == last?.host) "Last used" else null,
-                                    if (m.isHere) "Plays right here" else if (m.screenId != null) "iPad, tablet or PC" else if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
+                                    if (m.isHere) "Plays right here" else if (m.isSpeaker) "Google speaker · the sound only" else if (m.screenId != null) "iPad, tablet or PC" else if (m.kind == Party.Kind.Tv) "Smart TV" else "Android TV box",
                                     if (m.host in seen) null else "not seen right now",
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -237,7 +244,7 @@ fun SendToSheet(
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             }
             if (several && onGroup != null) {
-                val go = seenRows.filter { key(it) in ticked }
+                val go = seenRows.filter { key(it) in ticked }.takeIf { l -> l.any { !it.isSpeaker } }.orEmpty()
                 dev.nuvioremote.GlowButton(
                     when (go.size) { 0 -> if (rows.any { key(it) in ticked }) "Those screens aren't on the Wi-Fi now" else "Tick the screens to play on"; 1 -> "Play on ${go[0].name.ifBlank { go[0].host }}"; else -> "Play on ${go.size} screens" },
                     onClick = { onGroup(go, inStep) }, enabled = go.isNotEmpty(), modifier = Modifier.fillMaxWidth(),

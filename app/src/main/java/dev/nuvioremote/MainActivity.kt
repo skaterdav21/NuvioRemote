@@ -685,12 +685,12 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     fun addTo(on: dev.nuvioremote.party.Watching.OnTv, to: Party.Member) {
         val item = on.item ?: return
         val pick = PartyPick(item, on.showing.season, on.showing.episode, null, castTo = to, joining = true, from = on)
-        if (to.kind == Party.Kind.Tv) partyPick = pick else join(pick, null)
+        if (to.kind != Party.Kind.Box) partyPick = pick else join(pick, null)
     }
 
     /** [to] joins the party or cast that's on. */
     fun addToParty(m: Party.Media, to: Party.Member) {
-        if (m.inNuvio && to.kind == Party.Kind.Tv) partyPick = PartyPick(m.item, m.season, m.episode, null, castTo = to, joining = true)
+        if (m.inNuvio && to.kind != Party.Kind.Box) partyPick = PartyPick(m.item, m.season, m.episode, null, castTo = to, joining = true)
         else Party.addTv(to)
     }
 

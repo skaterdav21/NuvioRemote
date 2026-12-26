@@ -108,7 +108,8 @@ private fun QuickPanel(close: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 NowPlayingCard(party, context)
-                SoundCard(party)
+                // What Nuvio plays on its own needs a source picked for the speakers: that's in the app.
+                SoundCard(party, add = if (party.media?.inNuvio == false) ({ Party.addTv(it) }) else null)
                 UpNext(party)
                 if (party.fromCast && party.canQueueNext) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -133,7 +134,7 @@ private fun QuickPanel(close: () -> Unit) {
                 val pcs = if (party.active) emptyList() else dev.nuvioremote.watch.Computers.found.map {
                     Party.Member(dev.nuvioremote.watch.Computers.hostOf(it), it.name)
                 }
-                val rows = (ready + smart + party.members + pcs).distinctBy { it.host }
+                val rows = (ready + smart + party.members.filterNot { it.isSpeaker } + pcs).distinctBy { it.host }
                 val playingOn = party.tvs.map { it.host }.toSet()
                 val casting = party.castingTo != null
 

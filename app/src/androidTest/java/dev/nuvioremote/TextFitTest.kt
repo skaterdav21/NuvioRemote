@@ -90,6 +90,10 @@ class TextFitTest {
     private val offering = playing.copy(nextOffer = "S1 E6 · The One After It With a Long Name", nextQueued = true, nextMode = Party.NextMode.Auto)
     private val counting = playing.copy(upNext = "Next: S1 E6 · The One After It With a Long Name in 10 s", castingTo = members[0].name, fromCast = true, castTarget = members[0], tvs = playing.tvs.take(1))
     private val starting = playing.copy(phase = Party.Phase.Starting, canStartNow = true, message = "That source didn't play: trying 1080p · Show.Name.S01E05.1080p.WEB-DL.mkv")
+    private val withSpeakers = counting.copy(
+        soundIn = "Living room and kitchen speakers", upNext = null,
+        tvs = playing.tvs.take(1).map { it.copy(sound = false) } + Party.TvView("speaker:1", "Living room and kitchen speakers", "In sync", null, Party.Tone.Good, 0, "Speakers", speaker = true),
+    )
     private val idle = Party.View(members = members, armed = true)
 
     private fun side(place: String, name: String, color: Int) = dev.nuvioremote.watch.Sports.Side(name, "ABC", null, "104", "21-7", false, listOf("$place $name", name), place, color)
@@ -234,6 +238,11 @@ class TextFitTest {
         "torbox" to host { dev.nuvioremote.watch.TorBoxScreen(it) {} },
         "add-device" to host { SendToSheet(it, show.name, "It joins at the same spot. Nothing stops on the others.", "A note.", {}, adding = setOf("10.0.0.9")) {} },
         "party-idle" to host { PartySheet(it, idle) },
+        "party-speakers" to host { PartySheet(it, withSpeakers) },
+        "speakers" to host { SpeakerSheet({}, listOf(
+            dev.nuvioremote.speaker.SpeakerFinder.Speaker("1", "Living room and kitchen speakers", dev.nuvioremote.speaker.SpeakerFinder.GROUP, "10.0.0.7", 32187),
+            dev.nuvioremote.speaker.SpeakerFinder.Speaker("2", "Bedroom", "Google Home Mini", "10.0.0.8", 8009),
+        )) {} },
         "party-playing" to host { PartySheet(it, playing) },
         "party-next-offered" to host { PartySheet(it, offering) },
         "party-casting" to host { PartySheet(it, counting) },
