@@ -406,7 +406,7 @@ class RemoteService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_remote)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setContentTitle(shownTitle)
             .setContentText(shownLine)
             // The header carries what's on and where (the folded view is all buttons). No large icon: the decorated

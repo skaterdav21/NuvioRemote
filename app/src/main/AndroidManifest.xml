@@ -76,7 +76,7 @@
         <service
             android:name=".QuickTile"
             android:exported="true"
-            android:icon="@drawable/ic_stat_remote"
+            android:icon="@drawable/ic_stat_logo"
             android:label="Nuvio Remote"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

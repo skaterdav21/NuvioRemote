@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's mark, for the status bar and Quick Settings. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:pathData="M4.88,19.82V11.35a7.12,7.12 0,0 1,14.25 0V19.82"
+        android:strokeWidth="4.24" android:strokeColor="#FFFFFFFF" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path
+        android:pathData="M9.81,11.73V17.12L14.50,14.43z"
+        android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.19" android:strokeLineJoin="round" />
+</vector>

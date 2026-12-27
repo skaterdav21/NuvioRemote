@@ -51,7 +51,7 @@ class QuickTile : TileService() {
                 else -> "Party · ${v.tvs.size} TVs"
             }
         }
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_remote)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_logo)
         tile.state = if (v.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }

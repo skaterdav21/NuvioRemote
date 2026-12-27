@@ -113,7 +113,7 @@ class GameAlarm : BroadcastReceiver() {
             runCatching {
                 nm.notify(
                     r.game.hashCode(),
-                    NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_remote)
+                    NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_logo)
                         .setContentTitle(r.title).setContentText((if (r.startMs > now) "Starts at $at" else "Started at $at") + " · $league. Tap to pick a channel.")
                         .setContentIntent(open).setAutoCancel(true).setWhen(r.startMs).setTimeoutAfter(4 * 3_600_000L).build(),
                 )
