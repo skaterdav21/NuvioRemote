@@ -64,12 +64,28 @@ class PhonePlayerTest {
         val m = Party.Media(Meta.Item("tt0133093", "The Matrix", false), owner = "me@example.com#1")
         OnPhone.open(context, OnPhone.Play("The Matrix", "Movie", listOf(OnPhone.Link(server.url + "/gone.mkv"), OnPhone.Link(film)), startMs = 40_000, media = m))
         plays(40_000)
-        Thread.sleep(33_000)
-        main { }
+        until("past the save", 120) { player { it.currentPosition > 71_000 } == true }
         player { it.pause() }
         until("saved") { saved().any { it.contentId == "tt0133093" && it.positionMs > 65_000 && it.durationMs > 100_000 } }
     }
     private fun saved() = WatchSaver.decode(context.getSharedPreferences("watch_saver", Context.MODE_PRIVATE).getString("pending", "[]"))
+
+    /** A TV that hangs up halfway through a film the app serves: the app goes on, and serves the next one. */
+    @Test
+    fun aTvThatHangsUp() {
+        val u = java.net.URL(film)
+        repeat(5) {
+            java.net.Socket(u.host, u.port).use { s ->
+                s.getOutputStream().write("GET ${u.path} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray())
+                s.getInputStream().read()
+                s.setSoLinger(true, 0)
+            }
+        }
+        Thread.sleep(1_500)
+        val c = u.openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "HEAD"
+        assertEquals(200, c.responseCode)
+    }
 
     /** What the Source button does with the pick: the same player goes on with it, from the spot. */
     @Test

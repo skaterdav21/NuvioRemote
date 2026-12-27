@@ -1673,7 +1673,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
         item {
             Box(Modifier.fillMaxWidth().height(380.dp)) {
                 if (item.background != null) {
-                    AsyncImage(item.background, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    AsyncImage(item.background, null, Modifier.matchParentSize().padding(bottom = 1.dp), contentScale = ContentScale.Crop)
                 } else if (item.poster != null) {
                     AsyncImage(item.poster, null, Modifier.matchParentSize().blur(32.dp).alpha(0.7f), contentScale = ContentScale.Crop)
                 }
