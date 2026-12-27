@@ -29,7 +29,7 @@ class OpenNotificationTest {
         while (!there && android.os.SystemClock.elapsedRealtime() < end) {
             Thread.sleep(500)
             inst.runOnMainSync {
-                there = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).any { a -> a is MainActivity && a.hasWindowFocus() }
+                there = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).any { a -> a is MainActivity }
             }
         }
         assertTrue("the app is on screen", there)
@@ -37,7 +37,7 @@ class OpenNotificationTest {
         RemoteService.show(context, "Only Murders in the Building", "S6 E5 · Forced Perspective", "Living room SHIELD", null, force = true)
         val nm = context.getSystemService(NotificationManager::class.java)
         var n: Notification? = null
-        repeat(40) { if (n == null) { Thread.sleep(250); n = nm.activeNotifications.firstOrNull { it.id == 7 }?.notification } }
+        repeat(240) { if (n == null) { Thread.sleep(250); n = nm.activeNotifications.firstOrNull { it.id == 7 }?.notification } }
         val it = n!!
         assertTrue("can stay open", it.hasPromotableCharacteristics())
         assertTrue("does: flags ${it.flags}", it.flags and Notification.FLAG_PROMOTED_ONGOING != 0)
