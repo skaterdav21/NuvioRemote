@@ -119,7 +119,7 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
                 extrasSeeded = true
             }
         } catch (e: Exception) {
-            problem = "Couldn't reach the box: ${e.message ?: e.javaClass.simpleName}"
+            problem = dev.nuvioremote.plainly(e, "the box")
         }
     }
 
@@ -204,20 +204,13 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 140.dp)) {
             item {
-                Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    Text("Home & speed", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if ((status == null && link != null && problem == null) || running) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                    else IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
+                val waiting = (status == null && link != null && problem == null) || running
+                dev.nuvioremote.ScreenBar("Home screen & speed", back = back, busy = waiting) {
+                    if (!waiting && link != null) IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
                 }
             }
             if (boxes.isEmpty()) {
-                item {
-                    Text(
-                        "No Android TV box on this Wi-Fi lets this phone in yet. Pick your TV on Home first.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp),
-                    )
-                }
+                item { dev.nuvioremote.Blank(AppIcons.Tv, NO_BOX, "Pick a TV") { remote.tvSheet = true } }
                 return@LazyColumn
             }
             item {
@@ -449,7 +442,7 @@ private fun HomeCard(s: HomeSetup.Status, busy: Boolean, onPick: (HomeSetup.Laun
 
         when {
             !s.notflixInstalled -> Text(
-                "Notflix Launcher isn't on this box. Install its APK from Apps → Install APK, then come back here.",
+                "Notflix Launcher isn't on this box. Install its APK under More → Apps on the TV, then come back here.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             s.onlyNotflix -> Text("Notflix is the only launcher on this box.", color = MaterialTheme.colorScheme.onSurfaceVariant)

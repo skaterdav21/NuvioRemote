@@ -104,10 +104,10 @@ fun CastSheet(remote: Remote, pick: PartyPick) {
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                            Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Icon(if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSurface)
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {

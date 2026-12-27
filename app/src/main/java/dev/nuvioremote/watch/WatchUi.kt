@@ -1,5 +1,6 @@
 package dev.nuvioremote.watch
 
+import dev.nuvioremote.ScreenBar
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -222,8 +223,8 @@ fun SendToSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                            Icon(if (m.isHere) AppIcons.Phone else if (m.isSpeaker) AppIcons.Speaker else if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                            Icon(if (m.isHere) AppIcons.Phone else if (m.isSpeaker) AppIcons.Speaker else if (m.kind == Party.Kind.Tv) AppIcons.Cast else AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onSurface)
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -259,8 +260,8 @@ fun SendToSheet(
 internal fun PhoneRow(under: String, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                Icon(AppIcons.Phone, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Phone, null, tint = MaterialTheme.colorScheme.onSurface)
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -272,22 +273,6 @@ internal fun PhoneRow(under: String, onClick: () -> Unit) {
 }
 
 // MARK: Shared bits
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun TopBar(title: String, back: () -> Unit, busy: Boolean, onRefresh: (() -> Unit)?) {
-    Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-        Text(
-            if (dev.nuvioremote.Look.notflix) title.uppercase() else title,
-            style = if (dev.nuvioremote.Look.notflix) MaterialTheme.typography.headlineMedium.copy(fontFamily = dev.nuvioremote.Look.Bebas, letterSpacing = 1.sp)
-            else MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.weight(1f),
-        )
-        if (busy) LoadingIndicator(Modifier.size(28.dp))
-        else if (onRefresh != null) IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, "Reload") }
-    }
-}
 
 @Composable
 private fun Field(value: String, onValue: (String) -> Unit, hint: String) {
@@ -330,12 +315,7 @@ private fun Note(text: String?, modifier: Modifier) {
 }
 
 @Composable
-private fun Empty(text: String, action: String? = null, onAction: () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        if (action != null) TextButton(onClick = onAction) { Text(action) }
-    }
-}
+private fun Empty(text: String, action: String? = null, onAction: () -> Unit = {}) = dev.nuvioremote.Blank(AppIcons.LiveTv, text, action, onAction)
 
 // MARK: Live TV
 
@@ -436,9 +416,11 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                TopBar(if (group != null && q.isEmpty()) group!! else "Live TV", { if (group != null) group = null else back() }, busy, onRefresh = { reload++ })
+                ScreenBar(if (group != null && q.isEmpty()) group!! else "Live TV", back = if (group != null) ({ group = null }) else null, busy = busy) {
+                    if (!busy && remote.account.signedIn) IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
+                }
                 if (!remote.account.signedIn) {
-                    Empty("Live TV comes from Nuvio Launcher's setup on your Nuvio account. Sign in with the same account as the TV.", "Sign in") { remote.accountSheet = true }
+                    Empty("Your channels come from Nuvio Launcher's setup. Sign in with the Nuvio account your TV uses.", "Sign in") { remote.accountSheet = true }
                     return@Column
                 }
                 Field(query, { query = it }, "Search channels, groups or a number")
@@ -664,10 +646,7 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (list != null) list = null else back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    Text(list?.second ?: "YouTube", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (busy) LoadingIndicator(Modifier.size(28.dp))
+                ScreenBar(list?.second ?: "YouTube", back = if (list != null) ({ list = null }) else null, busy = busy) {
                     Box {
                         if (signedIn) {
                             TextButton(onClick = { accountMenu = true }) { Text(TubeAccount.name ?: "Account", maxLines = 1) }
@@ -702,9 +681,9 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
                     problem?.let { p -> item { Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) } }
                     if (pasted == null) {
                         val all = rows
-                        if (all == null && busy) item { Empty("Loading…") }
+                        if (all == null && busy) item { dev.nuvioremote.Blank(AppIcons.Tube, "Loading…") }
                         else if (all != null && all.all { it.videos.isEmpty() && it.playlists.isEmpty() }) item {
-                            Empty(if (chosen == CONTINUE && query.isBlank() && list == null) "Nothing half-watched in your history." else "Nothing here.")
+                            dev.nuvioremote.Blank(AppIcons.Tube, if (chosen == CONTINUE && query.isBlank() && list == null) "Nothing half-watched in your history." else "Nothing here.")
                         }
                         all.orEmpty().forEachIndexed { si, sh ->
                             if (sh.title.isNotBlank() && (sh.videos.isNotEmpty() || sh.playlists.isNotEmpty())) item(key = "t$si") {

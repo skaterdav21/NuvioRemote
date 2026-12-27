@@ -88,8 +88,8 @@ fun AppTheme(content: @Composable () -> Unit) {
         primaryContainer = Color(0xFF35266A),
         onPrimaryContainer = Color(0xFFEADDFF),
         secondary = Color(0xFF9CC1FF),
-        secondaryContainer = Color(0xFF223252),
-        onSecondaryContainer = Color(0xFFD8E4FF),
+        secondaryContainer = Color(0xFF35266A),       // what's picked, as primaryContainer: chips look the same everywhere
+        onSecondaryContainer = Color(0xFFEADDFF),
         tertiary = Color(0xFFFF9CC6),
         background = Ink,
         onBackground = Color(0xFFECEAF4),
@@ -129,8 +129,8 @@ private fun NotflixTheme(content: @Composable () -> Unit) {
         onPrimaryContainer = Color.White,
         secondary = Color(0xFFC4C4CC),
         onSecondary = Color(0xFF0B0B0D),
-        secondaryContainer = variant,
-        onSecondaryContainer = text,
+        secondaryContainer = androidx.compose.ui.graphics.lerp(surface, a, 0.42f),      // what's picked, as primaryContainer
+        onSecondaryContainer = Color.White,
         tertiary = androidx.compose.ui.graphics.lerp(a, Color.White, 0.35f),
         background = bg,
         onBackground = text,
@@ -376,19 +376,19 @@ fun TvCard(tv: TvFinder.Tv, selected: Boolean, onClick: () -> Unit) {
                 Modifier
                     .size(52.dp)
                     .clip(if (selected) MaterialShapes.Cookie9Sided.toShape() else MaterialShapes.Circle.toShape())
-                    .background(if (selected) GlowBrush else Brush.linearGradient(listOf(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.secondaryContainer))),
+                    .background(if (selected) GlowBrush else Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.surfaceContainerHighest))),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     AppIcons.Tv, null, Modifier.size(26.dp),
-                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                 )
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(tv.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (tv.ready) tv.host else "${tv.host} · turn on USB debugging on this TV",
+                    if (selected) "Your TV" else if (tv.ready) "Ready" else "Needs USB debugging: tap for how",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

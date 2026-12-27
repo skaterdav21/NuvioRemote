@@ -190,9 +190,7 @@ fun SportsScreen(remote: Remote, back: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Hub.Bg)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
-                Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
-                    Text("Sports", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.weight(1f))
+                dev.nuvioremote.ScreenBar("Sports", color = Color.White) {
                     if (busy) CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 3.dp, color = Hub.Flash)
                     else IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload", tint = Color.White) }
                 }

@@ -1,5 +1,7 @@
 package dev.nuvioremote.watch
 
+import androidx.compose.material.icons.rounded.MoreVert
+import dev.nuvioremote.ScreenBar
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -111,13 +113,11 @@ fun TorBoxScreen(remote: Remote, back: () -> Unit) {
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { if (selected.isNotEmpty()) selected = emptySet() else back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                Text(
-                    if (selected.isNotEmpty()) "${selected.size} selected" else "TorBox library",
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
-                )
-                if (busy) LoadingIndicator(Modifier.size(28.dp))
+            var menu by remember { mutableStateOf(false) }
+            ScreenBar(
+                if (selected.isNotEmpty()) "${selected.size} selected" else "TorBox library",
+                back = { if (selected.isNotEmpty()) selected = emptySet() else back() }, busy = busy,
+            ) {
                 if (selected.isNotEmpty()) {
                     IconButton(onClick = {
                         val picked = all.filter { (it.kind to it.id) in selected }
@@ -130,7 +130,24 @@ fun TorBoxScreen(remote: Remote, back: () -> Unit) {
                             reload++
                         }
                     }) { Icon(Icons.Rounded.Delete, "Delete selected", tint = MaterialTheme.colorScheme.error) }
-                } else if (key != null) IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
+                } else if (key != null) {
+                    if (!busy) IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
+                    // Emptying the library is rare, and can't be undone: not a button to hit by accident.
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Clear the whole library…", color = MaterialTheme.colorScheme.error) }, enabled = all.isNotEmpty() && !busy, onClick = {
+                                menu = false
+                                confirm = "Clear your whole TorBox library? All ${all.size} items (${TorBox.size(all.sumOf { it.size })}) are deleted for good." to {
+                                    val failed = TorBox.deleteAll(key!!)
+                                    note = if (failed.isEmpty()) "Library cleared" else "Cleared, except: ${failed.joinToString()}"
+                                    reload++
+                                }
+                            })
+                            DropdownMenuItem(text = { Text("Change API key") }, onClick = { menu = false; TorBox.setKey(context, null); key = null; items = null })
+                        }
+                    }
+                }
             }
 
             if (key == null) {
@@ -138,29 +155,10 @@ fun TorBoxScreen(remote: Remote, back: () -> Unit) {
                 return@Column
             }
 
-            // Summary and Clear all.
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${all.size} items", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${TorBox.size(all.sumOf { it.size })} · " + TorBox.Kind.entries.joinToString(" · ") { k -> "${all.count { it.kind == k }} ${k.label.lowercase()}" },
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Button(
-                        enabled = all.isNotEmpty() && !busy,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                        onClick = {
-                            confirm = "Clear your whole TorBox library? All ${all.size} items (${TorBox.size(all.sumOf { it.size })}) are deleted for good." to {
-                                val failed = TorBox.deleteAll(key!!)
-                                note = if (failed.isEmpty()) "Library cleared" else "Cleared, except: ${failed.joinToString()}"
-                                reload++
-                            }
-                        },
-                    ) { Text("Clear all") }
-                }
-            }
+            if (items != null) Text(
+                "${all.size} items · ${TorBox.size(all.sumOf { it.size })}. Long-press to select several.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp),
+            )
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true, shape = CircleShape,
                 placeholder = { Text("Search your library") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },

@@ -103,8 +103,11 @@ object Look {
     val glowColors: List<Color>
         get() = if (notflix) {
             val a = accent.color
-            listOf(a, lerp(a, Color.Black, 0.28f), lerp(a, Color.White, 0.22f), a)
+            listOf(a, lerp(a, Color.Black, 0.14f), lerp(a, Color.White, 0.14f), a)
         } else listOf(Color(0xFF5B8CFF), Color(0xFF9B6BFF), Color(0xFFFF6FAE), Color(0xFF5B8CFF))
+
+    /** Small accent-coloured words ("UP NEXT") on dark cards and pictures: light enough to read. */
+    val label: Color get() = lerp(primary, Color.White, 0.4f)
 
     val brush: Brush get() = Brush.linearGradient(glowColors.take(3))
 
@@ -124,7 +127,7 @@ object Look {
 @Composable
 fun LookPicker(context: Context) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+        Text("Appearance", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (s in Style.entries) {
                 val on = Look.style == s
@@ -143,7 +146,7 @@ fun LookPicker(context: Context) {
             }
         }
         if (Look.notflix) {
-            Text("Theme colour", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Theme color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 for (a in Accent.entries) {
                     val on = Look.accent == a

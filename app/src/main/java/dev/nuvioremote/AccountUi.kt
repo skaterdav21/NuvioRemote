@@ -114,10 +114,6 @@ fun AccountSheet(account: AccountSync, onDismiss: () -> Unit) {
         ) {
             Text("Nuvio account", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             if (account.signedIn) SignedIn(account) else SignInForm(account)
-            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            LookPicker(androidx.compose.ui.platform.LocalContext.current)
-            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            UpdateRow()
         }
     }
 }

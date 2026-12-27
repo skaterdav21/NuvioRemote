@@ -32,7 +32,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -40,8 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -178,7 +175,7 @@ fun PartySheet(remote: Remote, party: Party.View) {
                             remote.addToParty(m, HereScreen.member(context))
                         }
                     }
-                    TextButton(onClick = { Party.end() }) { Text("Let go: end the party, screens play on") }
+                    TextButton(onClick = { Party.end() }) { Text(if (party.castingTo != null) "Let go: it plays on by itself" else "Let go: end the party, screens play on") }
                 }
                 if (party.canStartNow) {
                     GlowButton(
@@ -186,93 +183,51 @@ fun PartySheet(remote: Remote, party: Party.View) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
-            Text("TVs in the party", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            GroupChips(if (party.active) party.playingOn else party.members) { Party.useGroup(it) }
-            PartyTvPicker(remote, party)
-            PartyCheckSection(party)
+            if (party.active) Expander("Change the screens", "Groups, and every TV on the Wi-Fi") {
+                Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GroupChips(party.playingOn) { Party.useGroup(it) }
+                    PartyTvPicker(remote, party)
+                }
+            } else {
+                Text("Pick the screens", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                GroupChips(party.members) { Party.useGroup(it) }
+                PartyTvPicker(remote, party)
+                val enough = party.members.size >= 2
+                Group(null) {
+                    SwitchRow(
+                        "Party mode", if (enough) "Play buttons start on all of these, together" else "Pick at least two screens first",
+                        party.on, { Party.setArmed(it) }, enabled = enough,
+                    )
+                }
+            }
+            Expander("Options", "Episodes, loading, sources, checks") { PartyOptions(remote, party) }
             if (!party.active) ThisDeviceRow()
-
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .clickable(enabled = party.members.size >= 2) { Party.setArmed(!party.armed) }
-                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Party mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                        color = if (party.members.size >= 2) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                    )
-                    Text(
-                        if (party.members.size >= 2) "Play buttons start the party on these TVs: pick a source, and they play it together"
-                        else "Pick at least two TVs",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = party.on, onCheckedChange = { Party.setArmed(it) }, enabled = party.members.size >= 2,
-                    colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
-                )
-            }
-
-            PartySwitch(
-                "Wait for a TV that's loading",
-                "If one TV stalls on a slow link, the others pause at the same spot and all go on together",
-                party.waitForLoading,
-            ) { Party.setWaitForLoading(it) }
-            if (!party.fromCast) NextModePicker(party.nextMode)
-
-            Surface(
-                onClick = { remote.addonsSheet = true },
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.Link, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Addons for sources", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (remote.addons.isEmpty()) "None yet: add yours to pick sources on the phone"
-                            else remote.addons.joinToString(", ") { it.name },
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            Expander("How it works") {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (line in listOf(
+                        "Pick a source on the phone and every screen plays it. They're held as they start, lined up, then kept within a fraction of a second.",
+                        "Pause, play or skip on any TV's own remote and the others follow. It keeps going with the phone in your pocket.",
+                        "On TV boxes it opens in Nuvio itself when you're signed in here and there: the phone invites the box and presses OK for you, so leave its remote alone until it plays.",
+                        "If Nuvio doesn't come in, Just Player plays it, so keep that installed. If no screen can open the source, the next most similar one is tried.",
+                    )) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-
-            var inNuvio by remember { mutableStateOf(Party.nuvioOnBoxes) }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { inNuvio = !inNuvio; Party.nuvioOnBoxes = inNuvio }.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Play in Nuvio on TV boxes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Off: straight to Just Player, which starts sooner",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = inNuvio, onCheckedChange = { inNuvio = it; Party.nuvioOnBoxes = it })
-            }
-
-            Text(
-                "Signed in to Nuvio here and on the box, the source you pick opens in Nuvio itself: the phone invites it to a Watch " +
-                    "Together for a moment and presses OK for you, so leave the TV's remote alone until it plays. If Nuvio " +
-                    "doesn't come in, Just Player (or MX Player, for sources that need headers) plays it, so keep that " +
-                    "installed. If no TV can open it, the next most similar source is tried. Or let Nuvio open its own source list on each TV and pick the same source on " +
-                    "every one. The TVs are held as they start, then lined up and kept within a fraction of a second: pause, " +
-                    "play or skip on any TV's remote and the others follow. It keeps going with the phone in your pocket.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
+    }
+}
+
+/** What's set once: how a party deals with episodes and slow TVs, where sources come from, and what to look at when it won't. */
+@Composable
+internal fun PartyOptions(remote: Remote, party: Party.View) {
+    var inNuvio by remember { mutableStateOf(Party.nuvioOnBoxes) }
+    Column {
+        if (!party.fromCast) NextModePicker(party.nextMode)
+        SwitchRow("Wait for a TV that's loading", "The others pause at the same spot, and all go on together", party.waitForLoading, { Party.setWaitForLoading(it) })
+        SwitchRow("Play in Nuvio on TV boxes", "Off: straight to Just Player, which starts sooner", inNuvio, { inNuvio = it; Party.nuvioOnBoxes = it })
+        LinkRow(AppIcons.Link, "Addons for sources", if (remote.addons.isEmpty()) "None yet: add yours to pick sources on the phone" else remote.addons.joinToString(", ") { it.name }) { remote.addonsSheet = true }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { PartyCheckSection(party) }
     }
 }
 
@@ -297,21 +252,6 @@ private fun ThisDeviceRow() {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PartySwitch(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { onChange(!checked) }.padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
     }
 }
 
@@ -472,11 +412,11 @@ private const val ADD_NOTE = "On an iPad, tablet or PC, open Nuvio Remote's watc
 
 /** Casting a series: keep going, or offer the next episode when one ends. */
 @Composable
-private fun BingeSwitch(party: Party.View) = PartySwitch(
+private fun BingeSwitch(party: Party.View) = SwitchRow(
     "Binge mode",
     if (party.binge) "The next episode plays by itself when this one ends" else "The next episode is offered when this one ends",
-    party.binge,
-) { Party.setBinge(it) }
+    party.binge, { Party.setBinge(it) },
+)
 
 /** For a series: the next episode, through the source sheet (a new source for the new episode). */
 @Composable
@@ -630,11 +570,11 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                                 if (m.screenId != null) {
                                     renderer?.model ?: "Tablet"
                                 } else if (m.kind == Party.Kind.Tv) {
-                                    "TV's own player" + (renderer?.let { r -> " · ${r.manufacturer.ifBlank { "DLNA" }} ${r.model}".trimEnd() } ?: "")
+                                    "Smart TV" + (renderer?.let { r -> " · ${r.manufacturer.ifBlank { "DLNA" }}" } ?: "")
                                 } else {
                                     null
                                 },
-                                m.host,
+                                if (m.kind == Party.Kind.Box) "Android TV box" else null,
                                 if (seen) null else if (m.screenId != null) "open its watch party screen" else "not seen right now",
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -656,7 +596,7 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                             }
                         }
                     }) {
-                        Icon(AppIcons.Power, "Turn on", tint = MaterialTheme.colorScheme.primary)
+                        Icon(AppIcons.Power, "Turn on", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -764,6 +704,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
     val tvPlayer = cast?.kind == Party.Kind.Tv || (cast == null && party.members.any { it.kind == Party.Kind.Tv })
     val best = SourceMatch.suggest(sources, tvPlayer)
     var quality by remember(pick) { mutableStateOf<String?>(null) }
+    var showStuck by remember(pick) { mutableStateOf(false) }
     val qualities = sources.mapNotNull { it.quality }.distinct()
     val shown = sources.filter { quality == null || it.quality == quality }
     fun go(s: Source, from: List<Source> = sources) {
@@ -819,18 +760,54 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     )
                 }
             }
-            item(key = "auto") {
-                PartySwitch(
-                    "Auto-pick the best source",
-                    "Sends the recommended source ${AUTO_PICK_SECONDS} seconds after the sources load. Cancel or tap any source to pick yourself.",
-                    autoPick,
-                ) {
-                    autoPick = it
-                    prefs.edit().putBoolean("autoPick", it).apply()
-                    if (it) autoStopped = false
+            best?.let { b ->
+                item(key = "best") {
+                    Surface(
+                        onClick = { go(b) },
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
+                                Icon(if (cast != null && !phone) AppIcons.Cast else Icons.Rounded.PlayArrow, null, tint = Color.White)
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    autoLeft?.let { n -> (if (cast != null && !phone) "Casting" else "Playing") + " the best pick in $n…" }
+                                        ?: if (cast != null && !phone) "Cast the best pick" else "Play the best pick",
+                                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    listOfNotNull(b.quality, b.sizeBytes?.let { AddonParse.sizeLabel(it) }, b.addon).joinToString(" · ") +
+                                        if (phone) " · suits a phone" else if (tvPlayer) " · suits TV players" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    (b.filename ?: b.name).replace('\n', ' '),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (autoLeft != null) TextButton(onClick = { autoStopped = true }) { Text("Cancel", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold) }
+                        }
+                    }
                 }
             }
-            if (cast != null && !phone && !pick.joining && pick.item.series) item(key = "binge") { BingeSwitch(party) }
+            item(key = "auto") {
+                Group(null) {
+                    SwitchRow("Play the best pick by itself", "${AUTO_PICK_SECONDS} seconds after the sources load, unless you tap another", autoPick, {
+                        autoPick = it
+                        prefs.edit().putBoolean("autoPick", it).apply()
+                        if (it) autoStopped = false
+                    })
+                }
+            }
+            if (cast != null && !phone && !pick.joining && pick.item.series) item(key = "binge") { Group(null) { BingeSwitch(party) } }
             // Nuvio picks its own source on a box; a smart TV's own player needs one picked here.
             if (cast == null || cast.kind == Party.Kind.Box) item {
                 Surface(
@@ -894,44 +871,6 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     )
                 }
             }
-            best?.let { b ->
-                item(key = "best") {
-                    Surface(
-                        onClick = { go(b) },
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(44.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
-                                Icon(if (cast != null && !phone) AppIcons.Cast else Icons.Rounded.PlayArrow, null, tint = Color.White)
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    autoLeft?.let { n -> (if (cast != null && !phone) "Casting" else "Playing") + " the best pick in $n…" }
-                                        ?: if (cast != null && !phone) "Cast the best pick" else "Play the best pick",
-                                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                                Text(
-                                    listOfNotNull(b.quality, b.sizeBytes?.let { AddonParse.sizeLabel(it) }, b.addon).joinToString(" · ") +
-                                        if (phone) " · suits a phone" else if (tvPlayer) " · suits TV players" else "",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    (b.filename ?: b.name).replace('\n', ' '),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (autoLeft != null) TextButton(onClick = { autoStopped = true }) { Text("Cancel") }
-                        }
-                    }
-                }
-            }
             if (qualities.size > 1) {
                 item(key = "qualities") {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -945,7 +884,7 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     }
                 }
             }
-            items(shown) { s -> SourceRow(s, onClick = { go(s) }) }
+            items(shown.filter { it.playable }) { s -> SourceRow(s, onClick = { go(s) }) }
             val failed = answers.filter { it.error != null }
             if (failed.isNotEmpty()) {
                 item {
@@ -956,14 +895,20 @@ fun SourcesSheet(remote: Remote, pick: PartyPick, party: Party.View) {
                     )
                 }
             }
-            if (sources.any { !it.playable }) {
-                item {
-                    Text(
-                        "Greyed out: torrents and links to a stream server, which a TV can't open by itself. Set the addon up with a debrid service for links.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
+            val stuck = shown.filter { !it.playable }
+            if (stuck.isNotEmpty()) {
+                item(key = "stuck") {
+                    Surface(onClick = { showStuck = !showStuck }, shape = RoundedCornerShape(20.dp), color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+                            Text(if (showStuck) "Hide what can't play" else "${stuck.size} more can't play", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Torrents and links a TV can't open by itself. Set the addon up with a debrid service to get links.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
+                if (showStuck) items(stuck) { s -> SourceRow(s, onClick = {}) }
             }
         }
     }
@@ -1010,7 +955,7 @@ internal fun ChangeSourceSheet(m: Party.Media, close: () -> Unit, pick: (Source,
             }
             if (!loading && sources.isEmpty()) item {
                 Text(
-                    if (addons.isEmpty()) "No addons yet: add yours under Addons for sources in the party sheet."
+                    if (addons.isEmpty()) "No addons yet: add yours under More, Addons for sources."
                     else if (answers.any { it.error != null }) "Your addons didn't answer. Try again in a moment." else "None of your addons has a source for this.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
                 )
@@ -1102,7 +1047,7 @@ fun AddonsSheet(remote: Remote) {
         ) {
             Text("Addons", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "The watch party's sources come from Stremio addons, the same ones Nuvio uses. Paste the manifest link of " +
+                "Sources come from Stremio addons, the same ones Nuvio uses. Paste the manifest link of " +
                     "one you use, set up with your debrid service (Torrentio, Comet, MediaFusion…): in Nuvio or Stremio, " +
                     "it's the addon's link, ending in manifest.json.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1184,24 +1129,15 @@ fun PartyBarRoom() = Spacer(Modifier.height(88.dp))
 
 /** "When an episode ends": nothing, offer the next one (default), or play it after a 10 s countdown. */
 @Composable
-private fun NextModePicker(mode: Party.NextMode) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("When an episode ends", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((m, label) in listOf(Party.NextMode.Off to "Stop", Party.NextMode.Ask to "Offer the next", Party.NextMode.Auto to "Play the next")) {
-                FilterChip(selected = mode == m, onClick = { Party.setNextMode(m) }, label = { Text(label) }, shape = CircleShape)
-            }
-        }
-        Text(
-            when (mode) {
-                Party.NextMode.Off -> "The TVs stop at the end. You can still queue the next episode while one plays."
-                Party.NextMode.Ask -> "The next episode is looked up and offered: play it, pick another source, or stop."
-                Party.NextMode.Auto -> "After a 10 s countdown the next episode plays on every TV, with a source like this one."
-            },
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
+private fun NextModePicker(mode: Party.NextMode) = ChoiceRow(
+    "When an episode ends",
+    when (mode) {
+        Party.NextMode.Off -> "It stops there. You can still queue the next one while one plays."
+        Party.NextMode.Ask -> "The next one is looked up and offered."
+        Party.NextMode.Auto -> "The next one plays everywhere after 10 seconds, with a source like this one."
+    },
+    listOf(Party.NextMode.Off to "Stop", Party.NextMode.Ask to "Offer the next", Party.NextMode.Auto to "Play the next"), mode, { Party.setNextMode(it) },
+)
 
 /**
  * The next episode, wherever it stands: counting down (Cancel), offered (Play now, Other source, Dismiss), or not
@@ -1226,9 +1162,10 @@ private fun UpNextRow(remote: Remote, party: Party.View) {
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Text(offer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                val light = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { Party.playNextNow() }) { Text("Play now") }
-                    TextButton(onClick = {
+                    TextButton(colors = light, onClick = { Party.playNextNow() }) { Text("Play now", fontWeight = FontWeight.Bold) }
+                    TextButton(colors = light, onClick = {
                         scope.launch {
                             val m = party.media ?: return@launch
                             val (s, e) = Party.nextEpisode() ?: return@launch
@@ -1236,7 +1173,7 @@ private fun UpNextRow(remote: Remote, party: Party.View) {
                             remote.partyPick = PartyPick(m.item, s, e, null, castTo = cast, manual = true)
                         }
                     }) { Text("Other source") }
-                    TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
+                    TextButton(colors = light, onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
                 }
             }
         }
@@ -1305,7 +1242,7 @@ fun PlayingNowCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         (if (on.playing) "PLAYING NOW ON " else "PAUSED ON ") + on.name.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black,
+                        style = MaterialTheme.typography.labelSmall, color = Look.label, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(

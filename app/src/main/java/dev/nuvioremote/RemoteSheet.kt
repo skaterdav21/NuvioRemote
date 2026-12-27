@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,7 +32,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
 import android.app.Activity
 import android.content.Intent
@@ -45,13 +49,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -81,7 +82,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.nuvioremote.party.DlnaLink
 import dev.nuvioremote.party.NowPlaying
@@ -109,7 +115,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
     androidx.compose.runtime.LaunchedEffect(Unit) { remote.showNotification(force = true) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         MainActivity.remoteKeys = { code ->
-            if (remote.host.isNotBlank() && remote.smartTv == null) { remote.press(code); true } else false
+            if (Party.view.value.active || remote.host.isNotBlank() && remote.smartTv == null) { remote.press(code); true } else false
         }
         onDispose { MainActivity.remoteKeys = null }
     }
@@ -121,7 +127,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // What's on, and where.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +147,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     if (party.active) Text(
-                        "Watch party · ${party.summary}",
+                        if (party.castingTo != null) party.summary else "Watch party · ${party.summary}",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     ) else Row(verticalAlignment = Alignment.CenterVertically) {
@@ -155,13 +161,14 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                         Text(
                             listOfNotNull(
                                 last?.takeIf { it.item.series }?.let { "S${it.season} E${it.episode}" },
-                                if (remote.host.isBlank()) "No TV picked" else remote.tvLabel,
+                                if (!remote.hasTv) "No TV picked" else remote.tvLabel,
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                if (remote.smartTv == null && remote.host.isNotBlank() && !dev.nuvioremote.watch.Computers.isComputer(remote.host)) PowerButton(remote)
             }
 
             TimeLine(remote, party)
@@ -176,139 +183,81 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                 }
             }
 
-            // In a party: which TV the D-pad, back, home and volume go to.
-            if (party.active && party.members.size > 1) {
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (m in party.members) {
-                        FilterChip(
-                            selected = remote.host.trim() == m.host,
-                            onClick = { remote.pick(m.host, m.name, openPending = false) },
-                            label = { Text(m.name.ifBlank { m.host }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(AppIcons.Tv, null, Modifier.size(18.dp)) },
-                            shape = CircleShape,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                        )
-                    }
-                }
+            // Playing on several boxes: which one the arrows, Back and Home go to.
+            val targets = if (party.active) party.playingOn.filter { it.kind == Party.Kind.Box } else emptyList()
+            if (targets.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (m in targets) FilterChip(
+                    selected = remote.host.trim() == m.host,
+                    onClick = { remote.pick(m.host, m.name, openPending = false) },
+                    label = { Text(m.name.ifBlank { m.host }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(AppIcons.Tv, null, Modifier.size(18.dp)) },
+                    shape = CircleShape,
+                )
             }
-
-            VoiceSearchRow(remote)
-            NuvioLinksRow(remote)
-            ExtrasRow(remote)
 
             // Buttons or a touchpad (swipe to move, tap for OK), as you like it.
             val ctx = LocalContext.current
             var pad by remember { mutableStateOf(ctx.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE).getBoolean("touchpad", false)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((on, label) in listOf(false to "Buttons", true to "Touchpad")) {
-                    FilterChip(
-                        selected = pad == on, shape = CircleShape, label = { Text(label) },
-                        onClick = { pad = on; ctx.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE).edit().putBoolean("touchpad", on).apply() },
-                    )
+            val keys = remote.smartTv == null
+            if (keys) {
+                if (pad) Touchpad(remote) else DPad(remote)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    PillKey("Back", Icons.AutoMirrored.Rounded.ArrowBack, { remote.press(TvKeys.BACK) }, Modifier.weight(1f))
+                    PillKey("Home", Icons.Rounded.Home, { remote.press(TvKeys.HOME) }, Modifier.weight(1f))
                 }
-            }
-            if (pad) Touchpad(remote) else DPad(remote)
+            } else Blank(
+                AppIcons.Cast,
+                if (party.active) "${remote.tvLabel} plays with its own player, which has no arrows or Home. Play, skip and volume work below."
+                else "${remote.tvLabel} takes what you cast to it, but has no remote buttons for this phone. Cast something, or pick an Android TV box.",
+                if (party.active) null else "Pick another TV",
+            ) { remote.tvSheet = true }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                PillKey("Back", Icons.AutoMirrored.Rounded.ArrowBack, { remote.press(TvKeys.BACK) }, Modifier.weight(1f))
-                PillKey("Home", Icons.Rounded.Home, { remote.press(TvKeys.HOME) }, Modifier.weight(1f))
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                RemoteKey({ remote.press(TvKeys.REWIND) }, Modifier.size(68.dp), repeat = true, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-                    Icon(AppIcons.FastRewind, "Rewind", Modifier.size(30.dp))
-                }
-                RemoteKey({ remote.press(TvKeys.PLAY_PAUSE) }, Modifier.size(88.dp), fill = GlowBrush) {
-                    Icon(AppIcons.PlayPause, "Play or pause", Modifier.size(40.dp), tint = Color.White)
-                }
-                RemoteKey({ remote.press(TvKeys.FAST_FORWARD) }, Modifier.size(68.dp), repeat = true, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-                    Icon(AppIcons.FastForward, "Fast forward", Modifier.size(30.dp))
-                }
-            }
-
-            // Volume: − mute +
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RemoteKey({ remote.press(TvKeys.VOLUME_DOWN) }, Modifier.weight(1f).height(56.dp), repeat = true) {
-                        Icon(AppIcons.VolumeDown, "Volume down")
+            if (keys || party.active) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    RemoteKey({ remote.press(TvKeys.REWIND) }, Modifier.size(64.dp), repeat = true, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                        Icon(AppIcons.FastRewind, "Rewind", Modifier.size(28.dp))
                     }
-                    RemoteKey({ remote.press(TvKeys.MUTE) }, Modifier.weight(1f).height(56.dp)) {
-                        Icon(AppIcons.VolumeOff, "Mute")
+                    RemoteKey({ remote.press(TvKeys.PLAY_PAUSE) }, Modifier.size(80.dp), fill = GlowBrush) {
+                        Icon(
+                            if (!party.active) AppIcons.PlayPause else if (party.paused) Icons.Rounded.PlayArrow else AppIcons.Pause,
+                            "Play or pause", Modifier.size(38.dp), tint = Color.White,
+                        )
                     }
-                    RemoteKey({ remote.press(TvKeys.VOLUME_UP) }, Modifier.weight(1f).height(56.dp), repeat = true) {
-                        Icon(AppIcons.VolumeUp, "Volume up")
+                    RemoteKey({ remote.press(TvKeys.FAST_FORWARD) }, Modifier.size(64.dp), repeat = true, fill = SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                        Icon(AppIcons.FastForward, "Fast forward", Modifier.size(28.dp))
+                    }
+                }
+
+                // Volume: down, mute, up
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RemoteKey({ remote.press(TvKeys.VOLUME_DOWN) }, Modifier.weight(1f).height(52.dp), repeat = true) { Icon(AppIcons.VolumeDown, "Volume down") }
+                        if (keys) RemoteKey({ remote.press(TvKeys.MUTE) }, Modifier.weight(1f).height(52.dp)) { Icon(AppIcons.VolumeOff, "Mute") }
+                        RemoteKey({ remote.press(TvKeys.VOLUME_UP) }, Modifier.weight(1f).height(52.dp), repeat = true) { Icon(AppIcons.VolumeUp, "Volume up") }
                     }
                 }
             }
 
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SwitchRow(
-                    "Remote in notifications",
-                    "Keeps these controls in your notifications and on the lock screen",
-                    remote.notifyOn, remote::changeNotify,
-                )
-                // On, but Android blocks the app's notifications (declined when asked, or turned off): say so.
-                val context = LocalContext.current
-                val blocked = remote.notifyOn &&
-                    !context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
-                if (blocked) {
-                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Notifications are turned off for Nuvio Remote, so the remote can't show there.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            androidx.compose.material3.TextButton(onClick = {
-                                context.startActivity(
-                                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }) { Text("Turn on", fontWeight = FontWeight.Bold) }
-                        }
+            // Everything else a tap away, under the buttons used all the time.
+            FlowRow(
+                Modifier.fillMaxWidth(), maxItemsInEachRow = 4,
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (keys) {
+                    SearchTiles(remote)
+                    ExtraTiles(remote)
+                    Tile(if (pad) "Buttons" else "Touchpad", if (pad) AppIcons.Remote else AppIcons.Touch) {
+                        pad = !pad
+                        ctx.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE).edit().putBoolean("touchpad", pad).apply()
                     }
+                    NuvioTiles(remote)
                 }
-                if (RemoteService.canStayOpen) ChoiceRow(
-                    "Remote notification",
-                    "Your phone folds it, except as a live update: that one stays open, but has room for three buttons only",
-                    listOf(false to "Folds, all buttons", true to "Always open, 3 buttons"),
-                    remote.notifyOpen, remote::changeNotifyOpen, enabled = remote.notifyOn,
-                )
-                if (remote.notifyOpen && RemoteService.canStayOpen && android.os.Build.VERSION.SDK_INT >= 36 &&
-                    !context.getSystemService(android.app.NotificationManager::class.java).canPostPromotedNotifications()
-                ) {
-                    TextButton(onClick = {
-                        for (page in listOf("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS", android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
-                            val opened = runCatching {
-                                context.startActivity(
-                                    android.content.Intent(page).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            }.isSuccess
-                            if (opened) break
-                        }
-                    }) { Text("Your phone has live updates off for this app: turn on") }
-                }
-                ChoiceRow(
-                    "Phone volume buttons",
-                    "Which volume they turn while the remote is in your notifications",
-                    listOf(RemoteService.VOLUME_PLAYING to "TV while it plays", RemoteService.VOLUME_ALWAYS to "Always TV", RemoteService.VOLUME_OFF to "Phone"),
-                    remote.volumeMode, remote::changeVolumeMode, enabled = remote.notifyOn,
-                )
-                ChoiceRow(
-                    "Close the remote when idle",
-                    "After this long with the TV not playing and no button pressed",
-                    listOf(15 to "15 min", 30 to "30 min", 60 to "1 hour", 0 to "Never"),
-                    remote.idleMinutes, remote::changeIdle, enabled = remote.notifyOn,
-                )
-                openDim?.let { DimSettings(it, "Keep the app open, and dim it when left alone", "Off") }
+                Tile("Settings", Icons.Rounded.Settings) { remote.remoteSettings = true }
+                if (keys) Spacer(Modifier.weight(2f))
             }
         }
     }
+    if (remote.remoteSettings) RemoteSettingsSheet(remote) { remote.remoteSettings = false }
 }
 
 /**
@@ -346,15 +295,40 @@ private fun TimeLine(remote: Remote, party: Party.View) {
     )
 }
 
+/** Wakes the box, or puts it to sleep (paused first, so Nuvio keeps the spot). */
+@Composable
+private fun PowerButton(remote: Remote) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
+    fun power(on: Boolean) {
+        menu = false
+        val name = remote.tvLabel
+        val host = remote.host.trim()
+        scope.launch {
+            if (!on) { TvKeys.press(context, host, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE); delay(700) }
+            val ok = if (on) dev.nuvioremote.party.Power.wakeBox(host) else dev.nuvioremote.party.Power.sleepBox(host)
+            android.widget.Toast.makeText(context, if (!ok) "Couldn't reach $name" else if (on) "Turning on $name" else "$name is off", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    Box {
+        androidx.compose.material3.IconButton(onClick = { menu = true }) { Icon(AppIcons.Power, "Turn the TV on or off") }
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Turn on") }, onClick = { power(true) })
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Turn off") }, onClick = { power(false) })
+        }
+    }
+}
+
 /** The ring: four arrows around a big gradient OK. */
 @Composable
 private fun DPad(remote: Remote) {
     Box(
         Modifier
-            .size(268.dp)
+            .size(256.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .glowBorder(134.dp, active = false, idleAlpha = 0.45f),
+            .glowBorder(128.dp, active = false, idleAlpha = 0.45f),
     ) {
         val arrow = Modifier.size(36.dp)
         RemoteKey({ remote.press(TvKeys.UP) }, Modifier.align(Alignment.TopCenter).size(width = 116.dp, height = 82.dp), RoundedCornerShape(40.dp), repeat = true) {
@@ -381,7 +355,7 @@ private fun Touchpad(remote: Remote) {
     val haptics = LocalHapticFeedback.current
     val step = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
     Box(
-        Modifier.size(268.dp).clip(RoundedCornerShape(40.dp))
+        Modifier.fillMaxWidth().height(256.dp).clip(RoundedCornerShape(40.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .glowBorder(40.dp, active = false, idleAlpha = 0.45f)
             .pointerInput(Unit) {
@@ -420,19 +394,17 @@ private fun Touchpad(remote: Remote) {
 }
 
 /** Typing on the TV, a sleep timer, and a picture of the TV's screen. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ExtrasRow(remote: Remote) {
+private fun FlowRowScope.ExtraTiles(remote: Remote) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var dialog by remember { mutableStateOf<String?>(null) }   // "keyboard", "sleep", "shot"
     var shot by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var shotBytes by remember { mutableStateOf<ByteArray?>(null) }
     var sleepAt by remember { mutableStateOf(SleepTimer.endsAt(context)) }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        PillKey("Keyboard", AppIcons.Keyboard, { dialog = "keyboard" }, Modifier.weight(1f))
-        PillKey(sleepAt?.let { "Sleep " + ((it - System.currentTimeMillis()) / 60_000 + 1) + "m" } ?: "Sleep", AppIcons.Moon, { dialog = "sleep" }, Modifier.weight(1f))
-        PillKey("Screen", AppIcons.Screen, {
+        Tile("Keyboard", AppIcons.Keyboard) { dialog = "keyboard" }
+        Tile(sleepAt?.let { "Sleep " + ((it - System.currentTimeMillis()) / 60_000 + 1) + "m" } ?: "Sleep", AppIcons.Moon) { dialog = "sleep" }
+        Tile("Screenshot", AppIcons.Screen) {
             dialog = "shot"
             shot = null
             scope.launch {
@@ -441,8 +413,7 @@ private fun ExtrasRow(remote: Remote) {
                 shot = bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
                 if (bytes == null) { dialog = null; android.widget.Toast.makeText(context, "Couldn't take a picture of the TV's screen.", android.widget.Toast.LENGTH_SHORT).show() }
             }
-        }, Modifier.weight(1f))
-    }
+        }
     when (dialog) {
         "keyboard" -> {
             var text by remember { mutableStateOf("") }
@@ -524,13 +495,11 @@ private fun ExtrasRow(remote: Remote) {
  * an addon from a link on the phone.
  */
 @Composable
-private fun NuvioLinksRow(remote: Remote) {
+private fun FlowRowScope.NuvioTiles(remote: Remote) {
     var ask by remember { mutableStateOf<String?>(null) }     // "party" or "addon"
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        PillKey("Live TV", AppIcons.LiveTv, { remote.openOnTv("nuvio://livetv", "Opening Live TV…") }, Modifier.weight(1f))
-        PillKey("Join party", AppIcons.Party, { ask = "party" }, Modifier.weight(1f))
-        PillKey("Add addon", AppIcons.Link, { ask = "addon" }, Modifier.weight(1f))
-    }
+    Tile("Live TV", AppIcons.LiveTv) { remote.openOnTv("nuvio://livetv", "Opening Live TV…") }
+    Tile("Join party", AppIcons.Party) { ask = "party" }
+    Tile("Add addon", AppIcons.Link) { ask = "addon" }
     ask?.let { what ->
         var text by remember { mutableStateOf("") }
         val party = what == "party"
@@ -572,7 +541,7 @@ private fun NuvioLinksRow(remote: Remote) {
  * Search on the TV: speak (the phone's own speech recognition) or type, and Nuvio on the TV opens Search with it.
  */
 @Composable
-private fun VoiceSearchRow(remote: Remote) {
+private fun FlowRowScope.SearchTiles(remote: Remote) {
     var typing by remember { mutableStateOf(false) }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -585,10 +554,8 @@ private fun VoiceSearchRow(remote: Remote) {
         // No speech recognition on this phone: type instead.
         if (runCatching { speech.launch(intent) }.isFailure) typing = true
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-        PillKey("Voice search", AppIcons.Mic, { speak() }, Modifier.weight(1f))
-        PillKey("Type", Icons.Rounded.Search, { typing = true }, Modifier.weight(1f))
-    }
+    Tile("Voice", AppIcons.Mic) { speak() }
+    Tile("Search", Icons.Rounded.Search) { typing = true }
     if (typing) {
         var text by remember { mutableStateOf("") }
         val send = { remote.searchOnTv(text); typing = false }
@@ -605,6 +572,17 @@ private fun VoiceSearchRow(remote: Remote) {
             confirmButton = { TextButton(onClick = { send() }, enabled = text.isNotBlank()) { Text("Search") } },
             dismissButton = { TextButton(onClick = { typing = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun FlowRowScope.Tile(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.weight(1f).height(68.dp)) {
+        Column(Modifier.padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(6.dp))
+            FitText(label, MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -645,6 +623,8 @@ private fun RemoteKey(
             .clip(shape)
             .then(if (fill != null) Modifier.background(fill) else Modifier)
             .background(if (pressed) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+            // It listens to touches itself; TalkBack and switches press it this way.
+            .semantics(mergeDescendants = true) { role = Role.Button; onClick { press(); true } }
             .pointerInput(repeat) {
                 coroutineScope {
                     awaitEachGesture {
@@ -668,50 +648,4 @@ private fun RemoteKey(
         contentAlignment = Alignment.Center,
         content = content,
     )
-}
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun <T> ChoiceRow(title: String, subtitle: String, options: List<Pair<T, String>>, value: T, onChange: (T) -> Unit, enabled: Boolean = true) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        androidx.compose.foundation.layout.FlowRow(
-            Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for ((v, label) in options) {
-                androidx.compose.material3.FilterChip(
-                    selected = v == value, enabled = enabled, onClick = { onChange(v) },
-                    label = { Text(label) }, shape = CircleShape,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(enabled = enabled) { onChange(!checked) }
-            .padding(horizontal = 4.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-            )
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked, onCheckedChange = onChange, enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
-        )
-    }
 }

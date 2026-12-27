@@ -75,6 +75,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
         (listOfNotNull(mine) + found).distinctBy { it.first }
     }
     var host by remember { mutableStateOf(boxes.firstOrNull()?.first.orEmpty()) }
+    if (host.isEmpty() && boxes.isNotEmpty()) host = boxes.first().first
     val link = remember(host) { if (host.isBlank()) null else PartyLink(context, host) }
     DisposableEffect(link) { onDispose { link?.close() } }
 
@@ -128,7 +129,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
             problem = e.message
             settings = emptyList()
         } catch (e: Exception) {
-            problem = "Couldn't reach the box: ${e.message ?: e.javaClass.simpleName}"
+            problem = dev.nuvioremote.plainly(e, "the box")
             settings = emptyList()
         }
     }
@@ -182,17 +183,15 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 180.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 260.dp)) {
                 item {
-                    Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                        Text("TV app settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (settings == null || busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                        else IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
+                    val waiting = (settings == null && link != null) || busy
+                    dev.nuvioremote.ScreenBar("Launcher settings", back = back, busy = waiting) {
+                        if (!waiting && link != null) IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
                     }
                 }
                 if (boxes.isEmpty()) {
-                    item { Text("No Android TV box on this Wi-Fi lets this phone in yet. Pick your TV on Home first.", Modifier.padding(24.dp)) }
+                    item { dev.nuvioremote.Blank(AppIcons.Tv, NO_BOX, "Pick a TV") { remote.tvSheet = true } }
                     return@LazyColumn
                 }
                 item {
@@ -263,19 +262,19 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
                 }
             }
             if (edits.isNotEmpty()) {
-                Column(
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                    horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp),
+                // On a card of its own: the list runs under it.
+                Surface(
+                    shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 12.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 88.dp).fillMaxWidth(),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { edits.clear() }, enabled = !busy) { Text("Discard") }
-                        OutlinedButton(onClick = { save(restart = false) }, enabled = !busy) { Text("Save") }
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${edits.size} change${if (edits.size == 1) "" else "s"} not saved yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        androidx.compose.material3.Button(onClick = { save(restart = true) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Save and restart $appName") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { save(restart = false) }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Only save") }
+                            OutlinedButton(onClick = { edits.clear() }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Discard") }
+                        }
                     }
-                    ExtendedFloatingActionButton(
-                        onClick = { if (!busy) save(restart = true) },
-                        icon = { Icon(Icons.Rounded.Refresh, null) },
-                        text = { Text("Save ${edits.size} and restart $appName") },
-                    )
                 }
             }
         }
@@ -289,7 +288,7 @@ private class Told(message: String) : Exception(message)
 internal fun SettingRow(s: TvSettings.Setting, value: Any, changed: Boolean, enabled: Boolean, onChange: (Any) -> Unit) {
     val color = if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     when (s.type) {
-        TvSettings.Type.BOOL -> Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        TvSettings.Type.BOOL -> Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!(value as? Boolean ?: false)) }.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(s.label, color = color, fontWeight = if (changed) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             Switch(checked = value as? Boolean ?: false, onCheckedChange = { onChange(it) }, enabled = enabled)

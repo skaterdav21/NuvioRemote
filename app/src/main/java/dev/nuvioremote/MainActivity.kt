@@ -7,8 +7,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,6 +30,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +41,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,14 +80,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -304,7 +303,8 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     /** Choosing a TV to cast this title to (then its source, in the sources sheet). */
     var castFor by mutableStateOf<PartyPick?>(null)
     var addonsSheet by mutableStateOf(false)
-    /** "live" or "tube": the Live TV or YouTube screen over Home. */
+    var remoteSettings by mutableStateOf(false)
+    /** The section over Home: "live", "sports", "tube", "more", or one of More's own ("apps", "home", "settings", "cloud"). */
     var watch by mutableStateOf<String?>(null)
     var tubeQuery by mutableStateOf("")
     var addons by mutableStateOf(addonStore.load())
@@ -331,8 +331,6 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         here = on
         prefs.edit().putBoolean("playHere", on).apply()
     }
-    /** Where the play buttons play: "this phone", or your TV by name. */
-    val playLabel: String get() = if (here) "this phone" else tvLabel
     /** Something is picked to play on: a box or a smart TV. */
     val hasTv: Boolean get() = smartTv != null || host.isNotBlank()
 
@@ -503,6 +501,11 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
             TvKeys.PLAY_PAUSE -> return Party.togglePause()
             TvKeys.FAST_FORWARD -> return Party.seekBy(RemoteService.SEEK_STEP_MS)
             TvKeys.REWIND -> return Party.seekBy(-RemoteService.SEEK_STEP_MS)
+            // The volume of the room with the sound: a smart TV or speakers have no volume key to press.
+            TvKeys.VOLUME_UP, TvKeys.VOLUME_DOWN -> if (smartTv != null || Party.view.value.soundIn != null) {
+                Party.volume(code == TvKeys.VOLUME_UP)
+                return
+            }
         }
         if (host.isBlank() || smartTv != null) {
             // A smart TV has no remote buttons; its play/pause/skip work while casting (above).
@@ -819,15 +822,28 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
                 delay(3_000)
                 if (send == done) send = null
             } catch (e: Exception) {
-                send = Send.Failed(what, e.message ?: e.javaClass.simpleName) { play(item, season, episode, details) }
+                send = Send.Failed(what, plainly(e, tv)) { play(item, season, episode, details) }
             }
         }
+    }
+}
+
+/** What went wrong reaching [tv], in words that say what to do. */
+internal fun plainly(e: Throwable, tv: String): String {
+    val m = e.message.orEmpty()
+    val lost = listOf("unreachable", "failed to connect", "refused", "timed out", "timeout", "ECONN", "EHOST", "ENET", "Connection reset", "Broken pipe")
+    return when {
+        lost.any { m.contains(it, ignoreCase = true) } || e is java.net.ConnectException || e is java.net.SocketTimeoutException ->
+            "Can't reach $tv. Is it on, and on the same Wi-Fi?"
+        m.isBlank() -> "That didn't work (${e.javaClass.simpleName})."
+        else -> m
     }
 }
 
 /** A title's page to show, and whether to play it as soon as it's known to be a movie (a shared link). */
 private data class Page(val item: Meta.Item, val typeKnown: Boolean = true, val autoPlay: Boolean = false)
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemote: Boolean, onRemoteOpened: () -> Unit, resumes: Int) {
     val context = LocalContext.current
@@ -892,6 +908,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     // A shared IMDb page opens its page (and plays right away when it's a movie).
     LaunchedEffect(shared) {
         if (shared != null) {
+            remote.watch = null         // else it opens behind Live TV or another section
             page = Page(Meta.Item(shared.imdbId, shared.name, shared.series ?: false), typeKnown = shared.series != null, autoPlay = true)
             onSharedUsed()
         }
@@ -939,6 +956,9 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     }
 
     BackHandler(enabled = page != null) { page = null }
+    // The bars make room for the keyboard.
+    val typing = WindowInsets.isImeVisible
+    val sections = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
@@ -959,44 +979,64 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
         LaunchedEffect(MainActivity.pendingSection) {
             MainActivity.pendingSection?.let {
                 if (it == "party") remote.partySheet = true
-                else remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings") }
+                else {
+                    page = null
+                    remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings", "more") }
+                }
                 MainActivity.pendingSection = null
             }
         }
         LaunchedEffect(MainActivity.pendingTube) {
             MainActivity.pendingTube?.let {
                 remote.tubeQuery = it
+                page = null
                 remote.watch = "tube"
                 MainActivity.pendingTube = null
             }
         }
-        AnimatedVisibility(visible = remote.watch != null, enter = fadeIn() + slideInVertically { it / 8 }, exit = fadeOut()) {
-            var last by remember { mutableStateOf(remote.watch) }
-            if (remote.watch != null) last = remote.watch
-            when (last) {
-                "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = { remote.watch = null })
-                "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
-                "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = { remote.watch = null }, onHomeSetup = { remote.watch = "home" }, onSettings = { remote.watch = "settings" })
-                "home" -> dev.nuvioremote.watch.HomeSetupScreen(remote, back = { remote.watch = "apps" })
-                "settings" -> dev.nuvioremote.watch.TvSettingsScreen(remote, back = { remote.watch = "apps" })
-                "sports" -> dev.nuvioremote.watch.SportsScreen(remote, back = { remote.watch = null })
-                "cloud" -> dev.nuvioremote.watch.TorBoxScreen(remote, back = { remote.watch = null })
+        // Each keeps its place in its lists while another is open.
+        AnimatedContent(
+            targetState = remote.watch,
+            transitionSpec = { (fadeIn(tween(200)) togetherWith fadeOut(tween(120))) using null },
+            label = "section",
+        ) { section ->
+            val more = { remote.watch = "more" }
+            val home = { remote.watch = null }
+            if (section == null) Box(Modifier.fillMaxSize())
+            else sections.SaveableStateProvider(section) {
+                when (section) {
+                    "live" -> dev.nuvioremote.watch.LiveTvScreen(remote, back = home)
+                    "tube" -> dev.nuvioremote.watch.TubeScreen(remote, remote.tubeQuery, back = { remote.watch = null; remote.tubeQuery = "" })
+                    "sports" -> dev.nuvioremote.watch.SportsScreen(remote, back = home)
+                    "more" -> MoreScreen(remote, party, back = home)
+                    "apps" -> dev.nuvioremote.watch.AppsScreen(remote, back = more)
+                    "home" -> dev.nuvioremote.watch.HomeSetupScreen(remote, back = more)
+                    "settings" -> dev.nuvioremote.watch.TvSettingsScreen(remote, back = more)
+                    "cloud" -> dev.nuvioremote.watch.TorBoxScreen(remote, back = more)
+                }
             }
         }
 
         // The app's sections, as a floating bar (off on a title's page).
         AnimatedVisibility(
-            visible = page == null,
+            visible = page == null && !typing,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding(),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
         ) {
-            NavBar(remote.watch) { remote.watch = it }
+            NavBar(remote.watch, onRemote = { remote.remoteSheet = true }) {
+                // Home again while at home: up to the top, out of a search.
+                if (it == null && remote.watch == null) {
+                    query = ""
+                    scope.launch { homeList.animateScrollToItem(0) }
+                }
+                remote.watch = it
+            }
         }
 
         // While a party runs (and nothing is being sent): what's on, and how the TVs are doing.
         AnimatedVisibility(
-            visible = party.active && send == null,
+            visible = party.active && send == null && !typing,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp)
@@ -1026,6 +1066,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
     remote.partyPick?.let { SourcesSheet(remote, it, party) }
     remote.castFor?.let { CastSheet(remote, it) }
     if (remote.addonsSheet) AddonsSheet(remote)
+    if (remote.remoteSettings && !remote.remoteSheet) RemoteSettingsSheet(remote) { remote.remoteSettings = false }
 }
 
 // MARK: Home
@@ -1052,6 +1093,9 @@ private fun HomeScreen(
     }
 
     // Search: wait for a pause in typing, keep the last results while the next ones load.
+    val focus = LocalFocusManager.current
+    // Back leaves a search before it leaves the app.
+    BackHandler(enabled = query.isNotEmpty() && remote.watch == null) { onQuery(""); focus.clearFocus() }
     var results by remember { mutableStateOf<List<Meta.Item>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableIntStateOf(0) }    // 0 all, 1 movies, 2 shows
@@ -1092,15 +1136,6 @@ private fun HomeScreen(
             AccountHeaderButton(remote.account, onClick = { remote.accountSheet = true })
             Spacer(Modifier.width(8.dp))
             PartyHeaderButton(party, onClick = { remote.partySheet = true })
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                onClick = { remote.remoteSheet = true },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) { Icon(AppIcons.Remote, "Remote", Modifier.size(20.dp)) }
-            }
         }
         // The TV on its own line, so the title and buttons never get squeezed (long TV names included).
         Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1174,7 +1209,7 @@ private fun HomeScreen(
                             }
                         }
                     } else {
-                        items(shown.chunked(3), key = { row -> row.first().id }) { row ->
+                        items(shown.distinctBy { it.id }.chunked(3), key = { row -> row.first().id }) { row ->
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1187,27 +1222,14 @@ private fun HomeScreen(
                 }
 
                 else -> {
+                    if (!remote.hasTv) item(key = "connect") { ConnectCard(remote) }
                     // What a TV is already playing in Nuvio: the remote for it, or a party from it.
                     items(playingNow, key = { "on:" + it.host }) { on ->
                         PlayingNowCard(remote, on, party, open = { on.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     // Nuvio Desktop on a Mac or PC (with the remote's receiver): its remote and Watch Together.
                     item(key = "computers") { dev.nuvioremote.watch.ComputersCard(remote, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
-                    item {
-                        val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
-                            val m = rows["Popular movies"].orEmpty().filter { it.background != null }.take(4)
-                            val s = rows["Popular shows"].orEmpty().filter { it.background != null }.take(4)
-                            m.zip(s).flatMap { (a, b) -> listOf(a, b) }
-                        }
-                        if (featured.isEmpty()) {
-                            Skeleton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).aspectRatio(16f / 10f), 28.dp)
-                        } else {
-                            HeroPager(featured, open = open, play = { remote.play(it) })
-                        }
-                    }
-                    if (!remote.account.signedIn) {
-                        item { SignInPrompt(onClick = { remote.accountSheet = true }) }
-                    }
+                    // Where you left off comes first: it's what the app is opened for most.
                     if (remote.recents.isNotEmpty()) {
                         item {
                             RowHeader("Continue watching") {
@@ -1243,6 +1265,21 @@ private fun HomeScreen(
                             }
                         }
                     }
+                    item {
+                        val featured = remember(rows["Popular movies"], rows["Popular shows"]) {
+                            val m = rows["Popular movies"].orEmpty().filter { it.background != null }.take(4)
+                            val s = rows["Popular shows"].orEmpty().filter { it.background != null }.take(4)
+                            m.zip(s).flatMap { (a, b) -> listOf(a, b) }
+                        }
+                        if (featured.isEmpty()) {
+                            Skeleton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).aspectRatio(16f / 10f), 28.dp)
+                        } else {
+                            HeroPager(featured, open = open, play = { remote.play(it) })
+                        }
+                    }
+                    if (!remote.account.signedIn) {
+                        item { SignInPrompt(onClick = { remote.accountSheet = true }) }
+                    }
                     if (rowsFailed) {
                         item {
                             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1264,16 +1301,6 @@ private fun HomeScreen(
                             }
                         }
                     }
-                    item {
-                        Text(
-                            "Needs USB debugging on the TV (Settings → System → Developer options) and the phone on the same Wi-Fi. " +
-                                "Share an IMDb page here, or paste its link in search. For the same thing on two TVs at once, " +
-                                "tap the party button at the top.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
-                        )
-                    }
                 }
             }
             item { Spacer(Modifier.navigationBarsPadding()); BottomRoom() }
@@ -1281,67 +1308,62 @@ private fun HomeScreen(
     }
 }
 
-/** The sections: Home, Live TV, YouTube and the TV's apps, in a floating glass bar. */
+/** The sections in a floating bar, and the remote beside them: one thumb away on every one. */
 @Composable
-private fun NavBar(current: String?, onSelect: (String?) -> Unit) {
+private fun NavBar(current: String?, onRemote: () -> Unit, onSelect: (String?) -> Unit) {
     val tabs = listOf(
         Triple(null as String?, "Home", Icons.Rounded.Home),
         Triple("live", "Live TV", AppIcons.LiveTv),
         Triple("sports", "Sports", AppIcons.Star),
         Triple("tube", "YouTube", AppIcons.Tube),
-        Triple("apps", "Apps", AppIcons.Apps),
-        Triple("cloud", "TorBox", AppIcons.Cloud),
+        Triple("more", "More", AppIcons.Apps),
     )
-    Surface(
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        shadowElevation = 12.dp,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth()
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(32.dp)),
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 10.dp).widthIn(max = 560.dp).fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            for ((key, label, icon) in tabs) {
-                val on = current == key || (key == "apps" && (current == "home" || current == "settings"))
-                Box(
-                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(20.dp))
-                        .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                        .clickable { onSelect(key) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icon, label, Modifier.size(22.dp), tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-                        FitText(
-                            label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                            color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+            shadowElevation = 12.dp,
+            modifier = Modifier.weight(1f).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(32.dp)),
+        ) {
+            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for ((key, label, icon) in tabs) {
+                    val on = current == key || (key == "more" && current in setOf("apps", "home", "settings", "cloud"))
+                    val color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
+                            .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(key) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(icon, null, Modifier.size(22.dp), tint = color)
+                            FitText(
+                                label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = color,
+                            )
+                        }
                     }
                 }
             }
         }
+        Surface(onClick = onRemote, shape = CircleShape, color = Color.Transparent, shadowElevation = 12.dp, modifier = Modifier.size(60.dp)) {
+            Box(Modifier.background(GlowBrush), contentAlignment = Alignment.Center) { Icon(AppIcons.Remote, "Remote", Modifier.size(28.dp), tint = Color.White) }
+        }
     }
 }
 
-/** Live TV and YouTube: browse on the phone, play on any TV. */
+/** The first time: nothing plays anywhere until there's a TV. */
 @Composable
-private fun WatchRow(remote: Remote) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        for ((key, label, icon) in listOf(Triple("live", "Live TV", AppIcons.LiveTv), Triple("tube", "YouTube", AppIcons.Tube))) {
-            Surface(
-                onClick = { remote.watch = key },
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.weight(1f),
-            ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(GlowBrush), contentAlignment = Alignment.Center) {
-                        Icon(icon, null, Modifier.size(20.dp), tint = Color.White)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                }
-            }
+private fun ConnectCard(remote: Remote) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Connect your TV", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+            ConnectSteps()
+            GlowButton("Find my TV", onClick = { remote.tvSheet = true }, icon = AppIcons.Tv, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         }
     }
 }
@@ -1424,7 +1446,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, busy: Boolean,
                     Spacer(Modifier.width(12.dp))
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) {
-                            Text("Movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Search movies & shows", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         field()
                     }
@@ -1461,7 +1483,7 @@ private fun HeroPager(items: List<Meta.Item>, open: (Meta.Item) -> Unit, play: (
             state = pager,
             contentPadding = PaddingValues(horizontal = 20.dp),
             pageSpacing = 12.dp,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.padding(top = 20.dp),
         ) { i ->
             val item = items[i]
             Box(
@@ -1556,7 +1578,7 @@ private fun ContinueCard(e: History.Entry, open: () -> Unit, play: () -> Unit, f
                         e.item.series -> "LAST PLAYED · S${e.season} E${e.episode}"
                         else -> "WATCH AGAIN"
                     },
-                    style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black,
+                    style = MaterialTheme.typography.labelSmall, color = Look.label, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -1632,7 +1654,9 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    val list = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
         item {
             Box(Modifier.fillMaxWidth().height(380.dp)) {
                 if (item.background != null) {
@@ -1645,22 +1669,6 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                         Brush.verticalGradient(0f to Ink.copy(alpha = 0.55f), 0.25f to Color.Transparent, 0.6f to Ink.copy(alpha = 0.45f), 1f to Ink),
                     ),
                 )
-                Surface(
-                    onClick = back,
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.45f),
-                    modifier = Modifier.statusBarsPadding().padding(12.dp).size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
-                }
-                Surface(
-                    onClick = { remote.remoteSheet = true },
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.45f),
-                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) { Icon(AppIcons.Remote, "Remote", Modifier.size(20.dp), tint = Color.White) }
-                }
                 Row(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
                     if (item.poster != null) {
                         AsyncImage(
@@ -1706,10 +1714,10 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
             val (label, go) = when {
                 d == null -> "Loading…" to {}
                 !series && entry?.resuming == true ->
-                    "Resume on ${remote.playLabel}" + (if (entry.minutesLeft > 0) " · ${entry.minutesLeft} min left" else "") to {
+                    "Resume" + (if (entry.minutesLeft > 0) " · ${entry.minutesLeft} min left" else "") to {
                         remote.play(item, details = d)
                     }
-                !series -> "Play on ${remote.playLabel}" to { remote.play(item, details = d) }
+                !series -> "Play" to { remote.play(item, details = d) }
                 entry?.hasNext == true -> "Play next · S${entry.nextSeason} E${entry.nextEpisode}" to {
                     remote.play(item, entry.nextSeason, entry.nextEpisode, d)
                 }
@@ -1721,7 +1729,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
             }
             // In party mode the same button picks a source for the party's TVs.
             val partyLabel = if (!party.on || d == null) label
-            else "Watch party · " + label.removePrefix("Play on ${remote.playLabel}").removePrefix("Play ").ifBlank { "${party.members.size} TVs" }
+            else "Watch party · " + label.removePrefix("Play").trim().ifBlank { "${party.members.size} screens" }
             // What the big button plays, for Cast.
             val (castSeason, castEpisode) = when {
                 !series -> 1 to 1
@@ -1767,7 +1775,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                 ) {
                     Icon(AppIcons.Cast, "Cast to a TV", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    FitText("Cast", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    FitText("Cast to…", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 }
                 // Show on TV: opens this title's page in Nuvio on your TV (to browse it there, trailers, sources).
                 if (remote.smartTv == null && remote.host.isNotBlank()) {
@@ -1778,7 +1786,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                     ) {
                         Icon(AppIcons.Tv, "Show its page on the TV", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        FitText("On TV", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        FitText("Show on TV", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 // On a computer with Nuvio Desktop: its page there.
@@ -1798,7 +1806,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                     ) {
                         Icon(AppIcons.Apps, "Show its page on ${pc.name}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
-                        FitText("Computer", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        FitText("On computer", MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 }
@@ -1867,6 +1875,30 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
         }
         item { Spacer(Modifier.navigationBarsPadding()); BottomRoom() }
     }
+        // Back and the remote stay put while the page scrolls; once the picture is gone, its name joins them.
+        val past by remember { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex > 0 } }
+        val shade by androidx.compose.animation.core.animateFloatAsState(if (past) 1f else 0f, label = "bar")
+        Row(
+            Modifier.fillMaxWidth().background(Ink.copy(alpha = 0.96f * shade)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (right in listOf(false, true)) {
+                if (right) Text(
+                    item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).alpha(shade),
+                )
+                Surface(
+                    onClick = { if (right) remote.remoteSheet = true else back() }, shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f), modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (right) Icon(AppIcons.Remote, "Remote", Modifier.size(20.dp), tint = Color.White)
+                        else Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** An episode: its still, number and name, air date and rating, and the start of its story. Tap to play it. */
@@ -1904,7 +1936,7 @@ private fun EpisodeRow(ep: Meta.Episode, tag: String?, enabled: Boolean, onClick
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             if (tag != null) {
-                Text(tag, style = MaterialTheme.typography.labelSmall.copy(brush = GlowBrush), fontWeight = FontWeight.Black)
+                Text(tag, style = MaterialTheme.typography.labelSmall, color = Look.label, fontWeight = FontWeight.Bold)
             }
             Text(
                 "${ep.episode}. ${ep.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
@@ -1941,6 +1973,8 @@ internal fun TvSheet(remote: Remote) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var manual by remember { mutableStateOf(remote.host.isNotBlank() && remote.tvName.isBlank()) }
     var address by remember { mutableStateOf(if (remote.tvName.isBlank()) remote.host else "") }
+    /** A TV that doesn't let the phone in yet was tapped: how to change that. */
+    var how by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = { remote.tvSheet = false },
         sheetState = state,
@@ -1973,7 +2007,7 @@ internal fun TvSheet(remote: Remote) {
                         if (tv.ready) {
                             manual = false
                             remote.pick(tv.host, tv.name)
-                        }
+                        } else how = true
                     },
                 )
             }
@@ -2001,19 +2035,8 @@ internal fun TvSheet(remote: Remote) {
                     }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { remote.setFollow(!remote.followActive) }.padding(vertical = 6.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Follow the TV that's playing", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "The remote switches by itself to the box playing something (Nuvio, Nuvio Launcher, Notflix first) while the others sleep.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = remote.followActive, onCheckedChange = { remote.setFollow(it) })
+            Group(null) {
+                SwitchRow("Follow the TV that's playing", "The remote switches to the box that's playing something while the others sleep", remote.followActive, { remote.setFollow(it) })
             }
             AnimatedVisibility(visible = manual || (!remote.lookingForTvs && remote.tvs.none { it.ready })) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2036,16 +2059,8 @@ internal fun TvSheet(remote: Remote) {
             if (!manual && remote.tvs.any { it.ready }) {
                 TextButton(onClick = { manual = true }) { Text("Enter an address instead") }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-                "Needs USB debugging on the TV: Settings → System → About → press Android TV OS build 7 times, then " +
-                    "Developer options → USB debugging. The first time, accept “Allow USB debugging?” on the TV and tick Always allow.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(onClick = {
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("Crash report", CrashLog.report(context)))
-            }) { Text("Copy crash report") }
+            if (how || (!remote.lookingForTvs && remote.tvs.none { it.ready })) Group("Let this phone in, once per TV") { ConnectSteps() }
+            else Expander("Connect another TV box", "What to turn on so it shows up here") { ConnectSteps() }
         }
     }
 }
@@ -2088,10 +2103,10 @@ private fun SmartTvList(remote: Remote) {
         ) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                    Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(AppIcons.Cast, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Icon(AppIcons.Cast, null, tint = MaterialTheme.colorScheme.onSurface)
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
@@ -2099,7 +2114,6 @@ private fun SmartTvList(remote: Remote) {
                     Text(
                         listOfNotNull(
                             r?.manufacturer?.takeIf { it.isNotBlank() },
-                            m.host,
                             if (seen) "plays here: pick a source, it casts" else "not seen right now",
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

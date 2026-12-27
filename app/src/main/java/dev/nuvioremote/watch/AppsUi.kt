@@ -95,6 +95,8 @@ import java.io.File
 import java.net.URLDecoder
 import java.util.zip.ZipInputStream
 
+internal const val NO_BOX = "No Android TV box on this Wi-Fi lets this phone in yet."
+
 /** One app on the TV, as its helper describes it. */
 private data class TvApp(val pkg: String, val label: String, val version: String, val system: Boolean, val banner: Boolean, val picture: ImageBitmap?)
 
@@ -120,7 +122,7 @@ private fun guessName(pkg: String): String {
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, onSettings: () -> Unit = {}) {
+fun AppsScreen(remote: Remote, back: () -> Unit) {
     BackHandler(onBack = back)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -156,7 +158,7 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
             list = (out?.let { Wire.parsePackages(it) } ?: disabled).sorted()
             helper = l.startHelper()
         } catch (e: Exception) {
-            problem = "Couldn't reach the TV: ${e.message ?: e.javaClass.simpleName}"
+            problem = dev.nuvioremote.plainly(e, "the TV")
             list = emptyList()
         }
     }
@@ -193,21 +195,11 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    Text("Apps", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (boxes.isNotEmpty()) {
-                        IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "TV app settings") }
-                        IconButton(onClick = onHomeSetup) { Icon(Icons.Rounded.Home, "Home & speed") }
-                    }
-                    if (list == null && link != null) LoadingIndicator(Modifier.size(28.dp))
-                    else IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
+                dev.nuvioremote.ScreenBar("Apps on the TV", back = back, busy = list == null && link != null) {
+                    if (list != null) IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "Reload") }
                 }
                 if (boxes.isEmpty()) {
-                    Text(
-                        "No Android TV box on this Wi-Fi lets this phone in yet. Pick your TV on Home first.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp),
-                    )
+                    dev.nuvioremote.Blank(AppIcons.Tv, NO_BOX, "Pick a TV") { remote.tvSheet = true }
                     return@Column
                 }
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -251,7 +243,7 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    if (list != null && shown.isEmpty()) {
+                    if (list != null && shown.isEmpty() && problem == null) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text(if (showDisabled) "Nothing is disabled on this TV." else "No apps here.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
                         }
@@ -277,7 +269,7 @@ fun AppsScreen(remote: Remote, back: () -> Unit, onHomeSetup: () -> Unit = {}, o
     }
 
     picked?.let { a ->
-        ModalBottomSheet(onDismissRequest = { picked = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ModalBottomSheet(onDismissRequest = { picked = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AppPicture(a, Modifier.width(112.dp).aspectRatio(16f / 9f))

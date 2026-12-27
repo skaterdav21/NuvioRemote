@@ -216,22 +216,3 @@ fun UpdatePopup() {
         dismissButton = { TextButton(enabled = !downloading, onClick = { Updater.later(context) }) { Text("Later") } },
     )
 }
-
-/** For settings: the version, and Check for updates. */
-@Composable
-fun UpdateRow() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var line by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("App updates", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Nuvio Remote ${Updater.installedVersion(context)} (build ${Updater.installedBuild(context)})",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TextButton(enabled = !Updater.checking, onClick = { scope.launch { line = Updater.check(context, manual = true) } }) {
-            Text(if (Updater.checking) "Checking…" else "Check for updates")
-        }
-        line?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
-}

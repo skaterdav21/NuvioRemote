@@ -342,8 +342,8 @@ private fun UpNext(party: Party.View) {
                 Text(if (party.nextQueued) "Queued next" else "Up next", style = MaterialTheme.typography.labelMedium)
                 Text(offer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.align(Alignment.End)) {
-                    TextButton(onClick = { Party.playNextNow() }) { Text("Play now") }
-                    TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss") }
+                    TextButton(onClick = { Party.playNextNow() }) { Text("Play now", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = { Party.cancelUpNext() }) { Text(if (party.nextQueued) "Unqueue" else "Dismiss", color = MaterialTheme.colorScheme.onPrimaryContainer) }
                 }
             }
         }
@@ -377,7 +377,7 @@ private fun TvRow(
         Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 painterResource(if (m.kind == Party.Kind.Tv) R.drawable.ic_n_tv else R.drawable.ic_stat_remote), null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

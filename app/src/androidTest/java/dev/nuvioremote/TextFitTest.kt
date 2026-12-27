@@ -194,7 +194,16 @@ class TextFitTest {
         "show-page" to { partyShows(Party.View()); title("tt0903747", "Breaking Bad (TV Series 2008–2013) - IMDb")() },
         "movie-page" to title("tt0133093", "The Matrix (1999) - IMDb"),
         "show-page-in-party-mode" to { partyShows(idle); title("tt0944947", "Game of Thrones (TV Series 2011–2019) - IMDb")() },
-        "live" to { partyShows(Party.View()); host { dev.nuvioremote.watch.LiveTvScreen(it) {} }() },
+        "home-first-time" to { partyShows(Party.View()); prefs("remote").remove("host").remove("tvName").commit(); fresh(Intent(context, MainActivity::class.java)) },
+        "more" to { prefs("remote").putString("host", "10.0.2.99").putString("tvName", "Living room SHIELD Android TV").commit(); host { MoreScreen(it, Party.View()) {} }() },
+        "remote-settings" to host { RemoteSettingsSheet(it) {} },
+        "appearance" to host { AppearanceSheet {} },
+        "party-options" to host { androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(top = 40.dp).verticalScroll(rememberScrollState())) { PartyOptions(it, idle); ConnectSteps() } },
+        "remote-smart-tv" to {
+            prefs("remote").putString("smartTv.host", "192.168.100.151").putString("smartTv.name", "[LG] webOS TV OLED65C1PUB").commit()
+            host { RemoteSheet(it, Party.View()) }()
+        },
+        "live" to { prefs("remote").remove("smartTv.host").remove("smartTv.name").commit(); partyShows(Party.View()); host { dev.nuvioremote.watch.LiveTvScreen(it) {} }() },
         "youtube" to host { dev.nuvioremote.watch.TubeScreen(it, "") {} },
         "apps" to host { dev.nuvioremote.watch.AppsScreen(it, {}) },
         "home-setup" to host { dev.nuvioremote.watch.HomeSetupScreen(it) {} },
@@ -286,6 +295,7 @@ class TextFitTest {
                 open()
                 Thread.sleep(if (name.startsWith("sources") || name.endsWith("page") || name in setOf("home", "youtube", "sports", "sports-game", "sports-teams")) 5_000 else 2_500)
                 val before = bad.values.sumOf { it.size }
+                if (phone.label == "384dp-x1.0") picture("top-$name")
                 val texts = look(phone, name)
                 seen.append("${phone.label} $name: $texts texts\n")
                 if (bad.values.sumOf { it.size } > before || phone.font == 1.3f || phone.label == "384dp-x1.0") picture("${phone.label}-$name")
