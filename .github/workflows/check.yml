@@ -170,7 +170,8 @@ jobs:
           adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           (for i in 1 2 3 4 5; do sleep 7; adb shell cmd statusbar expand-notifications; sleep 3; adb shell dumpsys notification --noredact | grep -q "id=7" && adb exec-out screencap -p > shade.png; done) &
           adb shell am instrument -w -r -e class dev.nuvioremote.OpenNotificationTest com.dave.nuvioremote.test/androidx.test.runner.AndroidJUnitRunner | tee n.log
-          wait; grep -q "^OK (" n.log
+          wait; adb logcat -d | grep -E "ActivityManager|AndroidRuntime|NotificationService|ForegroundService|nuvioremote|ANR" | tail -150 | cut -c1-300
+          grep -q "^OK (" n.log
       - name: Publish the picture as the android-open pre-release
         if: always()
         env:
