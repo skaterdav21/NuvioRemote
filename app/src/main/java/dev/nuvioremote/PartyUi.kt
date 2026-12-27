@@ -142,16 +142,16 @@ fun PartySheet(remote: Remote, party: Party.View) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        party.castingTo?.let { "Casting to $it" } ?: "Watch party",
+                        if (party.castingTo != null) "Casting" else "Watch party",
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        party.message ?: party.summary,
+                        party.message ?: party.castingTo?.takeIf { party.phase == Party.Phase.Playing }?.let { "To $it" } ?: party.summary,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (party.active) TextButton(onClick = { Party.stopAll() }) { Text("Stop all", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }
+                if (party.active) TextButton(onClick = { Party.stopAll() }) { Text(if (party.castingTo != null) "Stop" else "Stop all", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) }
             }
 
             if (!party.active) {
@@ -325,6 +325,15 @@ private fun PartyCheckSection(party: Party.View) {
 /** What's on: art, title, the source, a progress bar, and the controls for every TV at once. */
 @Composable
 private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
+    var changing by remember { mutableStateOf(false) }
+    // Also while it starts: a source that won't open is when it's wanted most.
+    val changeSource: @Composable () -> Unit = {
+        if (m.item.id.startsWith("tt")) TextButton(onClick = { changing = true }) {
+            Icon(AppIcons.Link, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Change source")
+        }
+    }
     Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -373,15 +382,10 @@ private fun NowPlaying(remote: Remote, m: Party.Media, party: Party.View) {
                         Text("Line up again")
                     }
                     NextEpisodeButton(remote, m)
+                    changeSource()
                 }
             }
-            // Also while it starts: a source that won't open is when it's wanted most.
-            var changing by remember { mutableStateOf(false) }
-            if (m.item.id.startsWith("tt")) TextButton(onClick = { changing = true }) {
-                Icon(AppIcons.Link, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Change source")
-            }
+            if (party.phase != Party.Phase.Playing) changeSource()
             if (changing) ChangeSourceSheet(m, close = { changing = false }) { s, more -> changing = false; Party.changeSource(s, more) }
         }
     }
@@ -493,7 +497,6 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = { scope.launch { DlnaFinder.search() }; scope.launch { SpeakerFinder.search() } }, enabled = !DlnaFinder.searching) { Text("Search again") }
     }
     // Learn the smart TVs' network addresses (for turning them on later) through a box, while they're on.
     val boxHosts = boxes.map { it.host }
@@ -503,14 +506,15 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
     var macFor by remember { mutableStateOf<Party.Member?>(null) }
     var powerNote by remember { mutableStateOf<String?>(null) }
     val tvs = party.members.filterNot { it.isHere || it.isSpeaker }
-    if (tvs.isNotEmpty()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                powerNote ?: "Turn on every TV in the party",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
+    powerNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.FilledTonalButton(onClick = { scope.launch { DlnaFinder.search() }; scope.launch { SpeakerFinder.search() }; remote.searchTvs() }, enabled = !DlnaFinder.searching) {
+            Icon(AppIcons.Sync, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Search again")
+        }
+        if (tvs.isNotEmpty()) {
+            androidx.compose.material3.FilledTonalButton(
                 onClick = {
                     waking = true
                     scope.launch {
@@ -554,11 +558,12 @@ private fun PartyTvPicker(remote: Remote, party: Party.View) {
                 color = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = on, onCheckedChange = null,
                         colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
                     )
+                    Spacer(Modifier.width(10.dp))
                     Icon(if (m.isHere) AppIcons.Phone else if (m.isSpeaker) AppIcons.Speaker else AppIcons.Tv, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {

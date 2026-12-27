@@ -1017,6 +1017,12 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
             }
         }
 
+        // What scrolls under the bars fades out, down to the edge of the screen.
+        if (page == null && !typing) Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to Ink.copy(alpha = 0.9f), 1f to Ink)).navigationBarsPadding().height(84.dp),
+        )
+
         // The app's sections, as a floating bar (off on a title's page).
         AnimatedVisibility(
             visible = page == null && !typing,
@@ -1096,6 +1102,13 @@ private fun HomeScreen(
     val focus = LocalFocusManager.current
     // Back leaves a search before it leaves the app.
     BackHandler(enabled = query.isNotEmpty() && remote.watch == null) { onQuery(""); focus.clearFocus() }
+    // A list holds on to the row it was at when others come in above it. A search starts at its top (the filters), and
+    // something that starts playing shows at once. Coming back from a title's page, it's where it was left.
+    var searched by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(query) { if (query != searched) { searched = query; list.scrollToItem(0) } }
+    LaunchedEffect(playingNow.map { it.host }) {
+        if (list.firstVisibleItemScrollOffset == 0 && list.firstVisibleItemIndex in 1..playingNow.size + 1) list.scrollToItem(0)
+    }
     var results by remember { mutableStateOf<List<Meta.Item>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableIntStateOf(0) }    // 0 all, 1 movies, 2 shows
@@ -1666,7 +1679,7 @@ private fun DetailsScreen(remote: Remote, party: Party.View, page: Page, back: (
                 }
                 Box(
                     Modifier.matchParentSize().background(
-                        Brush.verticalGradient(0f to Ink.copy(alpha = 0.55f), 0.25f to Color.Transparent, 0.6f to Ink.copy(alpha = 0.45f), 1f to Ink),
+                        Brush.verticalGradient(0f to Ink.copy(alpha = 0.55f), 0.25f to Color.Transparent, 0.6f to Ink.copy(alpha = 0.45f), 0.97f to Ink, 1f to Ink),
                     ),
                 )
                 Row(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {

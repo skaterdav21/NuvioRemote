@@ -280,7 +280,7 @@ private fun Field(value: String, onValue: (String) -> Unit, hint: String) {
     OutlinedTextField(
         value = value,
         onValueChange = onValue,
-        placeholder = { Text(hint) },
+        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Rounded.Search, null) },
         trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onValue("") }) { Icon(Icons.Rounded.Close, "Clear") } },
         singleLine = true,
@@ -423,7 +423,7 @@ fun LiveTvScreen(remote: Remote, back: () -> Unit) {
                     Empty("Your channels come from Nuvio Launcher's setup. Sign in with the Nuvio account your TV uses.", "Sign in") { remote.accountSheet = true }
                     return@Column
                 }
-                Field(query, { query = it }, "Search channels, groups or a number")
+                Field(query, { query = it }, "Search channels or groups")
                 if (shown != null && q.isEmpty()) {
                     Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${shown.size} channels", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -658,7 +658,7 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
                     }
                 }
                 if (list == null) {
-                    Field(query, { query = it }, "Search YouTube or paste a link")
+                    Field(query, { query = it }, "Search or paste a link")
                     if (query.isBlank()) Chips(labels, chosen) { shelf = it }
                 }
                 LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

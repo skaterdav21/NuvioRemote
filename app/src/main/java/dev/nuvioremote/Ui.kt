@@ -186,7 +186,7 @@ fun Modifier.glowBorder(radius: Dp, active: Boolean, idleAlpha: Float = 0.55f): 
         val travel = size.width + size.height
         val off = shift.value * travel
         drawRoundRect(
-            brush = Brush.linearGradient(GlowColors, Offset(off, 0f), Offset(off + travel / 2f, size.height), TileMode.Repeated),
+            brush = Brush.linearGradient(GlowColors, Offset(off, 0f), Offset(off + travel / 2f, size.height), TileMode.Mirror),
             topLeft = Offset(w / 2, w / 2),
             size = Size(size.width - w, size.height - w),
             cornerRadius = CornerRadius(radius.toPx() - w / 2),
@@ -201,12 +201,12 @@ fun Modifier.glowBorder(radius: Dp, active: Boolean, idleAlpha: Float = 0.55f): 
 fun Modifier.glowFill(busy: Boolean): Modifier {
     val transition = rememberInfiniteTransition(label = "fill")
     val shift = transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(if (busy) 1400 else 6000, easing = LinearEasing)), label = "fillShift",
+        0f, 2f, infiniteRepeatable(tween(if (busy) 2800 else 12000, easing = LinearEasing)), label = "fillShift",
     )
     return drawWithContent {
         val travel = size.width * 1.5f
         val off = shift.value * travel
-        drawRect(Brush.linearGradient(GlowColors, Offset(off, 0f), Offset(off + travel, size.height), TileMode.Repeated))
+        drawRect(Brush.linearGradient(GlowColors, Offset(off, 0f), Offset(off + travel, size.height), TileMode.Mirror))
         drawContent()
     }
 }
@@ -467,7 +467,7 @@ fun SendCard(send: Send, seconds: Int, onDismiss: () -> Unit, onRemote: () -> Un
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (send is Send.Failed) TextButton(onClick = send.retry) { Text("Retry", fontWeight = FontWeight.Bold) }
+            if (send is Send.Failed) TextButton(onClick = send.retry) { Text("Retry", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer) }
             if (send is Send.Done) TextButton(onClick = onRemote) { Text("Remote", fontWeight = FontWeight.Bold) }
             if (send !is Send.Busy) IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss") }
         }

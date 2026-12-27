@@ -239,11 +239,12 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
             }
 
             // Everything else a tap away, under the buttons used all the time.
-            FlowRow(
+            if (!keys) TextButton(onClick = { remote.remoteSettings = true }) { Text("Remote settings") }
+            else FlowRow(
                 Modifier.fillMaxWidth(), maxItemsInEachRow = 4,
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (keys) {
+                run {
                     SearchTiles(remote)
                     ExtraTiles(remote)
                     Tile(if (pad) "Buttons" else "Touchpad", if (pad) AppIcons.Remote else AppIcons.Touch) {
@@ -253,7 +254,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                     NuvioTiles(remote)
                 }
                 Tile("Settings", Icons.Rounded.Settings) { remote.remoteSettings = true }
-                if (keys) Spacer(Modifier.weight(2f))
+                Spacer(Modifier.weight(2f))
             }
         }
     }

@@ -41,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -173,8 +172,10 @@ fun ConnectSteps() {
             "Pick the TV here. The first time, it asks to allow this phone: tick Always allow and press OK.",
         ).forEachIndexed { i, step ->
             Row {
-                Box(Modifier.size(24.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(24.dp)) {}
+                // Grows with the phone's text size, as its number does.
+                val dot = with(androidx.compose.ui.platform.LocalDensity.current) { 24.sp.toDp() }
+                Box(Modifier.size(dot), contentAlignment = Alignment.Center) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(dot)) {}
                     Text("${i + 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 Spacer(Modifier.width(12.dp))
