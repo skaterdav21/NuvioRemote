@@ -9,6 +9,18 @@ picker. Movies open right away; for a series, pick the season and episode, then 
 one room to the next and pick up at the same spot. Search, pick a source on the phone, and the TVs play it together and
 stay within a fraction of a second of each other. Pause, play or skip on either TV's remote and the others follow.
 
+## Getting around (4.0)
+
+The bar at the bottom has the four places to watch from (Home, Live TV, Sports, YouTube) and **More**; the round button beside it
+is the remote, on every one of them. Each section keeps its place in its lists while you're in another.
+
+- **Home** starts with what's playing and Continue watching. Until there's a TV it shows how to connect one.
+- **The remote** has the arrows, Back, Home, play and volume on one screen, and voice, search, keyboard, touchpad, sleep and the
+  rest as tiles under them. Power is at its top. A smart TV without remote keys says so.
+- **More** ([MoreUi.kt](app/src/main/java/dev/nuvioremote/MoreUi.kt)): your TV and its apps, launcher settings, home screen & speed;
+  parties, addons and the TorBox library; account, notification and volume buttons, appearance, updates; and the logs.
+- [Parts.kt](app/src/main/java/dev/nuvioremote/Parts.kt) has the pieces the screens share: the top bar, groups, rows, empty states.
+
 ## How it works
 
 - **Finding the TV.** Google TVs announce themselves on the Wi-Fi (mDNS): `_androidtvremote2._tcp` gives the TV's
@@ -107,7 +119,7 @@ of days), with the launcher project's shared copy when ESPN doesn't answer. A le
 
 ## TV app settings (3.37, Nuvio Launcher since 3.52)
 
-Apps → the gear: the TV app's settings on the phone, grouped and searchable, optionally with a restart so they show at once.
+More → Launcher settings: the TV app's settings on the phone, grouped and searchable, optionally with a restart so they show at once.
 
 - **Nuvio Launcher (1.2.5 or newer).** Read from and saved to the copy its Setup Sync keeps for your Nuvio account, so sign
   in here with the TV's account and have Setup Sync on. A change reaches every TV that syncs. Only plain choices are listed;
@@ -119,7 +131,7 @@ Apps → the gear: the TV app's settings on the phone, grouped and searchable, o
 
 ## Home & speed (3.36)
 
-Apps → **Home & speed**, per box:
+More → **Home screen & speed**, per box:
 
 - **Launcher picker.** Every launcher on the box, with the one Home opens now. Tap one to make it Home.
 - **Make Notflix the only launcher.** Sets Notflix Launcher as Home, grants it `WRITE_SECURE_SETTINGS` (so it keeps
@@ -134,7 +146,7 @@ Apps → **Home & speed**, per box:
 
 ## A notification that stays open (3.53)
 
-Remote sheet → **Remote notification** → *Always open* (Android 16 and newer). Samsung folds every ordinary notification
+More → **Remote & notification** → *Always open* (Android 16 and newer). Samsung folds every ordinary notification
 and lets no app change that; only a live update stays open. Android draws those, with room for three buttons: the arrows
 and volume are in the quick panel, a tap on it away.
 
