@@ -111,7 +111,8 @@ class TestVideoServer private constructor(private val context: Context) {
     private fun accept(s: ServerSocket) {
         while (!s.isClosed) {
             val c = try { s.accept() } catch (e: SocketException) { return }
-            Thread({ serve(c) }, "test-video-client").apply { isDaemon = true }.start()
+            // The TV hung up halfway (a jump, or it was turned off): nothing to answer, and nothing to crash over.
+            Thread({ runCatching { serve(c) } }, "test-video-client").apply { isDaemon = true }.start()
         }
     }
 
