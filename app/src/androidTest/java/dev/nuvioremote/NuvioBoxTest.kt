@@ -143,17 +143,20 @@ class NuvioBoxTest {
     private val launcher = "com.nuvio.tv.launcher"
     private val video = dev.nuvioremote.watch.Tube.Video("dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "A video", "", null, 0, false, -1, null)
 
+    /** By the emulator's own address: 127.0.0.1 is this phone as a screen, where a video plays on the phone. */
+    private val byAddress = Party.Member("10.0.2.15", "Shield")
+
     /** A YouTube video opens in nuTube, is known as one, and moving it there lands on the spot. */
     @Test
     fun youTubePlaysInNuTube() {
-        val said = runBlocking { dev.nuvioremote.watch.Beam.video(context, video, box) }
+        val said = runBlocking { dev.nuvioremote.watch.Beam.video(context, video, byAddress) }
         assertEquals("Playing in nuTube", said)
         until("plays", 15) { read(launcher)?.play == dev.nuvioremote.sync.Play.Playing }
         val x = read(launcher)!!
         assertEquals(video.id, dev.nuvioremote.watch.NuTube.playing(x))
         assertEquals(null, dev.nuvioremote.sync.Wire.showing(x))
         // The TV it leaves isn't there: only the arrival counts here.
-        val moved = runBlocking { dev.nuvioremote.watch.Beam.move(context, video, "127.0.0.9", box, 300_000) }
+        val moved = runBlocking { dev.nuvioremote.watch.Beam.move(context, video, "127.0.0.9", byAddress, 300_000) }
         assertTrue(moved, moved.startsWith("Picked up at 5:00"))
         until("on the spot", 10) { read(launcher)!!.positionMs in 299_000..315_000 }
     }
