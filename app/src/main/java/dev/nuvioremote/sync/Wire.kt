@@ -235,12 +235,16 @@ object Wire {
     /** Whether [pkg] is Nuvio or one of its forks. */
     fun isNuvio(pkg: String): Boolean = pkg in nuvioPackages || looksNuvio(pkg)
 
+    /** The video a YouTube picture's link belongs to ("https://i.ytimg.com/vi/<id>/hqdefault.jpg"), or null. */
+    fun youTubeId(art: String): String? =
+        Regex("""(?:ytimg|youtube)\.com/(?:vi|vi_webp|an_webp)/([\w-]{11})(?:/|$)""").find(art)?.groupValues?.get(1)
+
     /**
-     * What Nuvio plays, from its session (null when it isn't Nuvio's, or says nothing): the show or movie's name, and
+     * What Nuvio plays, from its session (null when it's a YouTube video, whose name could match a film's, or when it isn't Nuvio's, or says nothing): the show or movie's name, and
      * for an episode its "S1:E2 – Name" line; the IMDb id when the poster's link has it (Cinemeta's posters do).
      */
     fun showing(r: Reading): Showing? {
-        if (!isNuvio(r.pkg) || r.title.isBlank()) return null
+        if (!isNuvio(r.pkg) || r.title.isBlank() || youTubeId(r.art) != null) return null
         val ep = Regex("S(\\d+)\\s*:\\s*E(\\d+)(?:\\s*[–—-]\\s*(.+))?").find(r.subtitle)
         return Showing(
             name = r.title.trim(),

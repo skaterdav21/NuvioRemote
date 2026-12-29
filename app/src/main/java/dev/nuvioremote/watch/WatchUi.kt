@@ -661,7 +661,33 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
                     Field(query, { query = it }, "Search or paste a link")
                     if (query.isBlank()) Chips(labels, chosen) { shelf = it }
                 }
+                // A playlist or a search, whole, in nuTube on your TV.
+                val open = list
+                val toTv = when {
+                    remote.smartTv != null || Computers.isComputer(remote.host) || pasted != null -> null
+                    open != null -> "Play all in nuTube on ${remote.tvLabel}" to NuTube.playlist(open.first)
+                    query.isNotBlank() -> "Show this search in nuTube on ${remote.tvLabel}" to NuTube.search(query)
+                    else -> null
+                }
                 LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (toTv != null) item(key = "nutube") {
+                        Surface(
+                            onClick = {
+                                if (remote.host.isBlank()) remote.tvSheet = true
+                                else {
+                                    note = "Opening nuTube on ${remote.tvLabel}…"
+                                    scope.launch { note = Beam.inNuTube(context, remote.host, toTv.second) ?: "Opened in nuTube on ${remote.tvLabel}" }
+                                }
+                            },
+                            shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(AppIcons.Tv, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Spacer(Modifier.width(12.dp))
+                                Text(toTv.first, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                     if (!signedIn && list == null && query.isBlank()) item {
                         Surface(onClick = { signingIn = true }, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -742,14 +768,14 @@ fun TubeScreen(remote: Remote, initial: String, back: () -> Unit) {
     picking?.let { v ->
         SendToSheet(
             remote, v.title, v.channel,
-            "Boxes open it in SmartTube or YouTube, smart TVs in their own YouTube app. Without either, it plays in the TV's player (YouTube gives up to 720p that way).",
+            "Boxes open it in Nuvio Launcher's nuTube, else SmartTube or YouTube; smart TVs in their own YouTube app. Without either, it plays in the TV's player (YouTube gives up to 720p that way).",
             onDismiss = { picking = null },
             onHere = {
                 picking = null
                 note = "Getting ${v.title}…"
                 scope.launch { note = runCatching { dev.nuvioremote.screen.OnPhone.video(context, v); null }.getOrElse { "Couldn't play it: ${it.message}" } }
             },
-            stepNote = "On: every screen plays the same second, up to 720p, with the party's controls. Off: each opens its own YouTube app, in full quality, on its own.",
+            stepNote = "On: every screen plays the same second, up to 720p, with the party's controls. Off: each opens nuTube or its own YouTube app, in full quality, on its own.",
             onGroup = { tvs, together ->
                 picking = null
                 note = "Sending to ${tvs.size} screens…"

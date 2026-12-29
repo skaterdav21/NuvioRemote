@@ -529,6 +529,18 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
         handoff(item, if (sh.series) sh.season.coerceAtLeast(1) else 1, if (sh.series) sh.episode.coerceAtLeast(1) else 1, at, to)
     }
 
+    /** Continue the YouTube video [from] plays on another screen; a box becomes your TV. */
+    fun moveTube(from: dev.nuvioremote.party.Watching.OnTv, to: Party.Member) {
+        val id = from.tube ?: return
+        val at = from.positionAt(android.os.SystemClock.elapsedRealtime())
+        val video = dev.nuvioremote.watch.Tube.Video(id, "https://www.youtube.com/watch?v=$id", from.showing.name, "", "https://i.ytimg.com/vi/$id/hqdefault.jpg", 0, false, -1, null)
+        scope.launch {
+            val done = runCatching { dev.nuvioremote.watch.Beam.move(context, video, from.host, to, at) }.getOrElse { "Couldn't move it: ${it.message}" }
+            if (to.kind == Party.Kind.Box && to.host != dev.nuvioremote.screen.HereScreen.HOST) pick(to.host, to.name, openPending = false)
+            android.widget.Toast.makeText(context, done, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     /** Continue what a computer plays (Nuvio Desktop) on another TV, from the same spot. */
     fun moveFromComputer(pc: dev.nuvioremote.watch.Computers.Computer, st: dev.nuvioremote.watch.Computers.State, to: Party.Member) {
         if (st.metaId.isBlank()) {

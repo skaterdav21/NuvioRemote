@@ -39,6 +39,8 @@ object Watching {
         val durationMs: Long,
         /** When [positionMs] was read (SystemClock.elapsedRealtime). */
         val at: Long,
+        /** The YouTube video's id, when it's nuTube (or a YouTube addon) that plays: it has no [item]. */
+        val tube: String? = null,
     ) {
         fun positionAt(now: Long): Long {
             val p = if (playing) positionMs + (now - at).coerceAtLeast(0L) else positionMs
@@ -154,6 +156,9 @@ object Watching {
                 if ((x.play != Play.Playing && x.play != Play.Paused) || x.positionMs < 0L) return@async null
                 // Nuvio's own player, or a link player (Just Player, mpv, VLC, MX) that Nuvio or Notflix Launcher
                 // handed the source to: they show the title Nuvio passed.
+                dev.nuvioremote.watch.NuTube.playing(x)?.let { id ->
+                    return@async OnTv(host, name, Showing(x.title.ifBlank { "YouTube video" }), null, x.play == Play.Playing, x.positionMs, x.durationMs, x.at, tube = id)
+                }
                 val s = Wire.showing(x) ?: Wire.showingExternal(x) ?: return@async null
                 OnTv(host, name, s, title(s), x.play == Play.Playing, x.positionMs, x.durationMs, x.at)
             }

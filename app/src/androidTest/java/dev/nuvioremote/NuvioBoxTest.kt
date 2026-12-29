@@ -140,6 +140,32 @@ class NuvioBoxTest {
         assertEquals(0, tv.strayOk)
     }
 
+    private val launcher = "com.nuvio.tv.launcher"
+    private val video = dev.nuvioremote.watch.Tube.Video("dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "A video", "", null, 0, false, -1, null)
+
+    /** A YouTube video opens in nuTube, is known as one, and moving it there lands on the spot. */
+    @Test
+    fun youTubePlaysInNuTube() {
+        val said = runBlocking { dev.nuvioremote.watch.Beam.video(context, video, box) }
+        assertEquals("Playing in nuTube", said)
+        until("plays", 15) { read(launcher)?.play == dev.nuvioremote.sync.Play.Playing }
+        val x = read(launcher)!!
+        assertEquals(video.id, dev.nuvioremote.watch.NuTube.playing(x))
+        assertEquals(null, dev.nuvioremote.sync.Wire.showing(x))
+        // The TV it leaves isn't there: only the arrival counts here.
+        val moved = runBlocking { dev.nuvioremote.watch.Beam.move(context, video, "127.0.0.9", box, 300_000) }
+        assertTrue(moved, moved.startsWith("Picked up at 5:00"))
+        until("on the spot", 10) { read(launcher)!!.positionMs in 299_000..315_000 }
+    }
+
+    @Test
+    fun playlistsAndSearchesOpenInNuTube() {
+        assertEquals(null, runBlocking { dev.nuvioremote.watch.Beam.inNuTube(context, box.host, dev.nuvioremote.watch.NuTube.playlist("VLPLabc-_1")) })
+        until("the playlist", 15) { read(launcher)?.title == "nuvio://nutube/playlist/PLabc-_1" }
+        assertEquals(null, runBlocking { dev.nuvioremote.watch.Beam.inNuTube(context, box.host, dev.nuvioremote.watch.NuTube.search("it's r&b time")) })
+        until("the search", 15) { read(launcher)?.title == "nuvio://nutube/search?q=it%27s+r%26b+time" }
+    }
+
     @Test
     fun justPlayerWhenNuvioDoesNotComeIn() {
         tv.fault = "signedOut"

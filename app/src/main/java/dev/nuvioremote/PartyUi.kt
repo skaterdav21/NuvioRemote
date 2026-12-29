@@ -1210,6 +1210,16 @@ fun PlayingNowCard(
     val stopScope = rememberCoroutineScope()
     var moving by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    val tube = on.tube
+    if (moving && tube != null) {
+        val context = LocalContext.current
+        dev.nuvioremote.watch.SendToSheet(
+            remote, s.name, "Continue on another screen",
+            "It pauses on ${on.name}. In nuTube it carries on from the same spot; SmartTube, YouTube, a smart TV or this phone start it their own way.",
+            onDismiss = { moving = false },
+            onHere = { moving = false; remote.moveTube(on, dev.nuvioremote.screen.HereScreen.member(context)) },
+        ) { tv -> moving = false; remote.moveTube(on, tv) }
+    }
     if (adding && on.item != null) {
         dev.nuvioremote.watch.SendToSheet(
             remote, on.item.name, "It joins ${on.name}, which plays on. For a screen without Nuvio you pick a source: take the same release if you can, so the times match.",
@@ -1234,9 +1244,9 @@ fun PlayingNowCard(
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val poster = on.item?.poster
+                val poster = if (tube != null) "https://i.ytimg.com/vi/$tube/hqdefault.jpg" else on.item?.poster
                 Box(
-                    Modifier.width(52.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
+                    (if (tube != null) Modifier.width(96.dp).aspectRatio(16f / 9f) else Modifier.width(52.dp).aspectRatio(2f / 3f)).clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1255,7 +1265,8 @@ fun PlayingNowCard(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (s.series) "S${s.season} E${s.episode}" + (s.episodeName?.let { " · $it" } ?: "")
+                        if (tube != null) "YouTube"
+                        else if (s.series) "S${s.season} E${s.episode}" + (s.episodeName?.let { " · $it" } ?: "")
                         else listOfNotNull("Movie", s.year).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1276,12 +1287,12 @@ fun PlayingNowCard(
                     Spacer(Modifier.width(6.dp))
                     Text("Remote")
                 }
-                TextButton(onClick = { moving = true }, enabled = on.item != null) {
+                TextButton(onClick = { moving = true }, enabled = on.item != null || tube != null) {
                     Icon(AppIcons.Cast, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Move")
                 }
-                if (!party.active && !dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { adding = true }, enabled = on.item != null) {
+                if (tube == null && !party.active && !dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { adding = true }, enabled = on.item != null) {
                     Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Add")
@@ -1290,7 +1301,7 @@ fun PlayingNowCard(
                     stopScope.launch { Party.stopDevice(Party.Member(on.host, on.name)) }
                 }) { Icon(painterResource(R.drawable.ic_n_stop), "Stop ${on.name}", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error) }
                 // A computer's player can't host a party (it has no sync helper): Move covers it.
-                if (!dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
+                if (tube == null && !dev.nuvioremote.watch.Computers.isComputer(on.host)) TextButton(onClick = { remote.startFrom(on) }, enabled = on.item != null) {
                     Icon(AppIcons.Party, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(

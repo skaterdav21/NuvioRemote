@@ -36,6 +36,8 @@ class StandIn : Activity() {
     private fun take(i: Intent) {
         val d = i.dataString ?: return
         if (d.startsWith("nuvio://party/")) ask("/tv/invite?code=" + d.substringAfterLast('/'))
+        else if (d.startsWith("nuvio://nutube/video/")) d.substringAfterLast('/').let { open("Video $it", 0L, 600_000L, true, art = "https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+        else if (d.startsWith("nuvio://nutube/")) open(d, 0L, 600_000L, true, art = "https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg")
         else if (d.startsWith("http")) open(i.getStringExtra("title").orEmpty(), i.getIntExtra("position", 0).toLong(), 3_600_000L, true)
     }
 
@@ -55,12 +57,12 @@ class StandIn : Activity() {
 
     private fun position() = base + if (playing) ((SystemClock.elapsedRealtime() - at) * rate).toLong() else 0L
 
-    private fun open(title: String, position: Long, length: Long, play: Boolean, line: String = "") {
+    private fun open(title: String, position: Long, length: Long, play: Boolean, line: String = "", art: String? = null) {
         session?.release()
         base = position; at = SystemClock.elapsedRealtime(); playing = play; rate = 1f
         session = MediaSession(this, "standin").apply {
             setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, line).putLong(MediaMetadata.METADATA_KEY_DURATION, length).build())
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, line).putString(MediaMetadata.METADATA_KEY_ART_URI, art).putLong(MediaMetadata.METADATA_KEY_DURATION, length).build())
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { settle(true) }
                 override fun onPause() { settle(false) }

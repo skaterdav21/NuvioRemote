@@ -12,7 +12,7 @@ android {
     }
     flavorDimensions += "app"
     productFlavors {
-        create("nuvio") { dimension = "app"; applicationId = "com.nuvio.tv.launcher" }
+        create("nuvio") { dimension = "app"; applicationId = "com.nuvio.tv.launcher"; versionName = "1.3.0-beta.3" }
         create("justplayer") { dimension = "app"; applicationId = "com.brouken.player" }
     }
     compileOptions {

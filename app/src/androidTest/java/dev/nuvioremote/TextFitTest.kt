@@ -272,6 +272,10 @@ class TextFitTest {
         "playing-now" to host {
             PlayingNowCard(it, Watching.OnTv("10.0.2.99", members[0].name, Showing(show.name, 1, 5, "The One Where the Episode Title Is Long"), show, false, 1_000_000, 3_000_000, 0), Party.View(), null)
         },
+        "playing-now-nutube" to host {
+            PlayingNowCard(it, Watching.OnTv("10.0.2.99", members[0].name, Showing("A YouTube Video With Quite a Long Name, Part 2 of 3"), null, true, 1_000_000, 3_000_000, 0, tube = "dQw4w9WgXcQ"), Party.View(), null)
+        },
+        "youtube-search" to host { dev.nuvioremote.watch.TubeScreen(it, "lofi") {} },
         "signed-out" to host { AccountSheet(it.account) {} },
         "signed-in" to host { r ->
             androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { r.account.signIn("a.really.long.address.for.testing@example-mail.com", "x") } }

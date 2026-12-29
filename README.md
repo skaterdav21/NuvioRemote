@@ -83,6 +83,14 @@ step like any other screen, in a small window while you use the remote. Closed, 
 same spot. YouTube on several screens goes through the phone as one clean stream
 ([HlsRelay.kt](app/src/main/java/dev/nuvioremote/party/HlsRelay.kt)).
 
+## nuTube on the TV (4.2)
+
+A YouTube video sent to a box plays in **nuTube**, the YouTube inside Nuvio Launcher, when the box has Nuvio Launcher 1.3.0 or newer
+(betas too) or Notflix Launcher 1.0.75 or newer; otherwise in SmartTube or YouTube as before. An open playlist and a search have a
+button that sends all of it to nuTube on your TV. What nuTube plays shows on Home with its picture, and *Move* carries it to another
+box's nuTube at the same spot. Play, pause and the time line work as they do for a film. The links are in
+[NuTube.kt](app/src/main/java/dev/nuvioremote/watch/NuTube.kt).
+
 ## Sound on Google speakers (3.54)
 
 *Google speakers* in the sound card of whatever plays from the phone (and in *Add a device*) sends the sound to a Google Home or
