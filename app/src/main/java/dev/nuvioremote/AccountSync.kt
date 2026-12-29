@@ -74,6 +74,13 @@ class AccountSync(private val context: Context, private val scope: CoroutineScop
         refresh(force = true)
     }
 
+    /** The profiles as they are now (renamed, added, sharing addons or not). */
+    suspend fun reloadProfiles() {
+        account.profiles().takeIf { it.isNotEmpty() }?.let { profiles = it; saveProfiles(it) }
+    }
+    suspend fun addons(profile: Int) = account.addons(profile)
+    suspend fun editAddons(profile: Int, edit: (List<NuvioAccount.AddonRow>) -> List<NuvioAccount.AddonRow>?) = account.editAddons(profile, edit)
+
     fun signOut() {
         job?.cancel()
         job = null
@@ -192,7 +199,7 @@ class AccountSync(private val context: Context, private val scope: CoroutineScop
     }.getOrDefault(emptyMap())
 
     private fun saveProfiles(list: List<NuvioAccount.Profile>) {
-        val a = JSONArray(list.map { JSONObject().put("index", it.index).put("name", it.name).put("color", it.color).put("pin", it.pin) })
+        val a = JSONArray(list.map { JSONObject().put("index", it.index).put("name", it.name).put("color", it.color).put("pin", it.pin).put("shares", it.sharesAddons) })
         prefs.edit().putString(K_PROFILES, a.toString()).apply()
     }
 
@@ -200,7 +207,7 @@ class AccountSync(private val context: Context, private val scope: CoroutineScop
         val a = JSONArray(prefs.getString(K_PROFILES, "[]"))
         (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
-            NuvioAccount.Profile(o.optInt("index", 1), o.optString("name"), o.optString("color").takeIf { it.startsWith("#") }, null, o.optBoolean("pin"))
+            NuvioAccount.Profile(o.optInt("index", 1), o.optString("name"), o.optString("color").takeIf { it.startsWith("#") }, null, o.optBoolean("pin"), o.optBoolean("shares"))
         }
     }.getOrDefault(emptyList())
 

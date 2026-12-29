@@ -123,7 +123,8 @@ class TextFitTest {
                     .put("url", "https://example.com/$q.mkv")
                     .put("behaviorHints", JSONObject().put("filename", "Show.Name.S01E05.$q.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv").put("proxyHeaders", JSONObject().put("request", JSONObject().put("Referer", "https://x"))))
             } + JSONObject().put("name", "Torrentio 1080p").put("title", "Some torrent 1080p").put("infoHash", "a".repeat(40)))).toString()
-            path.endsWith("sync_pull_profiles") -> 200 to """[{"profile_index":1,"name":"Dave and the whole family"},{"profile_index":2,"name":"Kids"},{"profile_index":3,"name":"Guests staying over","pin_enabled":true}]"""
+            path.endsWith("sync_pull_profiles") -> 200 to """[{"profile_index":1,"name":"Dave and the whole family"},{"profile_index":2,"name":"Kids","uses_primary_addons":true},{"profile_index":3,"name":"Guests staying over","pin_enabled":true}]"""
+            path.endsWith("get_sync_owner") -> 200 to "\"u\""
             path.contains("/token") -> 200 to """{"access_token":"a","refresh_token":"r","expires_in":3600,"user":{"id":"u","email":"a.really.long.address.for.testing@example-mail.com"}}"""
             else -> 200 to "[]"
         }
@@ -274,6 +275,22 @@ class TextFitTest {
         },
         "playing-now-nutube" to host {
             PlayingNowCard(it, Watching.OnTv("10.0.2.99", members[0].name, Showing("A YouTube Video With Quite a Long Name, Part 2 of 3"), null, true, 1_000_000, 3_000_000, 0, tube = "dQw4w9WgXcQ"), Party.View(), null)
+        },
+        "watching" to host {
+            androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(top = 40.dp).verticalScroll(rememberScrollState())) {
+                dev.nuvioremote.watch.WatchingCard("Dave and the whole family", "#8E24AA", members[0].name, show.name, "S1 E5 · The One Where the Episode Title Is Long",
+                    "https://images.metahub.space/background/medium/tt0903747/img", "https://images.metahub.space/poster/small/tt0903747/img", true, 7_325_000) { 3_725_000 }
+                dev.nuvioremote.watch.WatchingCard("Kids", "#1E88E5", "Nuvio TV", "The Matrix", "1999",
+                    "https://images.metahub.space/background/medium/tt0133093/img", "https://images.metahub.space/poster/small/tt0133093/img", false, 8_160_000) { 1_112_000 }
+                val names = listOf(NuvioAccount.Profile(1, "Dave and the whole family", null, null, false), NuvioAccount.Profile(2, "Kids", null, null, false, sharesAddons = true))
+                for (v in listOf("tt0903747:1:5", "tt0133093", "tmdb:1396:1:2")) dev.nuvioremote.watch.RecentRow(
+                    dev.nuvioremote.watch.NowWatching.Session(1, "d", "Nuvio Launcher", if (':' in v) "series" else "movie", v, null, 1_000_000, 3_000_000, 0), names)
+            }
+        },
+        "watching-setup" to host { dev.nuvioremote.watch.ConnectWatching {} },
+        "watching-who" to host { r ->
+            androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { r.account.signIn("a.really.long.address.for.testing@example-mail.com", "x") } }
+            if (r.account.signedIn) dev.nuvioremote.watch.WhoSheet(r) {}
         },
         "youtube-search" to host { dev.nuvioremote.watch.TubeScreen(it, "lofi") {} },
         "signed-out" to host { AccountSheet(it.account) {} },

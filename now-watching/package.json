@@ -1,0 +1,9 @@
+{
+  "name": "now-watching",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tells Nuvio Remote what each Nuvio profile is playing.",
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "test": "node --test test/*.test.mjs" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}

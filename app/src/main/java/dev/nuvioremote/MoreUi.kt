@@ -73,6 +73,7 @@ fun MoreScreen(remote: Remote, party: Party.View, back: () -> Unit) {
                 }
                 item {
                     Group("Watching") {
+                        LinkRow(AppIcons.Screen, "Now watching", "What each profile is playing, and where it's at") { remote.watch = "watching" }
                         LinkRow(AppIcons.Party, "Watch party", if (party.active) party.summary else "The same thing on several screens, in step") { remote.partySheet = true }
                         LinkRow(AppIcons.Link, "Addons for sources", if (remote.addons.isEmpty()) "None yet" else remote.addons.joinToString(", ") { it.name }) { remote.addonsSheet = true }
                         LinkRow(AppIcons.Cloud, "TorBox library", "Search it and clean it up") { remote.watch = "cloud" }

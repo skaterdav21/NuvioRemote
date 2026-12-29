@@ -30,7 +30,14 @@ class NuvioAccount private constructor(context: Context) {
         val expiresAt: Long,        // epoch ms
     )
 
-    data class Profile(val index: Int, val name: String, val color: String?, val avatarUrl: String?, val pin: Boolean)
+    data class Profile(
+        val index: Int, val name: String, val color: String?, val avatarUrl: String?, val pin: Boolean,
+        /** It uses the first profile's addons instead of its own. */
+        val sharesAddons: Boolean = false,
+    )
+
+    /** One addon of a profile, as the account keeps it. */
+    data class AddonRow(val url: String, val name: String?, val enabled: Boolean, val order: Int)
 
     /** One row of Nuvio's watch progress (what its Continue Watching row is built from). */
     data class Progress(
@@ -107,6 +114,7 @@ class NuvioAccount private constructor(context: Context) {
                 color = o.text("avatar_color_hex"),
                 avatarUrl = o.text("avatar_url")?.takeIf { it.startsWith("http") },
                 pin = o.optBoolean("pin_enabled"),
+                sharesAddons = o.optInt("profile_index", 1) != 1 && o.optBoolean("uses_primary_addons"),
             )
         }.sortedBy { it.index }
     }
@@ -139,6 +147,44 @@ class NuvioAccount private constructor(context: Context) {
     /** Marks finished movies and episodes (each with its title) as watched. */
     suspend fun saveWatched(profileIndex: Int, items: List<Pair<Progress, String>>) {
         rpc("sync_push_watched_items", watchedParams(profileIndex, items, clientId))
+    }
+
+    /** A profile's own addons, in order. Asks who owns the account first, as Nuvio does: a linked device isn't the owner. */
+    suspend fun addons(profileIndex: Int): List<AddonRow> {
+        val owner = (rpc("get_sync_owner", JSONObject()) as? String)?.trim('"', ' ')?.takeIf { it.isNotEmpty() }
+            ?: throw IOException("The Nuvio server didn't say whose addons to read.")
+        val id = java.net.URLEncoder.encode(owner, "UTF-8")
+        val url = "$REST/addons?select=url,name,enabled,sort_order&user_id=eq.$id&profile_id=eq.$profileIndex&order=sort_order.asc"
+        val a = try {
+            read(url, token())
+        } catch (e: HttpError) {
+            if (e.code != 401) throw e
+            read(url, token(forceRefresh = true))
+        } as? JSONArray ?: throw IOException("The Nuvio server sent an unexpected answer.")
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            AddonRow(o.getString("url"), o.text("name"), o.optBoolean("enabled", true), o.optInt("sort_order", i))
+        }.sortedBy { it.order }
+    }
+
+    /**
+     * Adds, takes out or changes a profile's addons with [edit] (null: nothing to do). The server only takes the whole
+     * list, so nothing is saved when the list couldn't be read or came back empty, and it's read again afterwards: if
+     * any other addon went missing, the list from before is put back.
+     */
+    suspend fun editAddons(profileIndex: Int, edit: (List<AddonRow>) -> List<AddonRow>?) {
+        val before = addons(profileIndex)
+        if (before.isEmpty()) throw IOException("This profile has no addons saved in your Nuvio account. Open Nuvio on the TV with it once, then try again.")
+        val wanted = edit(before) ?: return
+        // Closing the sheet halfway doesn't skip the check.
+        withContext(NonCancellable) {
+            rpc("sync_push_addons", addonParams(profileIndex, wanted, clientId))
+            val after = addons(profileIndex)
+            if (after.map { it.url } != wanted.map { it.url }) {
+                rpc("sync_push_addons", addonParams(profileIndex, before, clientId))
+                throw IOException("Nuvio didn't keep the addon list as it was sent, so the old one was put back.")
+            }
+        }
     }
 
     /** Names this phone as the one that saved it, so every Nuvio on the TVs takes it as news. */
@@ -306,6 +352,23 @@ class NuvioAccount private constructor(context: Context) {
         parse(text)
     }
 
+    private suspend fun read(url: String, token: String): Any? = withContext(Dispatchers.IO) {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 20_000
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("apikey", ANON_KEY)
+            c.setRequestProperty("Authorization", "Bearer $token")
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw HttpError(code, errorText(code, text))
+            parse(text)
+        } finally {
+            c.disconnect()
+        }
+    }
+
     private fun post(url: String, body: JSONObject, token: String?): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
@@ -371,6 +434,13 @@ class NuvioAccount private constructor(context: Context) {
                     .apply { e.season?.let { put("season", it) }; e.episode?.let { put("episode", it) } }
                     .put("position", e.positionMs).put("duration", e.durationMs)
                     .put("last_watched", e.lastWatched).put("progress_key", e.key)
+            }))
+            .put("p_profile_id", profileIndex)
+            .put("p_origin_client_id", clientId)
+
+        fun addonParams(profileIndex: Int, rows: List<AddonRow>, clientId: String): JSONObject = JSONObject()
+            .put("p_addons", JSONArray(rows.mapIndexed { i, r ->
+                JSONObject().put("url", r.url).put("sort_order", i).put("enabled", r.enabled).apply { r.name?.let { put("name", it) } }
             }))
             .put("p_profile_id", profileIndex)
             .put("p_origin_client_id", clientId)

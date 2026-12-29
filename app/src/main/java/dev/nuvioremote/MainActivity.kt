@@ -304,7 +304,7 @@ class Remote(private val context: Context, private val scope: CoroutineScope) {
     var castFor by mutableStateOf<PartyPick?>(null)
     var addonsSheet by mutableStateOf(false)
     var remoteSettings by mutableStateOf(false)
-    /** The section over Home: "live", "sports", "tube", "more", or one of More's own ("apps", "home", "settings", "cloud"). */
+    /** The section over Home: "live", "sports", "tube", "more", or one of More's own ("apps", "home", "settings", "cloud", "watching"). */
     var watch by mutableStateOf<String?>(null)
     var tubeQuery by mutableStateOf("")
     var addons by mutableStateOf(addonStore.load())
@@ -993,7 +993,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
                 if (it == "party") remote.partySheet = true
                 else {
                     page = null
-                    remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings", "more") }
+                    remote.watch = it.takeIf { s -> s in setOf("live", "tube", "apps", "cloud", "home", "sports", "settings", "more", "watching") }
                 }
                 MainActivity.pendingSection = null
             }
@@ -1025,6 +1025,7 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
                     "home" -> dev.nuvioremote.watch.HomeSetupScreen(remote, back = more)
                     "settings" -> dev.nuvioremote.watch.TvSettingsScreen(remote, back = more)
                     "cloud" -> dev.nuvioremote.watch.TorBoxScreen(remote, back = more)
+                    "watching" -> dev.nuvioremote.watch.NowWatchingScreen(remote, back = more)
                 }
             }
         }
@@ -1252,6 +1253,8 @@ private fun HomeScreen(
                     items(playingNow, key = { "on:" + it.host }) { on ->
                         PlayingNowCard(remote, on, party, open = { on.item?.let(open) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
+                    // The other profiles, wherever they are (when Now watching is set up).
+                    item(key = "watching") { dev.nuvioremote.watch.WatchingLine(remote, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     // Nuvio Desktop on a Mac or PC (with the remote's receiver): its remote and Watch Together.
                     item(key = "computers") { dev.nuvioremote.watch.ComputersCard(remote, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     // Where you left off comes first: it's what the app is opened for most.
@@ -1355,7 +1358,7 @@ private fun NavBar(current: String?, onRemote: () -> Unit, onSelect: (String?) -
         ) {
             Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 for ((key, label, icon) in tabs) {
-                    val on = current == key || (key == "more" && current in setOf("apps", "home", "settings", "cloud"))
+                    val on = current == key || (key == "more" && current in setOf("apps", "home", "settings", "cloud", "watching"))
                     val color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                     Box(
                         Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
