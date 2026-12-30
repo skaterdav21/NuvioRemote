@@ -110,7 +110,7 @@ class RemoteService : Service() {
         )
         session = MediaSession(this, "NuvioRemote").apply {
             setCallback(callback)
-            setSessionActivity(openQuick())
+            setSessionActivity(openApp())
         }
         applyVolumeKeys()
         Party.init(this)
@@ -375,7 +375,7 @@ class RemoteService : Service() {
             )
         // No skip actions: Android 13+ puts the first two custom ones beside play (back, ahead), the rest after.
         // TVs and Remote open screens, which only a notification button may do: there they're tap targets, and on
-        // the Android 13+ media player tapping it opens the quick panel (TVs, next episode, remote).
+        // the Android 13+ media player tapping it opens the full remote.
         for ((id, label, icon) in buttons()) if (id != A_PLAY && id != A_TVS && id != A_REMOTE) {
             state.addCustomAction(PlaybackState.CustomAction.Builder(id, label, icon).build())
         }
@@ -414,7 +414,7 @@ class RemoteService : Service() {
             .setSubText(listOfNotNull(shownTitle.ifBlank { null }, shownWhere.ifBlank { null }).joinToString(" · "))
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setPriority(Notification.PRIORITY_MAX)
-            .setContentIntent(openQuick())
+            .setContentIntent(openApp())
             .setDeleteIntent(dismissed)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(party != null)
@@ -483,7 +483,7 @@ class RemoteService : Service() {
     /**
      * Always open: Android's "live update" (Android 16 and newer), the one kind of notification the phone never folds
      * (Samsung folds every other one, and no app can change that). Android draws it: the title, the spot, and three
-     * buttons, so the arrows and volume are in the quick panel, a tap away.
+     * buttons, so the arrows and volume are in the full remote, a tap away.
      */
     private fun open(b: Notification.Builder): Notification {
         val p = party
@@ -523,7 +523,7 @@ class RemoteService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** The app on its remote. */
+    /** The app on its remote: what a tap on the notification or the media player opens. */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this, 2,
         Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_REMOTE, true)

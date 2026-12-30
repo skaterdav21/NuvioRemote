@@ -58,7 +58,7 @@ import dev.nuvioremote.party.Power
 import kotlinx.coroutines.launch
 
 /**
- * The quick panel, from the notification, the media player and the Quick Settings tile: what's playing with its
+ * The quick panel, from the notification's TVs button, the widget and the Quick Settings tile: what's playing with its
  * controls, the next episode, and every TV on the Wi-Fi to switch to, add to or drop from what's playing, or turn
  * on and off. A bottom card over whatever is on screen.
  */

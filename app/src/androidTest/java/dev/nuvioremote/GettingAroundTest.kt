@@ -100,4 +100,33 @@ class GettingAroundTest {
         )
         until("its page, not Live TV") { find("Cast to…") != null && find("LIVE TV") == null }
     }
+
+    /** A tap on the remote's notification opens the full remote, over any section, and it stays closed once closed. */
+    @Test
+    fun tappingTheNotificationOpensTheFullRemote() {
+        RemoteService.show(context, "Bad Day", "", "Living room", null, force = true)
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        fun shown() = nm.activeNotifications.firstOrNull { it.id == 7 }?.notification
+        until("the notification") { shown() != null }
+        tap("Live TV")
+        Thread.sleep(800)
+        shown()!!.contentIntent.send()
+        until("the full remote") { find("Up") != null && find("Voice") != null }
+        back()
+        until("closed") { find("Up") == null }
+        inst.runOnMainSync {
+            androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first { it is MainActivity }.recreate()
+        }
+        Thread.sleep(3_000)
+        until("the app again") { find("More") != null }
+        assertTrue("still closed", find("Up") == null)
+    }
+
+    /** The same with the app not running: straight to the remote. */
+    @Test
+    fun theNotificationOpensTheRemoteFromAColdStart() {
+        open(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_REMOTE, true))
+        until("the full remote") { find("Up") != null && find("Voice") != null }
+    }
 }
