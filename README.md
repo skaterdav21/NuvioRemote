@@ -156,7 +156,7 @@ More → **Home screen & speed**, per box:
 
 More → **Remote & notification** → *Always open* (Android 16 and newer). Samsung folds every ordinary notification
 and lets no app change that; only a live update stays open. Android draws those, with room for three buttons: the arrows
-and volume are in the quick panel, a tap on it away.
+and volume are in the full remote, a tap on it away.
 
 ## Watch party
 

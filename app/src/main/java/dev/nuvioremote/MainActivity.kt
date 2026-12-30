@@ -177,7 +177,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Look.init(this)
-        openRemote = intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
+        // Only when it's asked for: not again when the screen turns, or when the app comes back from recents.
+        val fresh = savedInstanceState == null && (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        openRemote = fresh && intent?.getBooleanExtra(EXTRA_REMOTE, false) == true
         intent?.getStringExtra(EXTRA_GAME)?.let { pendingGame = it }
         intent?.getStringExtra(EXTRA_SECTION)?.let { if (it == "remote") openRemote = true else pendingSection = it }
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -947,6 +949,13 @@ private fun RemoteApp(shared: Title.Shared?, onSharedUsed: () -> Unit, openRemot
 
     LaunchedEffect(openRemote) {
         if (openRemote) {
+            // In front of whatever was open.
+            remote.tvSheet = false
+            remote.accountSheet = false
+            remote.partySheet = false
+            remote.addonsSheet = false
+            remote.partyPick = null
+            remote.castFor = null
             remote.remoteSheet = true
             onRemoteOpened()
         }
