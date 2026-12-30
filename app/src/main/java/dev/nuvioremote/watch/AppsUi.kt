@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,9 +46,10 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -120,7 +123,7 @@ private fun guessName(pkg: String): String {
  * The TV's apps, with their banners: open, force stop, disable or enable, clear data or uninstall them, and install APKs from the phone
  * (a single .apk, or a split set as .apks / .xapk / .apkm), all over the same ADB the remote uses.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppsScreen(remote: Remote, back: () -> Unit) {
     BackHandler(onBack = back)
@@ -221,7 +224,18 @@ fun AppsScreen(remote: Remote, back: () -> Unit) {
                         placeholder = { Text("Search apps") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Up here, not floating at the bottom: the casting bar covers what floats there.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(
+                        onClick = { installer.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "application/octet-stream")) },
+                        label = { Text("Install APK") }, leadingIcon = { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)) },
+                        shape = CircleShape, border = null,
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            labelColor = MaterialTheme.colorScheme.onPrimary,
+                            leadingIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    )
                     FilterChip(selected = showSystem, onClick = { showSystem = !showSystem; showDisabled = false }, label = { Text("System") }, shape = CircleShape)
                     FilterChip(
                         selected = showDisabled, onClick = { showDisabled = !showDisabled },
@@ -238,7 +252,7 @@ fun AppsScreen(remote: Remote, back: () -> Unit) {
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(150.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 190.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -256,14 +270,6 @@ fun AppsScreen(remote: Remote, back: () -> Unit) {
                         AppTile(pkg, app, off = pkg in disabled) { picked = app ?: TvApp(pkg, guessName(pkg), "", showSystem, false, null) }
                     }
                 }
-            }
-            if (boxes.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { installer.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "application/octet-stream")) },
-                    icon = { Icon(Icons.Rounded.Add, null) },
-                    text = { Text("Install APK") },
-                    modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 96.dp),
-                )
             }
         }
     }

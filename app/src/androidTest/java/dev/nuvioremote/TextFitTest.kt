@@ -207,7 +207,9 @@ class TextFitTest {
         "live" to { prefs("remote").remove("smartTv.host").remove("smartTv.name").commit(); partyShows(Party.View()); host { dev.nuvioremote.watch.LiveTvScreen(it) {} }() },
         "youtube" to host { dev.nuvioremote.watch.TubeScreen(it, "") {} },
         "apps" to host { dev.nuvioremote.watch.AppsScreen(it, {}) },
-        "home-setup" to host { dev.nuvioremote.watch.HomeSetupScreen(it) {} },
+        // In the app itself, with the casting bar over the list: Install APK has to stay in reach.
+        "apps-in-a-party" to { partyShows(playing); fresh(Intent(context, MainActivity::class.java)); Thread.sleep(1500); MainActivity.pendingSection = "apps" },
+        "home-setup" to { partyShows(Party.View()); host { dev.nuvioremote.watch.HomeSetupScreen(it) {} }() },
         "sports" to host { dev.nuvioremote.watch.SportsScreen(it) {} },
         "sports-game" to host { dev.nuvioremote.watch.GameSheet(it, game, gameChannels) {} },
         "sports-game-tomorrow" to host { dev.nuvioremote.watch.GameSheet(it, fixture, gameChannels) {} },
