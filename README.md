@@ -17,7 +17,7 @@ is the remote, on every one of them. Each section keeps its place in its lists w
 - **Home** starts with what's playing and Continue watching. Until there's a TV it shows how to connect one.
 - **The remote** has the arrows, Back, Home, play and volume on one screen, and voice, search, keyboard, touchpad, sleep and the
   rest as tiles under them. Power is at its top: a tap turns the TV off, or on when it's asleep
-  (hold it to pick), and *All TVs off* puts every box to sleep at once. A smart TV without remote keys says so.
+  (hold it to pick), and *All off* puts every box to sleep at once. A smart TV without remote keys says so.
 - **More** ([MoreUi.kt](app/src/main/java/dev/nuvioremote/MoreUi.kt)): your TV and its apps, launcher settings, home screen & speed;
   parties, addons and the TorBox library; account, notification and volume buttons, appearance, updates; and the logs.
 - [Parts.kt](app/src/main/java/dev/nuvioremote/Parts.kt) has the pieces the screens share: the top bar, groups, rows, empty states.

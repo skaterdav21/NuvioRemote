@@ -349,7 +349,7 @@ private fun FlowRowScope.AllOffTile(remote: Remote) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    Tile(if (busy) "Turning off" else "All TVs off", AppIcons.Power) {
+    Tile(if (busy) "Wait…" else "All off", AppIcons.Power) {
         if (busy) return@Tile
         busy = true
         if (Party.view.value.active) Party.stopAll()
