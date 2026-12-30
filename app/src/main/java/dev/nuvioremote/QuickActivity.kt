@@ -260,11 +260,7 @@ private fun QuickPanel(close: () -> Unit) {
                         // Bedtime: every box asleep at once (paused first, so Nuvio keeps the spot).
                         TextButton(onClick = {
                             scope.launch {
-                                for (b in ready) {
-                                    TvKeys.press(context, b.host, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
-                                }
-                                kotlinx.coroutines.delay(1_500)
-                                val off = ready.count { Power.sleepBox(it.host) }
+                                val off = Power.sleepAll(ready.map { it.host })
                                 note = "$off of ${ready.size} boxes turned off"
                             }
                         }) { Text("All off") }

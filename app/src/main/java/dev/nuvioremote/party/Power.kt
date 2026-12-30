@@ -104,12 +104,15 @@ object Power {
         }
     }
 
-    /** Puts an Android TV box to sleep (its TV follows over HDMI-CEC). */
+    /** Pauses first, so Nuvio keeps the spot, then sleeps. */
+    private const val SLEEP = "input keyevent KEYCODE_MEDIA_PAUSE; sleep 1; input keyevent KEYCODE_SLEEP"
+
+    /** Puts an Android TV box to sleep (its TV follows over HDMI-CEC), pausing what plays. */
     suspend fun sleepBox(host: String): Boolean {
         val link = PartyLink(app, host)
         return try {
             withTimeoutOrNull(15_000) { link.connect() } ?: return false
-            link.shell("input keyevent KEYCODE_SLEEP", 8_000)
+            link.shell(SLEEP, 10_000)
             true
         } catch (e: Exception) {
             false
@@ -117,6 +120,31 @@ object Power {
             link.close()
         }
     }
+
+    /** Puts every box of [hosts] to sleep at once; how many of them answered. */
+    suspend fun sleepAll(hosts: List<String>): Int = coroutineScope {
+        hosts.map { async { sleepBox(it) } }.awaitAll().count { it }
+    }
+
+    /** One press of a power button: off when the box is on, on when it's asleep. What it did, or null when out of reach. */
+    suspend fun toggleBox(host: String): Boolean? {
+        val link = PartyLink(app, host)
+        return try {
+            withTimeoutOrNull(15_000) { link.connect() } ?: return null
+            val on = !isAwake(link.shell("dumpsys power | grep -m1 mWakefulness=", 8_000))
+            link.shell(if (on) "input keyevent KEYCODE_WAKEUP" else SLEEP, 10_000)
+            on
+        } catch (e: Exception) {
+            Party.log(host, "power failed: ${e.message}")
+            null
+        } finally {
+            link.close()
+        }
+    }
+
+    /** Whether "mWakefulness=…" says the box is on; a screensaver (Dreaming) is on too, and so is an answer without it. */
+    fun isAwake(power: String): Boolean =
+        Regex("""mWakefulness=(\w+)""").find(power)?.groupValues?.get(1)?.let { it != "Asleep" && it != "Dozing" } ?: true
 
     /** Sends Wake-on-LAN to the TV at [host]; false when its MAC isn't known. */
     suspend fun wakeTv(host: String): Boolean {

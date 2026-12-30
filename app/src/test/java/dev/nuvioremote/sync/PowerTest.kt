@@ -2,7 +2,9 @@ package dev.nuvioremote.sync
 
 import dev.nuvioremote.party.Power
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PowerTest {
@@ -26,5 +28,14 @@ class PowerTest {
         assertEquals("20:3D:BD:12:34:56", Power.parseNeighbor(out, "192.168.0.27"))
         assertEquals("58:FD:B1:AA:BB:CC", Power.parseNeighbor(out, "192.168.0.28"))
         assertNull(Power.parseNeighbor("192.168.0.29 dev wlan0 FAILED", "192.168.0.29"))
+    }
+
+    @Test
+    fun awakeOrAsleep() {
+        assertTrue(Power.isAwake("  mWakefulness=Awake"))
+        assertTrue(Power.isAwake("  mWakefulness=Dreaming"))
+        assertFalse(Power.isAwake("  mWakefulness=Asleep"))
+        assertFalse(Power.isAwake("  mWakefulness=Dozing"))
+        assertTrue(Power.isAwake(""))
     }
 }

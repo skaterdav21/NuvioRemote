@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -247,6 +248,7 @@ fun RemoteSheet(remote: Remote, party: Party.View) {
                 run {
                     SearchTiles(remote)
                     ExtraTiles(remote)
+                    AllOffTile(remote)
                     Tile(if (pad) "Buttons" else "Touchpad", if (pad) AppIcons.Remote else AppIcons.Touch) {
                         pad = !pad
                         ctx.getSharedPreferences("remote", android.content.Context.MODE_PRIVATE).edit().putBoolean("touchpad", pad).apply()
@@ -296,27 +298,65 @@ private fun TimeLine(remote: Remote, party: Party.View) {
     )
 }
 
-/** Wakes the box, or puts it to sleep (paused first, so Nuvio keeps the spot). */
+/** The power button of a real remote: a tap turns the TV off, or on when it's asleep. Holding it picks one of the two. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PowerButton(remote: Remote) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    fun power(on: Boolean) {
+    var busy by remember { mutableStateOf(false) }
+    /** [on] null: whichever it isn't now. */
+    fun power(on: Boolean?) {
         menu = false
+        if (busy) return    // A second tap while the first is on its way would turn it straight back
+        busy = true
         val name = remote.tvLabel
         val host = remote.host.trim()
+        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
         scope.launch {
-            if (!on) { TvKeys.press(context, host, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE); delay(700) }
-            val ok = if (on) dev.nuvioremote.party.Power.wakeBox(host) else dev.nuvioremote.party.Power.sleepBox(host)
-            android.widget.Toast.makeText(context, if (!ok) "Couldn't reach $name" else if (on) "Turning on $name" else "$name is off", android.widget.Toast.LENGTH_SHORT).show()
+            val now = when (on) {
+                null -> dev.nuvioremote.party.Power.toggleBox(host)
+                true -> true.takeIf { dev.nuvioremote.party.Power.wakeBox(host) }
+                false -> false.takeIf { dev.nuvioremote.party.Power.sleepBox(host) }
+            }
+            busy = false
+            if (now == false && Party.view.value.tvs.any { it.host == host }) Party.removeTv(host, pause = false)
+            android.widget.Toast.makeText(context, when (now) { null -> "Couldn't reach $name"; true -> "Turning on $name"; false -> "$name is off" }, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     Box {
-        androidx.compose.material3.IconButton(onClick = { menu = true }) { Icon(AppIcons.Power, "Turn the TV on or off") }
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                onClickLabel = "Turn the TV off or on", role = androidx.compose.ui.semantics.Role.Button,
+                onLongClickLabel = "Pick on or off", onLongClick = { menu = true }, onClick = { power(null) },
+            ),
+            contentAlignment = Alignment.Center,
+        ) { Icon(AppIcons.Power, "Power", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (busy) 0.4f else 1f)) }
         androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             androidx.compose.material3.DropdownMenuItem(text = { Text("Turn on") }, onClick = { power(true) })
             androidx.compose.material3.DropdownMenuItem(text = { Text("Turn off") }, onClick = { power(false) })
+        }
+    }
+}
+
+/** Every box asleep at once, for bedtime. Shown when there's more than one. */
+@Composable
+private fun FlowRowScope.AllOffTile(remote: Remote) {
+    val boxes = remote.tvs.filter { it.ready }
+    if (boxes.size < 2) return
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Tile(if (busy) "Turning off" else "All TVs off", AppIcons.Power) {
+        if (busy) return@Tile
+        busy = true
+        if (Party.view.value.active) Party.stopAll()
+        scope.launch {
+            val off = dev.nuvioremote.party.Power.sleepAll(boxes.map { it.host })
+            busy = false
+            android.widget.Toast.makeText(context, if (off == boxes.size) "All $off TVs are off" else "$off of ${boxes.size} TVs turned off", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }
