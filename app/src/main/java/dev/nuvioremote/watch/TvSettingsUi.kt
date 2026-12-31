@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The TV app's settings on the phone, grouped like its own Settings and saved in one go. Nuvio Launcher's go through its
- * Setup Sync ([LauncherSettings]: the account's copy, for every TV that syncs), Notflix Launcher's straight to the box
+ * Setup Sync ([LauncherSettings]: the account's copy, for every TV that syncs), Nuvio Prime's and Notflix Launcher's straight to the box
  * ([TvSettings]). Nuvio itself keeps its settings sealed inside the app, so it gets a note.
  */
 @Composable
@@ -83,7 +83,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
     var apps by remember(host) { mutableStateOf(emptyList<String>()) }
     var wanted by remember(host) { mutableStateOf<String?>(null) }
     val synced = pkg in LauncherSettings.PACKAGES
-    val appName = if (synced) "Nuvio Launcher" else "Notflix"
+    val appName = pkg?.let(Wire::nuvioName) ?: "the launcher"
     val signedIn = remote.account.signedIn
     var closedApps by remember(host) { mutableStateOf(emptyList<String>()) }
     var settings by remember(host) { mutableStateOf<List<TvSettings.Setting>?>(null) }
@@ -103,7 +103,7 @@ fun TvSettingsScreen(remote: Remote, back: () -> Unit) {
         try {
             val installed = Wire.parsePackages(l.shell(Wire.LIST_APPS, 20_000))
             closedApps = TvSettings.CLOSED.filterKeys { it in installed }.values.toList()
-            apps = (LauncherSettings.PACKAGES + TvSettings.SUPPORTED).filter { it in installed }
+            apps = (LauncherSettings.PACKAGES + TvSettings.SUPPORTED).filter { it in installed }.sortedByDescending { it.startsWith(HomeSetup.PRIME) }
             val p = wanted?.takeIf { it in apps } ?: apps.firstOrNull()
             pkg = p
             if (p == null) { settings = emptyList(); return@LaunchedEffect }

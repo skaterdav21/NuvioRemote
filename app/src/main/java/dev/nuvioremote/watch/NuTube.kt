@@ -19,10 +19,11 @@ object NuTube {
 
     /**
      * Whether the launcher [pkg] at [version] opens these links: Nuvio Launcher from 1.3.0 (its betas too), Notflix
-     * Launcher from 1.0.75. An older one opens and does nothing with them.
+     * Launcher from 1.0.75, Nuvio Prime always. An older one opens and does nothing with them.
      */
     fun takes(pkg: String, version: String): Boolean {
         val first = when {
+            pkg.startsWith("com.nuvio.tv.prime") -> return true // nuTube is in every version
             pkg.startsWith("com.nuvio.tv.notflixlauncher") -> listOf(1, 0, 75)
             pkg.startsWith("com.nuvio.tv.launcher") -> listOf(1, 3, 0)
             else -> return false

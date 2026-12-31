@@ -4,13 +4,13 @@ import org.json.JSONObject
 import java.util.Base64
 
 /**
- * Notflix Launcher's settings, read and written from the phone through its shell-only settings provider
- * (PhoneSettingsProvider in NotflixLauncher). The TV decides which settings are shown (plain choices only, never
+ * Nuvio Prime's and Notflix Launcher's settings, read and written from the phone through its shell-only settings provider
+ * (PhoneSettingsProvider in both). The TV decides which settings are shown (plain choices only, never
  * logins, keys or addresses) and checks every write again. No Android dependencies (tested in TvSettingsTest).
  */
 object TvSettings {
     /** Packages with the phone settings hook. */
-    val SUPPORTED = listOf("com.nuvio.tv.notflixlauncher", "com.nuvio.tv.notflixlauncher.test")
+    val SUPPORTED = listOf("com.nuvio.tv.prime", "com.nuvio.tv.prime.test", "com.nuvio.tv.notflixlauncher", "com.nuvio.tv.notflixlauncher.test")
 
     /** Other Nuvio apps: their settings live inside the app where nothing outside can reach them. */
     val CLOSED = mapOf(
@@ -39,7 +39,7 @@ object TvSettings {
     fun problem(out: String): String? = when {
         Regex("""b64=""").containsMatchIn(out) -> null
         out.contains("Could not find provider", true) || out.contains("Unknown authority", true) || out.contains("unknown provider", true) ->
-            "This box's Notflix Launcher is older than the phone settings feature. Update it, then try again."
+            "This box's launcher is older than the phone settings feature. Update it, then try again."
         out.contains("SecurityException") -> "The TV refused: ${out.lineSequence().firstOrNull { "Exception" in it }?.trim()}"
         else -> out.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(200) ?: "No answer from the TV."
     }
@@ -58,7 +58,7 @@ object TvSettings {
     }
 
     private fun groupOrder(g: String) = when {
-        g.startsWith("Notflix") || g.startsWith("Home") -> 0
+        g.startsWith("Prime") || g.startsWith("Notflix") || g.startsWith("Home") -> 0
         g.startsWith("Player") || g.startsWith("Playback") -> 1
         g.startsWith("Live TV") -> 2
         g.startsWith("Sports") -> 3

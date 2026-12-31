@@ -166,6 +166,8 @@ object Wire {
      * GitHub build's class names (its main screen is com.nuvio.tv.MainActivity in all of them).
      */
     val nuvioPackages = listOf(
+        // Nuvio Prime (skaterdav21: Nuvio Launcher with the best of the other forks): the one to use when a TV has it.
+        "com.nuvio.tv.prime", "com.nuvio.tv.prime.test",
         // Notflix Launcher (Nuvio Launcher + Notflix's look, skaterdav21): when a TV has it, it's Home and in use.
         "com.nuvio.tv.notflixlauncher", "com.nuvio.tv.notflixlauncher.test",
         // Nuvio Launcher (Br0ck25's Nuvio One: OneTube, Live TV): when a TV has it, it's the one in use (it's Home).
@@ -177,6 +179,7 @@ object Wire {
 
     /** Nuvio Launcher's packages: its Live TV opens a channel from a nuvio://livetv link. */
     val launcherPackages = listOf(
+        "com.nuvio.tv.prime", "com.nuvio.tv.prime.test",
         "com.nuvio.tv.notflixlauncher", "com.nuvio.tv.notflixlauncher.test",
         "com.nuvio.tv.launcher", "com.nuvio.tv.launcher.test",
     )
@@ -197,6 +200,7 @@ object Wire {
         nuvioPackages.filter { it in installed } + installed.sorted().filter { it !in nuvioPackages && looksNuvio(it) }
 
     fun nuvioName(pkg: String): String = when {
+        pkg.startsWith("com.nuvio.tv.prime") -> "Nuvio Prime"
         pkg.startsWith("com.nuvio.tv.notflixlauncher") -> "Notflix Launcher"
         pkg.startsWith("com.nuvio.tv.launcher") -> "Nuvio Launcher"
         "notflix" in pkg.lowercase() -> "Notflix"

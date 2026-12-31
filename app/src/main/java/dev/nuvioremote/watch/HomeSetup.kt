@@ -6,7 +6,12 @@ package dev.nuvioremote.watch
  * so a box set up from the phone ends up exactly as the launcher expects.
  */
 object HomeSetup {
+    const val PRIME = "com.nuvio.tv.prime"
     const val NOTFLIX = "com.nuvio.tv.notflixlauncher"
+
+    /** Dave's launchers, which know this setup; the first one a box has is the one it's set up with. */
+    val OWN = listOf(PRIME, NOTFLIX)
+
     const val GOOGLE_TV = "com.google.android.apps.tv.launcherx"
     const val ANDROID_TV = "com.google.android.tvlauncher"
     const val LEANBACK = "com.google.android.leanbacklauncher"
@@ -14,11 +19,11 @@ object HomeSetup {
     /** Google TV's setup service. Left alone on purpose: turning it off took a box's Wi-Fi down (Notflix's notes). */
     const val GOOGLE_TV_SETUP = "com.google.android.tungsten.setupwraith"
 
-    /** The launchers a box comes with. Removing these is what "only Notflix" means. */
+    /** The launchers a box comes with. Removing these is what "the only launcher" means. */
     val STOCK = listOf(GOOGLE_TV, ANDROID_TV, LEANBACK)
 
-    /** Notflix's notification access (the bell on Home) and its class names (namespace com.nuvio.tv). */
-    const val NOTFLIX_LISTENER = "$NOTFLIX/com.nuvio.tv.core.notification.LauncherNotificationListenerService"
+    /** Notification access (the bell on Home) of a launcher in [OWN]; their class names are all com.nuvio.tv's. */
+    fun listener(pkg: String) = "$pkg/com.nuvio.tv.core.notification.LauncherNotificationListenerService"
 
     private const val HOME_QUERY = "-a android.intent.action.MAIN -c android.intent.category.HOME"
     const val LIST_HOMES = "cmd package query-activities $HOME_QUERY"
@@ -56,12 +61,12 @@ object HomeSetup {
         val animScale: Float?,
         val keptRunning: Set<String>,
     ) {
-        val notflixInstalled get() = NOTFLIX in enabled || launchers.any { it.pkg == NOTFLIX }
-        val notflixIsHome get() = home == NOTFLIX
+        /** The launcher in [OWN] this box uses: the one that is Home, else the first one it has. */
+        val own: String? get() = OWN.firstOrNull { it == home } ?: OWN.firstOrNull { p -> p in enabled || launchers.any { it.pkg == p } }
         /** The stock launchers this box actually has (on, off or removed). */
         val stockPresent get() = stock.filterValues { it != StockState.ABSENT }
         val stockAllGone get() = stockPresent.isNotEmpty() && stockPresent.values.none { it == StockState.ON }
-        val onlyNotflix get() = notflixIsHome && (stockPresent.isEmpty() || stockAllGone)
+        val onlyOwn get() = own != null && home == own && (stockPresent.isEmpty() || stockAllGone)
     }
 
     // MARK: Parsing
@@ -204,20 +209,20 @@ object HomeSetup {
 
     /**
      * The full takeover. Google TV won't hand Home to another app while its own launcher is on, so asking isn't enough
-     * there. Before the stock launcher goes, the box must list Notflix as a Home app ([canBeHome]), so Android always
-     * has it to fall back on. After, Home must open Notflix; if it doesn't, the screen brings the stock launcher back.
+     * there. Before the stock launcher goes, the box must list [own] as a Home app ([canBeHome]), so Android always
+     * has it to fall back on. After, Home must open it; if it doesn't, the screen brings the stock launcher back.
      */
-    fun takeoverSteps(notflix: Launcher, stockOnBox: Collection<String>, remove: Boolean): List<Step> = buildList {
-        add(Step("Ask Android to make Notflix Home", makeHomeCommand(notflix)))
-        add(Step("Let Notflix re-apply its Home settings by itself after updates", "pm grant $NOTFLIX android.permission.WRITE_SECURE_SETTINGS"))
-        add(Step("Notifications for the bell on Home", "cmd notification allow_listener $NOTFLIX_LISTENER"))
-        add(Step("Keep Notflix running in the background", keepRunning(NOTFLIX)))
-        addAll(homeSwap(notflix, "Notflix", stockOnBox, remove))
-        add(Step("Compile Notflix so it starts faster (a minute or two)", compile(NOTFLIX), timeoutMs = 300_000))
+    fun takeoverSteps(own: Launcher, stockOnBox: Collection<String>, remove: Boolean): List<Step> = buildList {
+        add(Step("Ask Android to make ${own.label} Home", makeHomeCommand(own)))
+        add(Step("Let ${own.label} re-apply its Home settings by itself after updates", "pm grant ${own.pkg} android.permission.WRITE_SECURE_SETTINGS"))
+        add(Step("Notifications for the bell on Home", "cmd notification allow_listener ${listener(own.pkg)}"))
+        add(Step("Keep ${own.label} running in the background", keepRunning(own.pkg)))
+        addAll(homeSwap(own, own.label, stockOnBox, remove))
+        add(Step("Compile ${own.label} so it starts faster (a minute or two)", compile(own.pkg), timeoutMs = 300_000))
         add(Step("Go Home", "input keyevent KEYCODE_HOME"))
     }
 
-    /** For a launcher other than Notflix: Home, and the stock launcher off if asked. */
+    /** For a launcher other than [OWN]: Home, and the stock launcher off if asked. */
     fun switchSteps(l: Launcher, stockOnBox: Collection<String>, removeStock: Boolean, remove: Boolean): List<Step> = buildList {
         if (removeStock && !l.stock && stockOnBox.isNotEmpty()) {
             add(Step("Ask Android to make ${l.label} Home", makeHomeCommand(l)))
@@ -304,7 +309,7 @@ object HomeSetup {
     fun enableExtras(pkgs: Collection<String>) = pkgs.joinToString("; ") { "pm enable $it >/dev/null 2>&1" } + "; true"
 
     /** Apps worth compiling ahead of time, when the box has them. */
-    val COMPILE = listOf(NOTFLIX, "com.nuvio.tv", "com.nuvio.tv.legacy", "com.brouken.player", "is.xyz.mpv", "org.videolan.vlc")
+    val COMPILE = OWN + listOf("com.nuvio.tv", "com.nuvio.tv.legacy", "com.brouken.player", "is.xyz.mpv", "org.videolan.vlc")
 
     /** Closes background apps and frees cached files. Nothing to undo. */
     const val FREE_MEMORY = "am kill-all; pm trim-caches 999G; true"
@@ -313,7 +318,9 @@ object HomeSetup {
     const val COMPILE_ALL = "cmd package bg-dexopt-job"
 
     fun labelFor(pkg: String): String = when (pkg) {
+        PRIME -> "Nuvio Prime"
         NOTFLIX -> "Notflix Launcher"
+        "com.nuvio.tv.launcher" -> "Nuvio Launcher"
         GOOGLE_TV -> "Google TV Home"
         ANDROID_TV -> "Android TV Home"
         LEANBACK -> "Leanback Launcher"

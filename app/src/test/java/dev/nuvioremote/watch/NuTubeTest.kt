@@ -24,6 +24,9 @@ class NuTubeTest {
         assertTrue(NuTube.takes("com.nuvio.tv.notflixlauncher", "1.0.76"))
         assertFalse(NuTube.takes("com.nuvio.tv.notflixlauncher", "1.0.66"))
         assertFalse(NuTube.takes("com.nuvio.tv", "9.9.9"))
+        assertTrue(NuTube.takes("com.nuvio.tv.prime", "0.1.3"))
+        assertEquals("com.nuvio.tv.prime", Wire.nuvioIn(setOf("com.nuvio.tv.launcher", "com.nuvio.tv.prime")))
+        assertEquals("Nuvio Prime", Wire.nuvioName("com.nuvio.tv.prime"))
     }
 
     /** A video named like a film isn't taken for the film. */

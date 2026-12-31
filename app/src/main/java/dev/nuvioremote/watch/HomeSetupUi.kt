@@ -245,7 +245,7 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
                             go {
                                 runSteps("Tune-up", buildList {
                                     if (extrasPicked.isNotEmpty()) add(Step("Turn off ${extrasPicked.size} background extra${if (extrasPicked.size == 1) "" else "s"}", HomeSetup.disableExtras(extrasPicked)))
-                                    if (s.notflixInstalled) add(Step("Keep Notflix running in the background", HomeSetup.keepRunning(HomeSetup.NOTFLIX)))
+                                    s.own?.let { add(Step("Keep ${HomeSetup.labelFor(it)} running in the background", HomeSetup.keepRunning(it))) }
                                     for (p in compile) add(Step("Compile ${HomeSetup.labelFor(p)} so it starts faster", HomeSetup.compile(p), timeoutMs = 300_000))
                                     add(Step("Close background apps and clear cached files", HomeSetup.FREE_MEMORY, timeoutMs = 60_000))
                                 })
@@ -265,17 +265,18 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
         Ask.Takeover -> {
             var remove by remember { mutableStateOf(true) }
             val s = status
-            val notflix = s?.launchers?.firstOrNull { it.pkg == HomeSetup.NOTFLIX }
+            val own = s?.launchers?.firstOrNull { it.pkg == s.own }
+            val name = own?.label ?: "The launcher"
             AlertDialog(
                 onDismissRequest = { ask = null },
                 icon = { Icon(Icons.Rounded.Home, null) },
-                title = { Text("Notflix as the only launcher") },
+                title = { Text("$name as the only launcher") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            "Notflix becomes Home, gets the permissions it needs to keep itself Home after updates and restarts, " +
+                            "$name becomes Home, gets the permissions it needs to keep itself Home after updates and restarts, " +
                                 "stays running in the background and is compiled for a faster start. Then the TV's own launcher goes. " +
-                                "Google TV only lets go of Home once its own launcher is off, so that goes next, and only if the box lists Notflix as a Home app. If Home still doesn't open Notflix after that, the TV's launcher is put straight back.",
+                                "Google TV only lets go of Home once its own launcher is off, so that goes next, and only if the box lists $name as a Home app. If Home still doesn't open $name after that, the TV's launcher is put straight back.",
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -295,10 +296,10 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
                     }
                 },
                 confirmButton = {
-                    TextButton(enabled = notflix != null, onClick = {
+                    TextButton(enabled = own != null, onClick = {
                         ask = null
                         val stockOn = s?.stock?.filterValues { it == HomeSetup.StockState.ON || (remove && it == HomeSetup.StockState.OFF) }?.keys.orEmpty()
-                        if (notflix != null) go { runSteps("Notflix as the only launcher", HomeSetup.takeoverSteps(notflix, stockOn, remove)) }
+                        if (own != null) go { runSteps("$name as the only launcher", HomeSetup.takeoverSteps(own, stockOn, remove)) }
                     }) { Text("Do it") }
                 },
                 dismissButton = { TextButton(onClick = { ask = null }) { Text("Cancel") } },
@@ -331,7 +332,7 @@ fun HomeSetupScreen(remote: Remote, back: () -> Unit) {
         }
         Ask.Restore -> Confirm(
             "Bring back the TV's launcher?",
-            "Turns the TV's own launcher back on (Google TV, Android TV Home or Leanback, whichever the box has) and makes it Home again. Notflix stays installed.",
+            "Turns the TV's own launcher back on (Google TV, Android TV Home or Leanback, whichever the box has) and makes it Home again. The other launcher stays installed.",
             "Bring it back", onYes = { ask = null; restore() }, onNo = { ask = null },
         )
         Ask.Undo -> Confirm(
@@ -430,8 +431,8 @@ private fun HomeCard(s: HomeSetup.Status, busy: Boolean, onPick: (HomeSetup.Laun
     Section("Home screen") {
         val homeLabel = s.home?.let { HomeSetup.labelFor(it) } ?: "Not set (Android asks)"
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (s.onlyNotflix) Icons.Rounded.CheckCircle else Icons.Rounded.Home, null,
-                tint = if (s.onlyNotflix) Color(0xFF4ADE80) else MaterialTheme.colorScheme.primary)
+            Icon(if (s.onlyOwn) Icons.Rounded.CheckCircle else Icons.Rounded.Home, null,
+                tint = if (s.onlyOwn) Color(0xFF4ADE80) else MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(10.dp))
             Column {
                 Text("Home opens $homeLabel", fontWeight = FontWeight.SemiBold)
@@ -441,15 +442,15 @@ private fun HomeCard(s: HomeSetup.Status, busy: Boolean, onPick: (HomeSetup.Laun
         }
 
         when {
-            !s.notflixInstalled -> Text(
-                "Notflix Launcher isn't on this box. Install its APK under More → Apps on the TV, then come back here.",
+            s.own == null -> Text(
+                "Neither Nuvio Prime nor Notflix Launcher is on this box. Install one's APK under More → Apps on the TV, then come back here.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            s.onlyNotflix -> Text("Notflix is the only launcher on this box.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.onlyOwn -> Text("$homeLabel is the only launcher on this box.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> Button(onClick = onTakeover, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Home, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Make Notflix the only launcher")
+                Text("Make ${HomeSetup.labelFor(s.own.orEmpty())} the only launcher")
             }
         }
 
@@ -525,7 +526,7 @@ private fun TuneCard(
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        val keeps = if (s.notflixInstalled) (if (HomeSetup.NOTFLIX in s.keptRunning) "Notflix already stays running. " else "Keeps Notflix running in the background. ") else ""
+        val keeps = s.own?.let { p -> HomeSetup.labelFor(p).let { if (p in s.keptRunning) "$it already stays running. " else "Keeps $it running in the background. " } }.orEmpty()
         val compiles = HomeSetup.COMPILE.filter { it in s.enabled }.joinToString(", ") { HomeSetup.labelFor(it) }
         Text(
             keeps + (if (compiles.isNotEmpty()) "Compiles $compiles for a faster start. " else "") + "Then closes background apps and clears cached files.",
