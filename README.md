@@ -14,7 +14,7 @@ stay within a fraction of a second of each other. Pause, play or skip on either 
 The bar at the bottom has the four places to watch from (Home, Live TV, Sports, YouTube) and **More**; the round button beside it
 is the remote, on every one of them. Each section keeps its place in its lists while you're in another.
 
-- **Home** starts with what's playing and Continue watching. Until there's a TV it shows how to connect one.
+- **Home** has the **Party mode** switch right under the TV (party or one TV, the main choice when sending something), then what's playing and Continue watching. Until there's a TV it shows how to connect one.
 - **The remote** has the arrows, Back, Home, play and volume on one screen, and voice, search, keyboard, touchpad, sleep and the
   rest as tiles under them. Power is at its top: a tap turns the TV off, or on when it's asleep
   (hold it to pick), and *All off* puts every box to sleep at once. A smart TV without remote keys says so.

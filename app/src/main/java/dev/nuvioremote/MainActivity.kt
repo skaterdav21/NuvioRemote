@@ -1178,6 +1178,8 @@ private fun HomeScreen(
             Spacer(Modifier.width(8.dp))
             RescanButton(remote)
         }
+        // Party mode or one TV: the main choice when sending something, so it's right here, not in a sheet.
+        PartyModeCard(party, openSheet = { remote.partySheet = true }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
         SearchField(query, onQuery, searching, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
         LazyColumn(state = list, modifier = Modifier.fillMaxSize().imePadding()) {

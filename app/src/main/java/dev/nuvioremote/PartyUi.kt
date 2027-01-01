@@ -64,6 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
 import dev.nuvioremote.addons.AddonClient
 import dev.nuvioremote.addons.AddonParse
@@ -1106,6 +1108,63 @@ fun AddonsSheet(remote: Remote) {
                     Spacer(Modifier.width(6.dp))
                     Text("Add", fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Party mode, front and center on Home: one switch for "Play buttons go to the whole group" versus "just the one TV".
+ * Fewer than two screens picked: turning it on opens the party sheet to pick them. While a party or cast runs it shows
+ * that instead, and a tap opens the sheet. The card body opens the sheet too (screens, groups, options).
+ */
+@Composable
+fun PartyModeCard(party: Party.View, openSheet: () -> Unit, modifier: Modifier = Modifier) {
+    val enough = party.members.size >= 2
+    val lit = party.on || party.active
+    val names = party.members.map { it.name.ifBlank { it.host } }
+    val subtitle = when {
+        party.active -> party.message ?: party.summary
+        enough -> (if (party.on) "Plays on " else "Off: plays on one TV. On: ") + names.joinToString(", ")
+        party.members.size == 1 -> "Pick one more screen to turn it on"
+        else -> "Pick at least two screens to turn it on"
+    }
+    Surface(
+        onClick = openSheet,
+        shape = RoundedCornerShape(24.dp),
+        color = if (lit) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(if (lit) GlowBrush else SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(AppIcons.Party, null, Modifier.size(18.dp), tint = if (lit) Color.White else MaterialTheme.colorScheme.onSurface) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        party.active && party.castingTo != null -> "Casting"
+                        party.active -> "Watch party on"
+                        else -> "Party mode"
+                    },
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    color = if (lit) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (lit) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            if (party.active) {
+                TextButton(onClick = openSheet) { Text("Open", fontWeight = FontWeight.Bold) }
+            } else {
+                androidx.compose.material3.Switch(
+                    checked = party.on,
+                    onCheckedChange = { on -> if (on && !enough) openSheet() else Party.setArmed(on) },
+                    modifier = Modifier.semantics { contentDescription = "Party mode" },
+                )
             }
         }
     }
